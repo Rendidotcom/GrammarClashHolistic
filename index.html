@@ -5,43 +5,73 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="artifact-type" content="tool">
   <meta name="design-style" content="neon_noir">
-  <title>Street Quiz Fighter — Duel ASAS Bahasa Inggris Kelas 7</title>
-  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@100;200;300;400;500;600;700;800&family=Inter:wght@100;200;300;400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <title>GrammarClashHolistic — Street Fighter 2P Speed Battle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <style>
     :root {
       color-scheme: dark;
 
-      /* Page and surfaces */
+      /* 1. Neon Noir base surfaces */
       --background: #0a0a12;
-      --surface-container-low: #111118;
+      --surface-container-low: #11111a;
       --surface-container: #141422;
       --surface-container-high: #1e1e30;
+      --surface-elevated: #26263d;
 
       /* Text */
-      --on-surface: #e8e0f0;
-      --on-surface-variant: #a098b0;
+      --on-surface: #ede8f5;
+      --on-surface-variant: #a6a0bc;
 
       /* Lines */
-      --outline: #5a5068;
-      --outline-variant: #302840;
+      --outline: #5a5270;
+      --outline-variant: #2f2942;
 
-      /* Neon accents */
-      --primary: #ff2d78;
-      --on-primary: #1a0010;
-      --primary-container: #b3004e;
-      --on-primary-container: #ffe0ec;
-      --secondary: #00ffcc;
-      --on-secondary: #001a14;
+      /* 2. Street Fighter Arcade Red (P1 Ryu) vs Blue (P2 Ken) overrides */
+      --primary: #ff2e4c;
+      --primary-text: #ff7a8d;
+      --on-primary: #1a0005;
+      --primary-container: #5c0a19;
+      --on-primary-container: #ffd9df;
+
+      --secondary: #00d9ff;
+      --secondary-text: #6ee8ff;
+      --on-secondary: #00141a;
+      --secondary-container: #06394d;
+      --on-secondary-container: #d1f8ff;
+
       --tertiary: #ffe04a;
-      --on-tertiary: #1f1a00;
       --error: #ff4444;
       --on-error: #1a0000;
 
+      /* 3. Shared semantic & scale tokens */
+      --positive: #2ee59d;
+      --warning: #ffe04a;
+      --focus: #ffe04a;
+
+      /* Fighter identity tokens */
+      --p1-red: #ff2e4c;
+      --p1-red-bright: #ff6b7f;
+      --p1-red-dark: #8c0d22;
+      --p1-key-lip: #7a091c;
+      --p1-gi: #e8e4f0;
+      --p1-skin: #e8b896;
+      --p1-hair: #2b1e1c;
+
+      --p2-blue: #00d9ff;
+      --p2-blue-bright: #73ecff;
+      --p2-blue-dark: #006b85;
+      --p2-key-lip: #005870;
+      --p2-gi: #d92638;
+      --p2-skin: #ecc09e;
+      --p2-hair: #f5c842;
+
       /* Data series */
-      --data-1: #ff2d78;
-      --data-2: #00ffcc;
+      --data-1: #ff2e4c;
+      --data-2: #00d9ff;
       --data-3: #ffe04a;
-      --data-4: #b388ff;
+      --data-4: #2ee59d;
       --data-context: #6e6680;
 
       /* Fonts */
@@ -49,109 +79,100 @@
       --font-body: 'Inter', sans-serif;
       --font-label: 'Space Mono', monospace;
 
-      /* Shape */
-      --rounded: 0.125rem;
-      --rounded-lg: 0.25rem;
-      --rounded-full: 0.75rem;
-
-      /* Style effects */
-      --glow-text: 0 0 8px currentColor;
-      --glow-primary: 0 0 16px color-mix(in srgb, var(--primary) 40%, transparent);
-      --glow-secondary: 0 0 16px color-mix(in srgb, var(--secondary) 35%, transparent);
-      --glow-tertiary: 0 0 14px color-mix(in srgb, var(--tertiary) 35%, transparent);
-      --neon-border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);
-      --neon-border-lit: 1px solid color-mix(in srgb, var(--primary) 55%, transparent);
-      --neon-border-cyan: 1px solid color-mix(in srgb, var(--secondary) 35%, transparent);
-      --neon-border-cyan-lit: 1px solid color-mix(in srgb, var(--secondary) 60%, transparent);
-      --neon-inset: inset 0 0 12px color-mix(in srgb, var(--primary) 10%, transparent);
-      --neon-inset-cyan: inset 0 0 12px color-mix(in srgb, var(--secondary) 10%, transparent);
-      --glow-line: drop-shadow(0 0 4px currentColor);
-      --scanlines: repeating-linear-gradient(to bottom, transparent 0 3px, color-mix(in srgb, var(--on-surface) 3%, transparent) 3px 4px);
-      --surface-primary-tint: color-mix(in srgb, var(--primary) 12%, var(--surface-container));
-      --surface-secondary-tint: color-mix(in srgb, var(--secondary) 12%, var(--surface-container));
-      --surface-tertiary-tint: color-mix(in srgb, var(--tertiary) 12%, var(--surface-container));
-      --surface-error-tint: color-mix(in srgb, var(--error) 14%, var(--surface-container));
-
-      /* Shared semantic tokens */
-      --positive: #00ffcc;
-      --warning: #ffe04a;
-      --focus: var(--primary);
-
       /* Type scale (Focused Tool) */
-      --display-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);
-      --headline-size: clamp(1.25rem, 1.1rem + 0.5vw, 1.5rem);
-      --subhead-size: clamp(1.0625rem, 1rem + 0.25vw, 1.1875rem);
+      --display-size: clamp(1.5rem, 1.2rem + 1.2vw, 2.25rem);
+      --headline-size: clamp(1.15rem, 1.02rem + 0.45vw, 1.45rem);
+      --subhead-size: clamp(1rem, 0.95rem + 0.2vw, 1.15rem);
       --body-size: clamp(0.9375rem, 0.9rem + 0.15vw, 1rem);
       --label-size: 0.75rem;
 
-      /* Spacing scale (4pt base) */
+      /* Spacing scale */
       --space-xs: 0.25rem;
       --space-sm: 0.5rem;
       --space-md: 1rem;
       --space-lg: 1.5rem;
       --space-xl: 2.5rem;
       --space-2xl: 4rem;
-      --space-3xl: 6rem;
+
+      /* Shape */
+      --rounded: 0.1875rem;
+      --rounded-lg: 0.375rem;
+      --rounded-key: 0.5rem;
+
+      /* Effects */
+      --glow-text: 0 0 10px currentColor;
+      --glow-p1: 0 0 18px color-mix(in srgb, var(--p1-red) 45%, transparent);
+      --glow-p2: 0 0 18px color-mix(in srgb, var(--p2-blue) 45%, transparent);
+      --glow-gold: 0 0 22px color-mix(in srgb, var(--tertiary) 50%, transparent);
+      --border-p1: 1px solid color-mix(in srgb, var(--p1-red) 45%, transparent);
+      --border-p2: 1px solid color-mix(in srgb, var(--p2-blue) 45%, transparent);
+      --border-subtle: 1px solid var(--outline-variant);
+      --inset-p1: inset 0 0 14px color-mix(in srgb, var(--p1-red) 12%, transparent);
+      --inset-p2: inset 0 0 14px color-mix(in srgb, var(--p2-blue) 12%, transparent);
+      --scanlines: repeating-linear-gradient(
+        to bottom,
+        transparent 0 3px,
+        color-mix(in srgb, var(--on-surface) 3%, transparent) 3px 4px
+      );
 
       /* Motion */
       --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
       --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-      --dur-micro: 120ms;
+      --dur-micro: 110ms;
       --dur-short: 220ms;
-      --dur-long: 420ms;
+      --dur-long: 450ms;
     }
 
-    /* Base reset */
     *, *::before, *::after { box-sizing: border-box; }
-    html, body { overflow-x: clip; margin: 0; padding: 0; }
-    header { position: static !important; }
-
-    body {
+    html, body {
+      overflow-x: clip;
+      margin: 0;
+      padding: 0;
       background-color: var(--background);
       background-image: var(--scanlines);
       color: var(--on-surface);
       font-family: var(--font-body);
       font-size: var(--body-size);
       line-height: 1.55;
-      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
     }
 
-    button, input, select, textarea {
+    button, input, select {
       font-family: inherit;
-      font-size: inherit;
-      color: inherit;
     }
 
-    .page-grid {
-      display: grid;
-      gap: var(--space-lg);
-      padding: var(--space-lg);
-      max-width: 1200px;
-      margin: 0 auto;
-      overflow: hidden;
-    }
-    .page-grid * { min-width: 0; }
-
-    /* Focus rings */
-    :focus-visible {
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible {
       outline: 2px solid var(--focus);
       outline-offset: 2px;
     }
 
-    /* Header / Masthead */
-    .masthead {
+    header { position: static !important; }
+
+    .arcade-shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: var(--space-md) var(--space-lg) var(--space-xl);
+      display: grid;
+      gap: var(--space-md);
+      position: relative;
+    }
+    .arcade-shell * { min-width: 0; }
+
+    /* Top Arcade Masthead */
+    .arcade-header {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
-      align-items: flex-end;
       gap: var(--space-md);
-      padding-bottom: var(--space-md);
-      border-bottom: 1px solid var(--outline-variant);
+      padding-bottom: var(--space-sm);
+      border-bottom: var(--border-subtle);
     }
 
-    .masthead-left {
-      display: flex;
-      flex-direction: column;
+    .brand-block {
+      display: grid;
       gap: var(--space-xs);
     }
 
@@ -160,699 +181,124 @@
       font-size: var(--label-size);
       text-transform: uppercase;
       letter-spacing: 0.1em;
-      color: var(--secondary);
-      text-shadow: var(--glow-text);
-      margin: 0;
+      color: var(--secondary-text);
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-sm);
     }
 
-    .page-title {
+    .brand-title {
       font-family: var(--font-headline);
-      font-weight: 800;
       font-size: var(--display-size);
-      line-height: 1.1;
-      letter-spacing: -0.025em;
-      margin: 0;
-      color: var(--on-surface);
-    }
-
-    .page-title .accent-pink {
-      color: var(--primary);
-    }
-
-    .masthead-subtitle {
-      margin: 0;
-      color: var(--on-surface-variant);
-      max-width: 65ch;
-      font-size: var(--body-size);
-    }
-
-    .masthead-controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: var(--space-sm);
-    }
-
-    /* Badges & Status Indicators */
-    .hud-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--space-xs);
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      padding: var(--space-xs) var(--space-sm);
-      border-radius: var(--rounded);
-      border: 1px solid var(--outline);
-      background: var(--surface-container-low);
-      color: var(--on-surface-variant);
-      min-height: 32px;
-    }
-
-    .hud-badge.is-cyan {
-      border-color: var(--secondary);
-      color: var(--secondary);
-    }
-
-    .hud-badge.is-pink {
-      border-color: var(--primary);
-      color: var(--primary);
-    }
-
-    .hud-badge.is-yellow {
-      border-color: var(--tertiary);
-      color: var(--tertiary);
-    }
-
-    /* Buttons */
-    .btn-neon {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: var(--space-sm);
-      min-height: 44px;
-      padding: var(--space-sm) var(--space-lg);
-      background: var(--surface-container);
-      color: var(--primary);
-      border: var(--neon-border-lit);
-      border-radius: var(--rounded);
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      cursor: pointer;
-      transition: box-shadow var(--dur-short) var(--ease-out),
-                  border-color var(--dur-short) var(--ease-out),
-                  background-color var(--dur-micro) var(--ease-out),
-                  transform var(--dur-micro) var(--ease-out);
-    }
-
-    .btn-neon:hover:not(:disabled) {
-      border-color: var(--primary);
-      box-shadow: var(--glow-primary);
-      text-shadow: var(--glow-text);
-      background: var(--surface-container-high);
-    }
-
-    .btn-neon:active:not(:disabled) {
-      transform: scale(0.98);
-    }
-
-    .btn-neon:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-
-    .btn-neon.is-cyan {
-      color: var(--secondary);
-      border: var(--neon-border-cyan-lit);
-    }
-
-    .btn-neon.is-cyan:hover:not(:disabled) {
-      border-color: var(--secondary);
-      box-shadow: var(--glow-secondary);
-      text-shadow: var(--glow-text);
-    }
-
-    .btn-neon.is-yellow {
-      color: var(--tertiary);
-      border: 1px solid color-mix(in srgb, var(--tertiary) 55%, transparent);
-    }
-
-    .btn-neon.is-yellow:hover:not(:disabled) {
-      border-color: var(--tertiary);
-      box-shadow: var(--glow-tertiary);
-    }
-
-    /* Neon Panels */
-    .neon-panel {
-      background: var(--surface-container);
-      border: var(--neon-border);
-      box-shadow: var(--neon-inset);
-      border-radius: var(--rounded-lg);
-      padding: var(--space-lg);
-    }
-
-    .neon-panel.is-cyan {
-      border: var(--neon-border-cyan);
-      box-shadow: var(--neon-inset-cyan);
-    }
-
-    .neon-panel.is-neutral {
-      border: 1px solid var(--outline-variant);
-      box-shadow: none;
-    }
-
-    /* Arena HUD Container */
-    .arena-shell {
-      display: grid;
-      gap: var(--space-md);
-      background: var(--surface-container);
-      border: 1px solid var(--outline);
-      border-radius: var(--rounded-lg);
-      padding: var(--space-lg);
-    }
-
-    /* Top Street Fighter Health Bars */
-    .hud-bars {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-      gap: var(--space-md);
-      align-items: center;
-    }
-
-    .fighter-hud {
-      display: flex;
-      flex-direction: column;
-      gap: var(--space-xs);
-    }
-
-    .fighter-hud.is-p2 {
-      text-align: right;
-    }
-
-    .fighter-meta-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: var(--space-sm);
-    }
-
-    .fighter-hud.is-p2 .fighter-meta-row {
-      flex-direction: row-reverse;
-    }
-
-    .fighter-name {
-      font-family: var(--font-headline);
-      font-weight: 700;
-      font-size: var(--subhead-size);
-      letter-spacing: -0.01em;
-    }
-
-    .fighter-name.is-p1 {
-      color: var(--primary);
-      text-shadow: var(--glow-text);
-    }
-
-    .fighter-name.is-p2 {
-      color: var(--secondary);
-      text-shadow: var(--glow-text);
-    }
-
-    .hp-numeric {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      color: var(--on-surface);
-    }
-
-    .hp-track {
-      position: relative;
-      height: 22px;
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline);
-      border-radius: var(--rounded);
-      overflow: hidden;
-    }
-
-    .hp-track.is-p1 {
-      border-color: color-mix(in srgb, var(--primary) 55%, transparent);
-    }
-
-    .hp-track.is-p2 {
-      border-color: color-mix(in srgb, var(--secondary) 55%, transparent);
-    }
-
-    .hp-fill {
-      height: 100%;
-      width: 100%;
-      transition: transform var(--dur-long) var(--ease-out),
-                  background-color var(--dur-short) var(--ease-out);
-    }
-
-    .hp-fill.is-p1 {
-      background: var(--primary);
-      transform-origin: left center;
-    }
-
-    .hp-fill.is-p2 {
-      background: var(--secondary);
-      transform-origin: right center;
-    }
-
-    .hp-fill.is-critical {
-      background: var(--error);
-    }
-
-    .fighter-sub-stats {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-sm);
-      align-items: center;
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      color: var(--on-surface-variant);
-    }
-
-    .fighter-hud.is-p2 .fighter-sub-stats {
-      justify-content: flex-end;
-    }
-
-    .stat-pill-mono {
-      padding: 2px var(--space-xs);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--rounded);
-      background: var(--surface-container-low);
-    }
-
-    .stat-pill-mono.is-combo {
-      border-color: var(--tertiary);
-      color: var(--tertiary);
-    }
-
-    /* Center Timer Box */
-    .center-clock {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      min-width: 108px;
-      padding: var(--space-sm) var(--space-md);
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline);
-      border-radius: var(--rounded);
-      text-align: center;
-    }
-
-    .round-label {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--on-surface-variant);
-    }
-
-    .timer-value {
-      font-family: var(--font-label);
-      font-size: 1.75rem;
-      font-weight: 700;
-      line-height: 1.1;
-      font-variant-numeric: tabular-nums;
-      color: var(--on-surface);
-    }
-
-    .timer-value.is-low {
-      color: var(--tertiary);
-      text-shadow: var(--glow-text);
-    }
-
-    /* Visual Fighting Stage */
-    .battle-stage {
-      position: relative;
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--rounded);
-      padding: var(--space-md);
-      overflow: hidden;
-      min-height: 185px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-      align-items: center;
-      gap: var(--space-md);
-    }
-
-    .stage-bg-svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-      opacity: 0.55;
-    }
-
-    .fighter-slot {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: var(--space-xs);
-    }
-
-    .fighter-sprite {
-      width: 120px;
-      height: 112px;
-      transition: transform var(--dur-short) var(--ease-out),
-                  filter var(--dur-short) var(--ease-out),
-                  opacity var(--dur-short) var(--ease-out);
-    }
-
-    .fighter-sprite.attack-right {
-      transform: translateX(34px) scale(1.06);
-      filter: drop-shadow(0 0 12px var(--primary));
-    }
-
-    .fighter-sprite.attack-left {
-      transform: translateX(-34px) scale(1.06);
-      filter: drop-shadow(0 0 12px var(--secondary));
-    }
-
-    .fighter-sprite.hit-recoil-left {
-      transform: translateX(-18px) rotate(-7deg);
-      filter: drop-shadow(0 0 10px var(--error));
-    }
-
-    .fighter-sprite.hit-recoil-right {
-      transform: translateX(18px) rotate(7deg);
-      filter: drop-shadow(0 0 10px var(--error));
-    }
-
-    .fighter-sprite.is-ko {
-      transform: translateY(20px) rotate(-18deg);
-      opacity: 0.45;
-    }
-
-    .fighter-sprite.is-ko-p2 {
-      transform: translateY(20px) rotate(18deg);
-      opacity: 0.45;
-    }
-
-    .damage-callout {
-      min-height: 24px;
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      color: var(--on-surface-variant);
-      transition: transform var(--dur-micro) var(--ease-out), opacity var(--dur-micro) var(--ease-out);
-    }
-
-    .damage-callout.is-hit {
-      color: var(--error);
-      text-shadow: var(--glow-text);
-      transform: scale(1.08);
-    }
-
-    .damage-callout.is-crit {
-      color: var(--tertiary);
-      text-shadow: var(--glow-text);
-      transform: scale(1.12);
-    }
-
-    .damage-callout.is-win {
-      color: var(--secondary);
-      text-shadow: var(--glow-text);
-    }
-
-    .stage-center-banner {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      gap: var(--space-xs);
-      max-width: 240px;
-    }
-
-    .vs-badge {
-      font-family: var(--font-headline);
       font-weight: 800;
-      font-size: 1.5rem;
-      letter-spacing: 0.04em;
-      color: var(--tertiary);
-      text-shadow: var(--glow-text);
-    }
-
-    .action-announce {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      padding: var(--space-xs) var(--space-sm);
-      border-radius: var(--rounded);
-      background: var(--surface-container);
-      border: 1px solid var(--outline);
+      letter-spacing: -0.025em;
+      line-height: 1.1;
+      margin: 0;
       color: var(--on-surface);
     }
 
-    /* Question Panel */
-    .question-box {
-      background: var(--surface-container-high);
-      border: 1px solid var(--outline);
-      border-radius: var(--rounded-lg);
-      padding: var(--space-lg);
-      display: grid;
-      gap: var(--space-md);
+    .brand-title .accent-p1 {
+      color: var(--p1-red-bright);
+      text-shadow: 0 0 12px color-mix(in srgb, var(--p1-red) 55%, transparent);
     }
 
-    .question-header {
+    .brand-title .accent-p2 {
+      color: var(--p2-blue-bright);
+      text-shadow: 0 0 12px color-mix(in srgb, var(--p2-blue) 55%, transparent);
+    }
+
+    .toolbar-actions {
       display: flex;
       flex-wrap: wrap;
-      justify-content: space-between;
       align-items: center;
       gap: var(--space-sm);
     }
 
-    .question-prompt {
-      font-family: var(--font-headline);
-      font-weight: 600;
-      font-size: var(--headline-size);
-      line-height: 1.35;
-      color: var(--on-surface);
-      margin: 0;
-    }
-
-    .question-hint-id {
-      margin: 0;
-      font-size: var(--body-size);
-      color: var(--on-surface-variant);
-    }
-
-    .feedback-banner {
-      display: none;
-      padding: var(--space-md);
+    .status-pill {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      padding: var(--space-xs) var(--space-sm);
       border-radius: var(--rounded);
       border: 1px solid var(--outline);
-      background: var(--surface-container-low);
-      gap: var(--space-sm);
-    }
-
-    .feedback-banner.is-visible {
-      display: grid;
-    }
-
-    .feedback-banner.is-p1 {
-      border-color: var(--primary);
-      background: var(--surface-primary-tint);
-    }
-
-    .feedback-banner.is-p2 {
-      border-color: var(--secondary);
-      background: var(--surface-secondary-tint);
-    }
-
-    .feedback-banner.is-draw {
-      border-color: var(--tertiary);
-      background: var(--surface-tertiary-tint);
-    }
-
-    .feedback-title {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin: 0;
-    }
-
-    .feedback-text {
-      margin: 0;
-      color: var(--on-surface);
-    }
-
-    /* Split Controls Grid (Player 1 A/S/D/F vs Player 2 1/2/3/4) */
-    .split-controls {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: var(--space-lg);
-    }
-
-    .player-pad {
-      display: grid;
-      gap: var(--space-sm);
-      align-content: start;
-    }
-
-    .pad-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: var(--space-sm);
-      padding-bottom: var(--space-xs);
-      border-bottom: 1px solid var(--outline-variant);
-    }
-
-    .pad-title {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      margin: 0;
-    }
-
-    .pad-title.is-p1 { color: var(--primary); }
-    .pad-title.is-p2 { color: var(--secondary); }
-
-    .pad-keys-hint {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
+      background: var(--surface-container);
       color: var(--on-surface-variant);
-    }
-
-    .option-list {
-      display: grid;
-      gap: var(--space-sm);
-    }
-
-    .option-btn {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
+      display: inline-flex;
       align-items: center;
-      gap: var(--space-md);
-      width: 100%;
-      min-height: 48px;
-      padding: var(--space-sm) var(--space-md);
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--rounded);
-      text-align: left;
+      gap: var(--space-xs);
+    }
+    .status-pill.is-ok {
+      border-color: color-mix(in srgb, var(--positive) 55%, transparent);
+      color: var(--positive);
+    }
+    .status-pill.is-fallback {
+      border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+      color: var(--warning);
+    }
+    .status-pill.is-loading {
+      border-color: color-mix(in srgb, var(--secondary) 55%, transparent);
+      color: var(--secondary-text);
+    }
+
+    .btn-arcade {
+      min-height: 44px;
+      padding: var(--space-xs) var(--space-md);
+      background: var(--surface-container);
       color: var(--on-surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
       cursor: pointer;
-      transition: border-color var(--dur-micro) var(--ease-out),
-                  background-color var(--dur-micro) var(--ease-out),
-                  box-shadow var(--dur-micro) var(--ease-out),
-                  transform var(--dur-micro) var(--ease-out);
-    }
-
-    .option-btn.is-p1:hover:not(:disabled) {
-      border-color: var(--primary);
-      background: var(--surface-container-high);
-      box-shadow: var(--glow-primary);
-    }
-
-    .option-btn.is-p2:hover:not(:disabled) {
-      border-color: var(--secondary);
-      background: var(--surface-container-high);
-      box-shadow: var(--glow-secondary);
-    }
-
-    .option-btn:active:not(:disabled) {
-      transform: scale(0.99);
-    }
-
-    .option-btn:disabled {
-      cursor: not-allowed;
-      opacity: 0.6;
-    }
-
-    .option-btn.is-correct {
-      opacity: 1;
-      border-color: var(--secondary);
-      background: var(--surface-secondary-tint);
-      box-shadow: var(--glow-secondary);
-    }
-
-    .option-btn.is-wrong {
-      opacity: 1;
-      border-color: var(--error);
-      background: var(--surface-error-tint);
-    }
-
-    .option-btn.is-locked-p1 {
-      border-color: var(--primary);
-      background: var(--surface-primary-tint);
-    }
-
-    .keycap {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-width: 34px;
-      height: 30px;
-      padding: 0 var(--space-xs);
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      font-weight: 700;
-      border-radius: var(--rounded);
-      background: var(--surface-container-high);
-      border: 1px solid var(--outline);
+      gap: var(--space-xs);
+      transition: border-color var(--dur-short) var(--ease-out),
+                  box-shadow var(--dur-short) var(--ease-out),
+                  background-color var(--dur-short) var(--ease-out),
+                  transform var(--dur-micro) var(--ease-out);
     }
 
-    .keycap.is-p1 {
-      color: var(--primary);
-      border-color: var(--primary);
-    }
-
-    .keycap.is-p2 {
-      color: var(--secondary);
+    .btn-arcade:hover {
       border-color: var(--secondary);
+      box-shadow: var(--glow-p2);
+      background: var(--surface-container-high);
     }
 
-    .option-label {
-      overflow-wrap: break-word;
-      line-height: 1.35;
+    .btn-arcade:active {
+      transform: translateY(2px);
     }
 
-    .arena-footer-actions {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
+    .btn-arcade.is-primary {
+      border-color: var(--p1-red);
+      color: var(--p1-red-bright);
+    }
+    .btn-arcade.is-primary:hover {
+      box-shadow: var(--glow-p1);
+      background: color-mix(in srgb, var(--p1-red) 15%, var(--surface-container));
+    }
+
+    .btn-arcade.is-active {
+      border-color: var(--tertiary);
+      color: var(--tertiary);
+      background: color-mix(in srgb, var(--tertiary) 12%, var(--surface-container));
+    }
+
+    /* Collapsible Control / Config Panel */
+    .config-drawer {
+      background: var(--surface-container-low);
+      border: var(--border-subtle);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md);
+      display: none;
       gap: var(--space-md);
-      padding-top: var(--space-sm);
-      border-top: 1px solid var(--outline-variant);
     }
-
-    /* Section Headings */
-    .section-block {
+    .config-drawer.is-open {
       display: grid;
-      gap: var(--space-md);
-    }
-
-    .section-heading {
-      font-family: var(--font-headline);
-      font-weight: 700;
-      font-size: var(--headline-size);
-      letter-spacing: -0.01em;
-      margin: 0;
-      color: var(--on-surface);
-    }
-
-    .section-desc {
-      margin: 0;
-      color: var(--on-surface-variant);
-      max-width: 68ch;
-    }
-
-    /* Asymmetric Dashboard Grid below arena */
-    .tools-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-      gap: var(--space-lg);
-      align-items: start;
-    }
-
-    /* Form Controls */
-    .form-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-      gap: var(--space-md);
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
       align-items: end;
     }
 
@@ -865,222 +311,787 @@
       font-family: var(--font-label);
       font-size: var(--label-size);
       text-transform: uppercase;
-      letter-spacing: 0.08em;
+      letter-spacing: 0.07em;
       color: var(--on-surface-variant);
     }
 
-    .field-input,
-    .field-select,
-    .field-textarea {
-      width: 100%;
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline-variant);
-      border-bottom: 2px solid var(--primary);
-      border-radius: var(--rounded);
-      padding: var(--space-sm) var(--space-md);
-      color: var(--on-surface);
+    .arcade-select,
+    .arcade-input {
       min-height: 44px;
-      transition: border-color var(--dur-micro) var(--ease-out),
-                  box-shadow var(--dur-micro) var(--ease-out);
+      padding: var(--space-xs) var(--space-md);
+      background: var(--surface-container);
+      color: var(--on-surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded);
+      font-size: var(--body-size);
+      width: 100%;
     }
-
-    .field-select {
+    .arcade-select {
       padding-right: var(--space-xl);
     }
-
-    .field-input.is-cyan,
-    .field-select.is-cyan,
-    .field-textarea.is-cyan {
-      border-bottom-color: var(--secondary);
-    }
-
-    .field-input:focus,
-    .field-select:focus,
-    .field-textarea:focus {
-      outline: none;
-      border-color: var(--primary);
-      box-shadow: var(--glow-primary);
-    }
-
-    .field-input.is-cyan:focus,
-    .field-select.is-cyan:focus,
-    .field-textarea.is-cyan:focus {
+    .arcade-input:focus,
+    .arcade-select:focus {
       border-color: var(--secondary);
-      box-shadow: var(--glow-secondary);
+      box-shadow: var(--glow-p2);
     }
 
-    .field-textarea {
-      min-height: 140px;
-      font-family: var(--font-label);
-      font-size: 0.8125rem;
-      line-height: 1.5;
-      resize: vertical;
-    }
-
-    .inline-status {
+    .fetch-feedback {
+      grid-column: 1 / -1;
       font-family: var(--font-label);
       font-size: var(--label-size);
-      padding: var(--space-sm) var(--space-md);
-      border-radius: var(--rounded);
-      border: 1px solid var(--outline-variant);
-      background: var(--surface-container-low);
       color: var(--on-surface-variant);
-      min-height: 40px;
+      padding: var(--space-sm) var(--space-md);
+      background: var(--surface-container);
+      border-left: 3px solid var(--secondary);
+      border-radius: var(--rounded);
+    }
+    .fetch-feedback.is-warn {
+      border-left-color: var(--warning);
+      color: var(--warning);
+    }
+
+    /* Fighter HUD Bar (Street Fighter Arcade Arena Top) */
+    .fighter-hud {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      gap: var(--space-md);
+      align-items: stretch;
+      background: var(--surface-container);
+      border: var(--border-subtle);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md);
+      position: relative;
+    }
+
+    .fighter-card {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: var(--space-md);
+      align-items: center;
+      padding: var(--space-sm);
+      border-radius: var(--rounded-lg);
+      background: var(--surface-container-low);
+      position: relative;
+      transition: box-shadow var(--dur-short) var(--ease-out),
+                  transform var(--dur-short) var(--ease-out);
+    }
+
+    .fighter-card.p1 {
+      border: var(--border-p1);
+      box-shadow: var(--inset-p1);
+    }
+
+    .fighter-card.p2 {
+      grid-template-columns: minmax(0, 1fr) auto;
+      border: var(--border-p2);
+      box-shadow: var(--inset-p2);
+    }
+
+    .fighter-card.is-attacking.p1 {
+      transform: translateX(8px) scale(1.015);
+      box-shadow: var(--glow-p1);
+    }
+    .fighter-card.is-attacking.p2 {
+      transform: translateX(-8px) scale(1.015);
+      box-shadow: var(--glow-p2);
+    }
+    .fighter-card.is-hit {
+      animation: fighter-shake 360ms var(--ease-out);
+    }
+
+    @keyframes fighter-shake {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-8px); filter: brightness(1.5); }
+      45% { transform: translateX(7px); }
+      70% { transform: translateX(-4px); }
+    }
+
+    .avatar-frame {
+      width: 78px;
+      height: 78px;
+      border-radius: var(--rounded-lg);
+      background: var(--background);
       display: flex;
       align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .fighter-card.p1 .avatar-frame {
+      border: 2px solid var(--p1-red);
+      box-shadow: var(--glow-p1);
+    }
+    .fighter-card.p2 .avatar-frame {
+      border: 2px solid var(--p2-blue);
+      box-shadow: var(--glow-p2);
     }
 
-    .inline-status.is-ok {
-      border-color: var(--secondary);
-      color: var(--secondary);
+    .avatar-svg {
+      width: 72px;
+      height: 72px;
+      display: block;
     }
 
-    .inline-status.is-err {
-      border-color: var(--error);
-      color: var(--error);
-    }
-
-    /* Key Figures Grid */
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-      gap: var(--space-md);
-    }
-
-    .kpi-tile {
-      background: var(--surface-container-low);
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--rounded);
-      padding: var(--space-md);
+    .hud-stats {
       display: grid;
       gap: var(--space-xs);
     }
 
-    .kpi-label {
-      font-family: var(--font-label);
-      font-size: var(--label-size);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--on-surface-variant);
+    .fighter-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+    }
+    .fighter-card.p2 .fighter-top-row {
+      flex-direction: row-reverse;
     }
 
-    .kpi-value {
+    .fighter-name {
       font-family: var(--font-headline);
-      font-weight: 700;
-      font-size: 1.65rem;
-      line-height: 1.1;
-      font-variant-numeric: tabular-nums;
-      color: var(--primary);
-      text-shadow: var(--glow-text);
+      font-size: var(--headline-size);
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      margin: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--space-xs);
     }
+    .fighter-card.p1 .fighter-name { color: var(--p1-red-bright); }
+    .fighter-card.p2 .fighter-name { color: var(--p2-blue-bright); }
 
-    .kpi-value.is-cyan { color: var(--secondary); }
-    .kpi-value.is-yellow { color: var(--tertiary); }
-
-    .kpi-caption {
-      font-size: 0.8125rem;
-      color: var(--on-surface-variant);
-    }
-
-    /* Tables */
-    .table-wrap {
-      overflow-x: auto;
-      border: 1px solid var(--outline-variant);
-      border-radius: var(--rounded);
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: var(--body-size);
-    }
-
-    th {
+    .fighter-tag {
       font-family: var(--font-label);
       font-size: var(--label-size);
+      padding: 2px 6px;
+      border-radius: var(--rounded);
+      background: var(--surface-container-high);
+      color: var(--on-surface-variant);
+    }
+
+    .hp-numeric {
+      font-family: var(--font-label);
+      font-size: var(--subhead-size);
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    /* Dynamic Animated HP Bar with Trailing Damage Ghost */
+    .hp-bar-track {
+      height: 20px;
+      background: var(--background);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded);
+      position: relative;
+      overflow: hidden;
+      transform: skewX(-10deg);
+    }
+    .fighter-card.p2 .hp-bar-track {
+      transform: skewX(10deg);
+    }
+
+    .hp-trail {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 100%;
+      background: var(--tertiary);
+      opacity: 0.85;
+      transition: width 700ms var(--ease-out) 160ms;
+    }
+    .fighter-card.p1 .hp-trail { left: 0; }
+    .fighter-card.p2 .hp-trail { right: 0; }
+
+    .hp-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 100%;
+      transition: width 320ms var(--ease-out), background-color var(--dur-short) linear;
+    }
+    .fighter-card.p1 .hp-fill {
+      left: 0;
+      background: linear-gradient(90deg, var(--p1-red-dark), var(--p1-red), var(--p1-red-bright));
+      box-shadow: 0 0 10px var(--p1-red);
+    }
+    .fighter-card.p2 .hp-fill {
+      right: 0;
+      background: linear-gradient(270deg, var(--p2-blue-dark), var(--p2-blue), var(--p2-blue-bright));
+      box-shadow: 0 0 10px var(--p2-blue);
+    }
+    .hp-fill.is-critical {
+      background: linear-gradient(90deg, var(--error), var(--warning)) !important;
+    }
+
+    .hp-segments {
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        90deg,
+        transparent 0 18%,
+        color-mix(in srgb, var(--background) 45%, transparent) 18% 20%
+      );
+      pointer-events: none;
+    }
+
+    /* Combo & Super Meter Row */
+    .combo-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+    }
+    .fighter-card.p2 .combo-row {
+      flex-direction: row-reverse;
+    }
+
+    .combo-badge {
+      padding: 2px 8px;
+      border-radius: var(--rounded);
+      border: 1px solid var(--outline-variant);
+      background: var(--surface-container-high);
+      color: var(--on-surface-variant);
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      transition: transform var(--dur-micro) var(--ease-out),
+                  border-color var(--dur-short) var(--ease-out),
+                  color var(--dur-short) var(--ease-out);
+    }
+    .combo-badge.is-hot {
+      border-color: var(--tertiary);
+      color: var(--tertiary);
+      text-shadow: 0 0 8px color-mix(in srgb, var(--tertiary) 60%, transparent);
+      transform: scale(1.06);
+    }
+
+    .score-readout {
+      color: var(--on-surface-variant);
+    }
+
+    /* Center VS & Timer */
+    .hud-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--space-xs);
+      min-width: 110px;
+      padding: var(--space-xs) var(--space-sm);
+      background: var(--surface-container-low);
+      border: var(--border-subtle);
+      border-radius: var(--rounded-lg);
+    }
+
+    .round-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
       text-transform: uppercase;
       letter-spacing: 0.08em;
-      text-align: left;
-      color: var(--on-surface-variant);
-      background: var(--surface-container-low);
-      padding: var(--space-sm) var(--space-md);
-      border-bottom: 1px solid var(--outline-variant);
+      text-align: center;
     }
 
-    td {
-      padding: var(--space-sm) var(--space-md);
-      border-bottom: 1px solid var(--outline-variant);
-      font-variant-numeric: tabular-nums;
+    .timer-display {
+      font-family: var(--font-label);
+      font-size: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+      font-weight: 700;
+      line-height: 1;
+      color: var(--tertiary);
+      text-shadow: 0 0 10px color-mix(in srgb, var(--tertiary) 40%, transparent);
+    }
+    .timer-display.is-urgent {
+      color: var(--p1-red-bright);
+      text-shadow: 0 0 12px var(--p1-red);
     }
 
-    tbody tr:nth-child(odd) {
-      background: var(--surface-container-low);
-    }
-
-    tbody tr:hover {
+    .vs-badge {
+      font-family: var(--font-headline);
+      font-size: var(--label-size);
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: var(--on-surface);
+      padding: 2px 8px;
+      border-radius: var(--rounded);
+      border: 1px solid var(--outline);
       background: var(--surface-container-high);
     }
 
-    .btn-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--space-sm);
-      align-items: center;
+    /* Floating Combat Hit Banner (1.2s animated, NEVER blocks clicks) */
+    .arena-stage-wrap {
+      position: relative;
+      display: grid;
+      gap: var(--space-md);
     }
 
-    .footer-note {
-      border-top: 1px solid var(--outline-variant);
-      padding-top: var(--space-md);
-      color: var(--on-surface-variant);
-      font-size: 0.875rem;
+    .combat-hit-banner {
+      position: fixed;
+      top: 20%;
+      left: 50%;
+      transform: translate(-50%, -20px) scale(0.88);
+      z-index: 60;
+      pointer-events: none;
+      opacity: 0;
+      padding: var(--space-sm) var(--space-xl);
+      border-radius: var(--rounded-lg);
+      background: color-mix(in srgb, var(--background) 92%, transparent);
+      border: 2px solid var(--tertiary);
+      box-shadow: var(--glow-gold);
+      text-align: center;
+      min-width: min(360px, 90vw);
+      max-width: 92vw;
+    }
+
+    .combat-hit-banner.is-visible {
+      animation: combat-banner-pop 1200ms var(--ease-out) forwards;
+    }
+
+    .combat-hit-banner.tone-p1 {
+      border-color: var(--p1-red);
+      box-shadow: var(--glow-p1);
+    }
+    .combat-hit-banner.tone-p2 {
+      border-color: var(--p2-blue);
+      box-shadow: var(--glow-p2);
+    }
+    .combat-hit-banner.tone-miss {
+      border-color: var(--error);
+      box-shadow: 0 0 20px color-mix(in srgb, var(--error) 50%, transparent);
+    }
+    .combat-hit-banner.tone-ko {
+      border-color: var(--tertiary);
+      box-shadow: var(--glow-gold);
+    }
+
+    @keyframes combat-banner-pop {
+      0% {
+        opacity: 0;
+        transform: translate(-50%, 10px) scale(0.76);
+      }
+      16% {
+        opacity: 1;
+        transform: translate(-50%, 0) scale(1.05);
+      }
+      28% {
+        transform: translate(-50%, 0) scale(1);
+      }
+      78% {
+        opacity: 1;
+        transform: translate(-50%, -4px) scale(1);
+      }
+      100% {
+        opacity: 0;
+        transform: translate(-50%, -22px) scale(0.95);
+      }
+    }
+
+    .banner-move {
+      font-family: var(--font-headline);
+      font-size: clamp(1.25rem, 1.1rem + 0.8vw, 1.75rem);
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--on-surface);
+      margin: 0;
+    }
+    .combat-hit-banner.tone-p1 .banner-move { color: var(--p1-red-bright); }
+    .combat-hit-banner.tone-p2 .banner-move { color: var(--p2-blue-bright); }
+    .combat-hit-banner.tone-miss .banner-move { color: var(--p1-red-bright); }
+    .combat-hit-banner.tone-ko .banner-move { color: var(--tertiary); }
+
+    .banner-detail {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface);
+      margin-top: var(--space-xs);
+    }
+
+    /* Question Stage Card */
+    .question-stage {
+      background: var(--surface-container);
+      border: 1px solid var(--outline);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-lg);
+      display: grid;
+      gap: var(--space-md);
+      transition: opacity var(--dur-short) var(--ease-out),
+                  transform var(--dur-short) var(--ease-out);
+    }
+    .question-stage.is-swapping {
+      opacity: 0.4;
+      transform: translateY(4px);
+    }
+
+    .question-meta {
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       justify-content: space-between;
       gap: var(--space-sm);
     }
 
-    /* Container Queries */
-    .card-wrapper { container-type: inline-size; }
+    .topic-badge {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--rounded);
+      border: 1px solid color-mix(in srgb, var(--secondary) 45%, transparent);
+      color: var(--secondary-text);
+      background: var(--surface-container-low);
+    }
 
-    @container (max-width: 520px) {
-      .hud-bars {
-        grid-template-columns: minmax(0, 1fr);
+    .progress-text {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+
+    .question-prompt {
+      font-family: var(--font-headline);
+      font-size: clamp(1.1rem, 1rem + 0.45vw, 1.35rem);
+      font-weight: 600;
+      line-height: 1.45;
+      color: var(--on-surface);
+      margin: 0;
+    }
+
+    .options-display-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-sm);
+    }
+
+    .option-card {
+      background: var(--surface-container-low);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-sm) var(--space-md);
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      text-align: left;
+      color: var(--on-surface);
+      font-size: var(--body-size);
+      min-height: 52px;
+      cursor: default;
+      transition: border-color var(--dur-short) var(--ease-out),
+                  background-color var(--dur-short) var(--ease-out),
+                  box-shadow var(--dur-short) var(--ease-out);
+    }
+    .option-card.is-clickable {
+      cursor: pointer;
+    }
+    .option-card.is-clickable:hover {
+      border-color: var(--p1-red);
+      background: var(--surface-container-high);
+    }
+    .option-card.is-correct-reveal {
+      border-color: var(--positive);
+      background: color-mix(in srgb, var(--positive) 14%, var(--surface-container));
+      box-shadow: 0 0 14px color-mix(in srgb, var(--positive) 30%, transparent);
+    }
+    .option-card.is-wrong-reveal {
+      border-color: var(--error);
+      background: color-mix(in srgb, var(--error) 14%, var(--surface-container));
+    }
+
+    .option-index-badge {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      font-weight: 700;
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+      border-radius: var(--rounded);
+      background: var(--surface-container-high);
+      border: 1px solid var(--outline);
+      color: var(--tertiary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Inline Grammar Rationale Bar */
+    .rationale-bar {
+      padding: var(--space-sm) var(--space-md);
+      background: var(--surface-container-low);
+      border-left: 3px solid var(--tertiary);
+      border-radius: var(--rounded);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      min-height: 40px;
+    }
+    .rationale-bar strong {
+      color: var(--on-surface);
+    }
+
+    /* 3D Keycap Command Decks (P1: A,S,D,F vs P2: 1,2,3,4) */
+    .command-decks {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-md);
+    }
+
+    .deck-panel {
+      background: var(--surface-container);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-md);
+      display: grid;
+      gap: var(--space-sm);
+    }
+    .deck-panel.p1 {
+      border: var(--border-p1);
+      box-shadow: var(--inset-p1);
+    }
+    .deck-panel.p2 {
+      border: var(--border-p2);
+      box-shadow: var(--inset-p2);
+    }
+
+    .deck-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .deck-panel.p1 .deck-header { color: var(--p1-red-bright); }
+    .deck-panel.p2 .deck-header { color: var(--p2-blue-bright); }
+
+    .keycaps-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-sm);
+    }
+
+    /* Tactile 3D Mechanical Keycap Buttons */
+    .keycap-btn {
+      position: relative;
+      min-height: 58px;
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--rounded-key);
+      border: 1px solid var(--outline);
+      background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--surface-container-low) 100%);
+      color: var(--on-surface);
+      display: flex;
+      align-items: center;
+      gap: var(--space-sm);
+      text-align: left;
+      cursor: pointer;
+      user-select: none;
+      transform: translateY(0);
+      transition: transform var(--dur-micro) var(--ease-out),
+                  box-shadow var(--dur-micro) var(--ease-out),
+                  border-color var(--dur-short) var(--ease-out),
+                  background-color var(--dur-short) var(--ease-out);
+    }
+
+    .deck-panel.p1 .keycap-btn {
+      border-color: color-mix(in srgb, var(--p1-red) 55%, transparent);
+      box-shadow: 0 5px 0 var(--p1-key-lip), 0 8px 14px color-mix(in srgb, var(--background) 80%, transparent);
+    }
+    .deck-panel.p1 .keycap-btn:hover:not(:disabled) {
+      border-color: var(--p1-red-bright);
+      box-shadow: 0 5px 0 var(--p1-key-lip), var(--glow-p1);
+    }
+    .deck-panel.p1 .keycap-btn:active:not(:disabled),
+    .deck-panel.p1 .keycap-btn.is-pressed {
+      transform: translateY(4px);
+      box-shadow: 0 1px 0 var(--p1-key-lip), var(--glow-p1);
+    }
+
+    .deck-panel.p2 .keycap-btn {
+      border-color: color-mix(in srgb, var(--p2-blue) 55%, transparent);
+      box-shadow: 0 5px 0 var(--p2-key-lip), 0 8px 14px color-mix(in srgb, var(--background) 80%, transparent);
+    }
+    .deck-panel.p2 .keycap-btn:hover:not(:disabled) {
+      border-color: var(--p2-blue-bright);
+      box-shadow: 0 5px 0 var(--p2-key-lip), var(--glow-p2);
+    }
+    .deck-panel.p2 .keycap-btn:active:not(:disabled),
+    .deck-panel.p2 .keycap-btn.is-pressed {
+      transform: translateY(4px);
+      box-shadow: 0 1px 0 var(--p2-key-lip), var(--glow-p2);
+    }
+
+    .keycap-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .keycap-3d {
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+      border-radius: var(--rounded);
+      font-family: var(--font-label);
+      font-size: var(--subhead-size);
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-top: 1px solid color-mix(in srgb, var(--on-surface) 30%, transparent);
+    }
+    .deck-panel.p1 .keycap-3d {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border-bottom: 3px solid var(--p1-key-lip);
+      box-shadow: inset 0 1px 4px color-mix(in srgb, var(--p1-red-bright) 35%, transparent);
+    }
+    .deck-panel.p2 .keycap-3d {
+      background: var(--secondary-container);
+      color: var(--on-secondary-container);
+      border-bottom: 3px solid var(--p2-key-lip);
+      box-shadow: inset 0 1px 4px color-mix(in srgb, var(--p2-blue-bright) 35%, transparent);
+    }
+
+    .keycap-option-text {
+      font-size: var(--label-size);
+      font-weight: 600;
+      color: var(--on-surface);
+      line-height: 1.3;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* Post-Match KO Summary Panel (Inline, replaces alert) */
+    .ko-overlay-panel {
+      display: none;
+      background: var(--surface-container);
+      border: 2px solid var(--tertiary);
+      box-shadow: var(--glow-gold);
+      border-radius: var(--rounded-lg);
+      padding: var(--space-lg);
+      gap: var(--space-md);
+    }
+    .ko-overlay-panel.is-open {
+      display: grid;
+    }
+
+    .ko-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-md);
+      border-bottom: var(--border-subtle);
+      padding-bottom: var(--space-md);
+    }
+
+    .ko-title {
+      font-family: var(--font-headline);
+      font-size: var(--display-size);
+      font-weight: 800;
+      color: var(--tertiary);
+      text-shadow: 0 0 14px color-mix(in srgb, var(--tertiary) 45%, transparent);
+      margin: 0;
+    }
+
+    .stats-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+      gap: var(--space-sm);
+    }
+
+    .stat-tile {
+      background: var(--surface-container-low);
+      border: var(--border-subtle);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      display: grid;
+      gap: 2px;
+    }
+    .stat-tile-label {
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+      text-transform: uppercase;
+    }
+    .stat-tile-val {
+      font-family: var(--font-headline);
+      font-size: var(--headline-size);
+      font-weight: 700;
+      color: var(--on-surface);
+    }
+
+    .review-list {
+      display: grid;
+      gap: var(--space-sm);
+      max-height: 280px;
+      overflow-y: auto;
+      padding-right: var(--space-xs);
+    }
+
+    .review-item {
+      background: var(--surface-container-low);
+      border-left: 3px solid var(--positive);
+      border-radius: var(--rounded);
+      padding: var(--space-sm) var(--space-md);
+      font-size: var(--label-size);
+      display: grid;
+      gap: 4px;
+    }
+    .review-item.is-miss {
+      border-left-color: var(--error);
+    }
+
+    /* Footer & Attribution */
+    .arcade-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-sm);
+      padding-top: var(--space-sm);
+      border-top: var(--border-subtle);
+      font-family: var(--font-label);
+      font-size: var(--label-size);
+      color: var(--on-surface-variant);
+    }
+
+    @media (max-width: 780px) {
+      .fighter-hud {
+        grid-template-columns: 1fr;
       }
-      .center-clock {
-        order: -1;
-      }
-      .fighter-hud.is-p2 {
-        text-align: left;
-      }
-      .fighter-hud.is-p2 .fighter-meta-row {
+      .hud-center {
         flex-direction: row;
+        justify-content: space-between;
+        width: 100%;
       }
-      .fighter-hud.is-p2 .fighter-sub-stats {
-        justify-content: flex-start;
+      .command-decks {
+        grid-template-columns: 1fr;
       }
     }
 
-    /* Mobile Page Layout */
     @media (max-width: 640px) {
-      .page-grid {
+      .arcade-shell {
         padding: var(--space-sm);
-        gap: var(--space-md);
       }
-      .arena-shell,
-      .neon-panel {
-        padding: var(--space-md);
+      .options-display-grid,
+      .keycaps-grid {
+        grid-template-columns: 1fr;
       }
-      .split-controls,
-      .tools-grid {
-        grid-template-columns: minmax(0, 1fr);
+      .avatar-frame {
+        width: 60px;
+        height: 60px;
       }
-      .battle-stage {
-        grid-template-columns: minmax(0, 1fr);
-        text-align: center;
-      }
-      .fighter-sprite {
-        width: 96px;
-        height: 90px;
+      .avatar-svg {
+        width: 56px;
+        height: 56px;
       }
     }
 
@@ -1094,893 +1105,781 @@
   </style>
 </head>
 <body>
-  <main class="page-grid">
-    <!-- MASTHEAD -->
-    <header class="masthead">
-      <div class="masthead-left">
-        <p class="kicker">Arena Pertarungan Edukasi · ASAS Bahasa Inggris Kelas 7</p>
-        <h1 class="page-title">Street Quiz <span class="accent-pink">Fighter</span>: Duel 2 Pemain</h1>
-        <p class="masthead-subtitle">
-          Adu cepat dan tepat menjawab soal Asesmen Sumatif Akhir Semester (ASAS) Bahasa Inggris SMP Kelas 7.
-          Pemain 1 menyerang dengan tombol <strong>A / S / D / F</strong> dan Pemain 2 dengan tombol <strong>1 / 2 / 3 / 4</strong>.
-        </p>
+  <main class="arcade-shell">
+    <!-- Top Arcade Header -->
+    <header class="arcade-header">
+      <div class="brand-block">
+        <span class="kicker">ARCADE EDITION • ASAS BAHASA INGGRIS VII</span>
+        <h1 class="brand-title">
+          GRAMMAR<span class="accent-p1">CLASH</span> <span class="accent-p2">HOLISTIC</span>
+        </h1>
       </div>
-      <div class="masthead-controls">
-        <span id="api-status-badge" class="hud-badge is-cyan">API: Memuat…</span>
-        <button type="button" id="sound-toggle-btn" class="btn-neon is-cyan" onclick="toggleSound()">
-          Suara: Aktif
+
+      <div class="toolbar-actions">
+        <span id="source-status-pill" class="status-pill is-ok">BANK SOAL SIAP</span>
+        <button type="button" id="btn-mode-toggle" class="btn-arcade" onclick="toggleGameMode()">
+          Mode: 2P Lokal
         </button>
-        <button type="button" id="new-match-btn" class="btn-neon" onclick="startNewMatch()">
-          Mulai Duel Baru
+        <button type="button" id="btn-sound-toggle" class="btn-arcade is-active" onclick="toggleSound()">
+          Suara: ON
+        </button>
+        <button type="button" id="btn-settings-toggle" class="btn-arcade" onclick="toggleSettingsDrawer()" aria-expanded="false" aria-controls="config-drawer">
+          Pengaturan
+        </button>
+        <button type="button" id="btn-restart" class="btn-arcade is-primary" onclick="restartMatch()">
+          Tanding Ulang
         </button>
       </div>
     </header>
 
-    <!-- MAIN BATTLE ARENA -->
-    <section class="arena-shell card-wrapper" aria-label="Arena Duel Pertanyaan">
-      <!-- Top Street Fighter HP HUD -->
-      <div class="hud-bars">
-        <!-- Player 1 HUD -->
-        <div class="fighter-hud is-p1">
-          <div class="fighter-meta-row">
-            <span id="hud-p1-name" class="fighter-name is-p1">P1 · RYU-7</span>
-            <span id="hud-p1-hp-text" class="hp-numeric">100 / 100 HP</span>
-          </div>
-          <div class="hp-track is-p1" role="progressbar" aria-label="HP Pemain 1" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="p1-hp-role">
-            <div id="p1-hp-bar" class="hp-fill is-p1"></div>
-          </div>
-          <div class="fighter-sub-stats">
-            <span id="hud-p1-score" class="stat-pill-mono">Skor: 0</span>
-            <span id="hud-p1-combo" class="stat-pill-mono is-combo">Kombo: 0x</span>
-            <span id="hud-p1-acc" class="stat-pill-mono">Benar: 0</span>
-          </div>
-        </div>
-
-        <!-- Center Match Clock & Question Index -->
-        <div class="center-clock">
-          <span id="round-counter" class="round-label">SOAL 1 / 12</span>
-          <span id="timer-display" class="timer-value">15</span>
-          <span class="round-label">DETIK</span>
-        </div>
-
-        <!-- Player 2 HUD -->
-        <div class="fighter-hud is-p2">
-          <div class="fighter-meta-row">
-            <span id="hud-p2-name" class="fighter-name is-p2">P2 · KEN-7</span>
-            <span id="hud-p2-hp-text" class="hp-numeric">100 / 100 HP</span>
-          </div>
-          <div class="hp-track is-p2" role="progressbar" aria-label="HP Pemain 2" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="p2-hp-role">
-            <div id="p2-hp-bar" class="hp-fill is-p2"></div>
-          </div>
-          <div class="fighter-sub-stats">
-            <span id="hud-p2-score" class="stat-pill-mono">Skor: 0</span>
-            <span id="hud-p2-combo" class="stat-pill-mono is-combo">Kombo: 0x</span>
-            <span id="hud-p2-acc" class="stat-pill-mono">Benar: 0</span>
-          </div>
-        </div>
+    <!-- Collapsible Settings & AP_URL Fetch Panel -->
+    <section id="config-drawer" class="config-drawer" aria-label="Pengaturan Pertandingan dan Sumber Soal">
+      <div class="field-group">
+        <label for="select-deck" class="field-label">Paket Soal (Materi ASAS VII)</label>
+        <select id="select-deck" class="arcade-select" onchange="changeDeck(this.value)">
+          <option value="all">Semua Materi (Campuran 28 Soal)</option>
+          <option value="food">Food &amp; Quantifiers (Unit 2)</option>
+          <option value="tech">Tech &amp; Present Continuous (Unit 3)</option>
+          <option value="world">Big World &amp; Comparatives (Unit 4)</option>
+          <option value="reading">Reading &amp; Evaluasi HOTS</option>
+        </select>
       </div>
 
-      <!-- Visual Fighting Stage -->
-      <div class="battle-stage">
-        <svg class="stage-bg-svg" viewBox="0 0 800 200" preserveAspectRatio="none" aria-hidden="true">
-          <line x1="0" y1="168" x2="800" y2="168" stroke="var(--outline)" stroke-width="2" />
-          <line x1="100" y1="168" x2="40" y2="200" stroke="var(--outline-variant)" stroke-width="1" />
-          <line x1="250" y1="168" x2="220" y2="200" stroke="var(--outline-variant)" stroke-width="1" />
-          <line x1="400" y1="168" x2="400" y2="200" stroke="var(--outline-variant)" stroke-width="1" />
-          <line x1="550" y1="168" x2="580" y2="200" stroke="var(--outline-variant)" stroke-width="1" />
-          <line x1="700" y1="168" x2="760" y2="200" stroke="var(--outline-variant)" stroke-width="1" />
-          <rect x="60" y="65" width="44" height="103" fill="none" stroke="var(--outline-variant)" stroke-width="1" />
-          <rect x="120" y="92" width="38" height="76" fill="none" stroke="var(--outline-variant)" stroke-width="1" />
-          <rect x="640" y="80" width="42" height="88" fill="none" stroke="var(--outline-variant)" stroke-width="1" />
-          <rect x="700" y="55" width="52" height="113" fill="none" stroke="var(--outline-variant)" stroke-width="1" />
-        </svg>
-
-        <!-- Fighter 1 -->
-        <div class="fighter-slot">
-          <svg id="p1-sprite" class="fighter-sprite" viewBox="0 0 120 112" aria-hidden="true">
-            <!-- Cyber martial artist P1 facing right -->
-            <ellipse cx="56" cy="104" rx="28" ry="5" fill="var(--outline-variant)" />
-            <!-- Legs -->
-            <path d="M46 72 L34 100 L44 100 L54 74 Z" fill="var(--surface-container-high)" stroke="var(--primary)" stroke-width="2" />
-            <path d="M60 72 L76 100 L86 100 L68 72 Z" fill="var(--surface-container-high)" stroke="var(--primary)" stroke-width="2" />
-            <!-- Torso -->
-            <rect x="42" y="38" width="28" height="36" rx="4" fill="var(--surface-container)" stroke="var(--primary)" stroke-width="2.5" />
-            <!-- Belt -->
-            <rect x="42" y="64" width="28" height="5" fill="var(--tertiary)" />
-            <!-- Punching Arm -->
-            <path d="M68 44 L98 40 L98 50 L68 54 Z" fill="var(--surface-container-high)" stroke="var(--primary)" stroke-width="2" />
-            <circle cx="101" cy="45" r="7" fill="var(--primary)" />
-            <!-- Guard Arm -->
-            <path d="M42 46 L26 56 L32 64 L44 54 Z" fill="var(--surface-container-high)" stroke="var(--primary)" stroke-width="2" />
-            <!-- Head & Headband -->
-            <circle cx="56" cy="24" r="13" fill="var(--surface-container-high)" stroke="var(--primary)" stroke-width="2.5" />
-            <rect x="43" y="16" width="26" height="5" fill="var(--primary)" />
-            <path d="M43 18 L24 12 L28 21 Z" fill="var(--primary)" />
-            <rect x="58" y="21" width="9" height="4" rx="1" fill="var(--tertiary)" />
-          </svg>
-          <div id="p1-callout" class="damage-callout">SIAP BERTARUNG</div>
-        </div>
-
-        <!-- Center Banner -->
-        <div class="stage-center-banner">
-          <span class="vs-badge" id="stage-vs-text">VS</span>
-          <span class="action-announce" id="stage-status-text">Jawab Cepat Untuk Menyerang!</span>
-        </div>
-
-        <!-- Fighter 2 -->
-        <div class="fighter-slot">
-          <svg id="p2-sprite" class="fighter-sprite" viewBox="0 0 120 112" aria-hidden="true">
-            <!-- Cyber martial artist P2 facing left -->
-            <ellipse cx="64" cy="104" rx="28" ry="5" fill="var(--outline-variant)" />
-            <!-- Legs -->
-            <path d="M74 72 L86 100 L76 100 L66 74 Z" fill="var(--surface-container-high)" stroke="var(--secondary)" stroke-width="2" />
-            <path d="M60 72 L44 100 L34 100 L52 72 Z" fill="var(--surface-container-high)" stroke="var(--secondary)" stroke-width="2" />
-            <!-- Torso -->
-            <rect x="50" y="38" width="28" height="36" rx="4" fill="var(--surface-container)" stroke="var(--secondary)" stroke-width="2.5" />
-            <!-- Belt -->
-            <rect x="50" y="64" width="28" height="5" fill="var(--tertiary)" />
-            <!-- Punching Arm -->
-            <path d="M52 44 L22 40 L22 50 L52 54 Z" fill="var(--surface-container-high)" stroke="var(--secondary)" stroke-width="2" />
-            <circle cx="19" cy="45" r="7" fill="var(--secondary)" />
-            <!-- Guard Arm -->
-            <path d="M78 46 L94 56 L88 64 L76 54 Z" fill="var(--surface-container-high)" stroke="var(--secondary)" stroke-width="2" />
-            <!-- Head & Visor -->
-            <circle cx="64" cy="24" r="13" fill="var(--surface-container-high)" stroke="var(--secondary)" stroke-width="2.5" />
-            <rect x="51" y="16" width="26" height="5" fill="var(--secondary)" />
-            <path d="M77 18 L96 12 L92 21 Z" fill="var(--secondary)" />
-            <rect x="53" y="21" width="9" height="4" rx="1" fill="var(--tertiary)" />
-          </svg>
-          <div id="p2-callout" class="damage-callout">SIAP BERTARUNG</div>
-        </div>
+      <div class="field-group">
+        <label for="select-cpu-speed" class="field-label">Kecepatan CPU (Mode 1P vs AI)</label>
+        <select id="select-cpu-speed" class="arcade-select" onchange="changeCpuSpeed(this.value)">
+          <option value="5200">Santai (5.2 detik)</option>
+          <option value="3400" selected>Normal (3.4 detik)</option>
+          <option value="2100">Arcade Pro (2.1 detik)</option>
+        </select>
       </div>
 
-      <!-- Active Question Prompt -->
-      <div class="question-box">
-        <div class="question-header">
-          <div class="btn-row">
-            <span id="question-topic-badge" class="hud-badge is-yellow">TOPIK: MEMUAT</span>
-            <span id="question-damage-badge" class="hud-badge is-pink">SERANGAN: 15 HP</span>
-          </div>
-          <span id="turn-mode-badge" class="hud-badge is-cyan">MODE: REBUTAN CEPAT</span>
-        </div>
-
-        <h2 id="question-text" class="question-prompt">Memuat soal ASAS Bahasa Inggris Kelas 7…</h2>
-        <p id="question-hint" class="question-hint-id">Pilih jawaban tercepat dengan menekan tombol keyboard atau klik opsi di panel masing-masing pemain.</p>
-
-        <!-- Round Feedback & Pembahasan -->
-        <div id="feedback-banner" class="feedback-banner" role="status" aria-live="polite">
-          <p id="feedback-title" class="feedback-title">HASIL RONDE</p>
-          <p id="feedback-body" class="feedback-text"></p>
-        </div>
+      <div class="field-group">
+        <label for="input-ap-url" class="field-label">Endpoint AP_URL (Opsional JSON)</label>
+        <input id="input-ap-url" type="url" class="arcade-input" placeholder="Kosongkan untuk Bank Soal Lokal">
       </div>
 
-      <!-- Split Controls: Player 1 (A/S/D/F) vs Player 2 (1/2/3/4) -->
-      <div class="split-controls">
-        <!-- Player 1 Pad -->
-        <div class="neon-panel player-pad" id="p1-pad">
-          <div class="pad-header">
-            <h3 class="pad-title is-p1" id="pad-p1-label">Pemain 1 — Serangan</h3>
-            <span class="pad-keys-hint">Keyboard: [A] [S] [D] [F]</span>
-          </div>
-          <div class="option-list" id="p1-options"></div>
-        </div>
-
-        <!-- Player 2 Pad -->
-        <div class="neon-panel is-cyan player-pad" id="p2-pad">
-          <div class="pad-header">
-            <h3 class="pad-title is-p2" id="pad-p2-label">Pemain 2 — Serangan</h3>
-            <span class="pad-keys-hint">Keyboard: [1] [2] [3] [4]</span>
-          </div>
-          <div class="option-list" id="p2-options"></div>
-        </div>
+      <div class="field-group">
+        <span class="field-label">Sinkronisasi Soal &amp; Fallback</span>
+        <button type="button" id="btn-sync-url" class="btn-arcade" onclick="syncQuestionsFromEndpoint()">
+          Muat Soal / Uji Fallback
+        </button>
       </div>
 
-      <!-- Arena Footer Controls -->
-      <div class="arena-footer-actions">
-        <span id="keyboard-tip" class="hud-badge">Pintasan: [Spasi] atau [Enter] untuk Soal Berikutnya</span>
-        <div class="btn-row">
-          <button type="button" id="skip-btn" class="btn-neon is-yellow" onclick="skipQuestion()">
-            Lewati Soal
-          </button>
-          <button type="button" id="next-btn" class="btn-neon is-cyan" onclick="advanceRound()" disabled>
-            Soal Berikutnya →
-          </button>
-        </div>
+      <div id="fetch-feedback" class="fetch-feedback" role="status" aria-live="polite">
+        Bank soal lokal siap (28 soal terverifikasi). Jika AP_URL diisi dan koneksi lambat (&gt;2.5 dtk) atau gagal, sistem otomatis beralih ke fallback lokal tanpa memblokir klik.
       </div>
     </section>
 
-    <!-- SETTINGS, STATS & API INTEGRATION -->
-    <section class="tools-grid" aria-label="Pengaturan Duel, Statistik, dan Integrasi API">
-      <!-- Left Column: Match Config + API Integration -->
-      <div class="section-block">
-        <!-- Match Config -->
-        <div class="neon-panel is-neutral section-block">
-          <div>
-            <p class="kicker">Konfigurasi Pertandingan</p>
-            <h2 class="section-heading">Pengaturan Pemain & Materi ASAS</h2>
-            <p class="section-desc">Sesuaikan nama petarung, cakupan topik ASAS Bahasa Inggris Kelas 7, HP awal, dan durasi waktu per soal.</p>
+    <!-- Fighter HUD (Ryu P1 Neon Red vs Ken P2 Neon Blue) -->
+    <section class="fighter-hud" aria-label="Status Pertarungan Pemain">
+      <!-- Player 1: Ryu -->
+      <article id="card-p1" class="fighter-card p1">
+        <div class="avatar-frame" aria-hidden="true">
+          <!-- Pure Inline SVG Avatar: Ryu (White Gi, Red Headband, Glowing Red Aura) -->
+          <svg class="avatar-svg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="40" cy="40" r="36" fill="none" stroke="var(--p1-red)" stroke-width="2" opacity="0.45"/>
+            <!-- Gi Shoulders -->
+            <path d="M14 78 C16 56, 26 50, 40 50 C54 50, 64 56, 66 78 Z" fill="var(--p1-gi)"/>
+            <path d="M28 50 L40 66 L52 50" fill="none" stroke="var(--p1-red-dark)" stroke-width="3"/>
+            <path d="M35 50 L40 62 L45 50" fill="var(--p1-skin)"/>
+            <!-- Headband trailing ribbon -->
+            <path d="M56 26 Q69 22 75 30 Q66 32 58 31 Z" fill="var(--p1-red)"/>
+            <path d="M57 29 Q68 35 72 41 Q62 38 56 33 Z" fill="var(--p1-red-dark)"/>
+            <!-- Face & Hair -->
+            <rect x="27" y="21" width="26" height="27" rx="10" fill="var(--p1-skin)"/>
+            <path d="M25 25 C25 13, 55 13, 55 25 C50 20, 30 20, 25 25 Z" fill="var(--p1-hair)"/>
+            <!-- Iconic Red Hachimaki -->
+            <rect x="25" y="22" width="30" height="6" rx="2" fill="var(--p1-red)"/>
+            <!-- Determined Eyes & Brow -->
+            <path d="M31 32 L37 34 M49 32 L43 34" stroke="var(--p1-hair)" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="34" cy="36" r="2" fill="var(--background)"/>
+            <circle cx="46" cy="36" r="2" fill="var(--background)"/>
+            <path d="M36 42 Q40 40 44 42" fill="none" stroke="var(--p1-hair)" stroke-width="1.8" stroke-linecap="round"/>
+            <!-- Fist Guard -->
+            <circle cx="62" cy="60" r="8" fill="var(--p1-skin)" stroke="var(--p1-red)" stroke-width="2"/>
+          </svg>
+        </div>
+        <div class="hud-stats">
+          <div class="fighter-top-row">
+            <h2 class="fighter-name">RYU <span class="fighter-tag">P1 • ASDF</span></h2>
+            <span id="hp-text-p1" class="hp-numeric">100 HP</span>
           </div>
-
-          <div class="form-grid">
-            <div class="field-group">
-              <label for="input-p1-name" class="field-label">Nama Pemain 1 (A/S/D/F)</label>
-              <input type="text" id="input-p1-name" class="field-input" value="P1 · RYU-7" maxlength="20" oninput="updatePlayerNames()">
-            </div>
-            <div class="field-group">
-              <label for="input-p2-name" class="field-label">Nama Pemain 2 (1/2/3/4)</label>
-              <input type="text" id="input-p2-name" class="field-input is-cyan" value="P2 · KEN-7" maxlength="20" oninput="updatePlayerNames()">
-            </div>
-            <div class="field-group">
-              <label for="select-topic" class="field-label">Materi ASAS Kelas 7</label>
-              <select id="select-topic" class="field-select" onchange="saveConfigChanges()">
-                <option value="all">Semua Materi (24 Soal)</option>
-                <option value="Greetings & Introduction">Greetings &amp; Introduction</option>
-                <option value="Time, Days & Dates">Time, Days &amp; Dates</option>
-                <option value="Descriptive & Vocabulary">Descriptive &amp; Vocabulary</option>
-                <option value="Grammar & Simple Present">Grammar &amp; Simple Present</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="select-hp" class="field-label">HP Awal Pertandingan</label>
-              <select id="select-hp" class="field-select is-cyan" onchange="saveConfigChanges()">
-                <option value="100" selected>100 HP (Standar)</option>
-                <option value="150">150 HP (Panjang)</option>
-                <option value="200">200 HP (Maraton)</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="select-timer" class="field-label">Waktu per Soal</label>
-              <select id="select-timer" class="field-select" onchange="saveConfigChanges()">
-                <option value="15" selected>15 Detik (Cepat)</option>
-                <option value="20">20 Detik (Normal)</option>
-                <option value="30">30 Detik (Santai)</option>
-                <option value="0">Tanpa Batas Waktu</option>
-              </select>
-            </div>
-            <div class="field-group">
-              <label for="select-round-count" class="field-label">Maksimal Soal</label>
-              <select id="select-round-count" class="field-select is-cyan" onchange="saveConfigChanges()">
-                <option value="10">10 Soal</option>
-                <option value="12" selected>12 Soal</option>
-                <option value="24">24 Soal (Semua)</option>
-              </select>
-            </div>
+          <div class="hp-bar-track" role="progressbar" aria-label="HP Pemain 1 Ryu" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hp-aria-p1">
+            <div id="hp-trail-p1" class="hp-trail" style="width: 100%;"></div>
+            <div id="hp-fill-p1" class="hp-fill" style="width: 100%;"></div>
+            <div class="hp-segments"></div>
           </div>
-
-          <div class="btn-row">
-            <button type="button" class="btn-neon" onclick="applyConfigAndRestart()">
-              Terapkan &amp; Mulai Duel
-            </button>
+          <div class="combo-row">
+            <span id="combo-p1" class="combo-badge">COMBO x0</span>
+            <span id="score-p1" class="score-readout">SKOR: 0</span>
           </div>
         </div>
+      </article>
 
-        <!-- API Integration Panel -->
-        <div class="neon-panel is-cyan section-block">
-          <div>
-            <p class="kicker">Integrasi API &amp; Bank Soal</p>
-            <h2 class="section-heading">Sinkronisasi Notebook API &amp; JSON Soal</h2>
-            <p class="section-desc">
-              Statistik duel, pengaturan, dan bank soal kustom otomatis tersimpan melalui <strong>Gemini Notebook API</strong>
-              (<code style="font-family:var(--font-label)">window.notebookAppApi</code>). Anda juga dapat memuat bank soal JSON atau menguji konektor REST API eksternal.
-            </p>
-          </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-tile">
-              <span class="kpi-label">Versi API Shim</span>
-              <span id="api-version-val" class="kpi-value is-cyan">1.0</span>
-              <span id="api-client-val" class="kpi-caption">Klien: mendeteksi…</span>
-            </div>
-            <div class="kpi-tile">
-              <span class="kpi-label">Bank Soal Aktif</span>
-              <span id="api-bank-count" class="kpi-value">24</span>
-              <span id="api-bank-source" class="kpi-caption">Sumber: Bawaan ASAS 7</span>
-            </div>
-          </div>
-
-          <div class="form-grid">
-            <div class="field-group">
-              <label for="api-endpoint-input" class="field-label">URL Endpoint REST API Soal (Opsional)</label>
-              <input type="url" id="api-endpoint-input" class="field-input is-cyan" value="https://example.com/api/v1/soal-asas-7">
-            </div>
-            <div class="btn-row">
-              <button type="button" class="btn-neon is-cyan" onclick="fetchExternalQuizApi()">
-                Muat dari Endpoint API
-              </button>
-            </div>
-          </div>
-
-          <div class="field-group">
-            <label for="json-bank-input" class="field-label">Editor / Impor Bank Soal JSON (Format Array Soal)</label>
-            <textarea id="json-bank-input" class="field-textarea is-cyan" spellcheck="false"></textarea>
-          </div>
-
-          <div id="api-feedback-msg" class="inline-status" role="status" aria-live="polite">
-            Siap menyinkronkan data melalui Notebook API.
-          </div>
-
-          <div class="btn-row">
-            <button type="button" class="btn-neon is-cyan" onclick="loadSampleJsonTemplate()">
-              Muat Contoh JSON
-            </button>
-            <button type="button" class="btn-neon" onclick="importCustomJsonQuestions()">
-              Terapkan Bank Soal JSON
-            </button>
-            <button type="button" class="btn-neon is-yellow" onclick="restoreDefaultQuestions()">
-              Kembalikan Soal Bawaan
-            </button>
-            <button type="button" class="btn-neon is-cyan" onclick="exportMatchCsv()">
-              Ekspor Riwayat CSV
-            </button>
-          </div>
-        </div>
+      <!-- Center Round & Timer -->
+      <div class="hud-center">
+        <span id="round-counter" class="round-label">SOAL 1 / 12</span>
+        <div id="timer-display" class="timer-display" aria-label="Sisa waktu soal">15</div>
+        <span class="vs-badge">VS</span>
       </div>
 
-      <!-- Right Column: Live Telemetry, KPI Summary & Match History -->
-      <div class="section-block">
-        <div class="neon-panel section-block">
-          <div>
-            <p class="kicker">Rekap Skor &amp; Statistik</p>
-            <h2 class="section-heading">Klasemen Duel Tersimpan</h2>
-            <p class="section-desc">Ringkasan kemenangan dan akurasi seluruh pertandingan yang tercatat pada sesi Anda.</p>
+      <!-- Player 2: Ken -->
+      <article id="card-p2" class="fighter-card p2">
+        <div class="hud-stats">
+          <div class="fighter-top-row">
+            <h2 class="fighter-name"><span id="p2-tag" class="fighter-tag">P2 • 1234</span> KEN</h2>
+            <span id="hp-text-p2" class="hp-numeric">100 HP</span>
           </div>
-
-          <div class="kpi-grid">
-            <div class="kpi-tile">
-              <span class="kpi-label">Total Duel</span>
-              <span id="stat-total-matches" class="kpi-value is-yellow">0</span>
-              <span class="kpi-caption">Pertandingan selesai</span>
-            </div>
-            <div class="kpi-tile">
-              <span class="kpi-label">Menang P1</span>
-              <span id="stat-p1-wins" class="kpi-value">0</span>
-              <span class="kpi-caption">Kontrol A/S/D/F</span>
-            </div>
-            <div class="kpi-tile">
-              <span class="kpi-label">Menang P2</span>
-              <span id="stat-p2-wins" class="kpi-value is-cyan">0</span>
-              <span class="kpi-caption">Kontrol 1/2/3/4</span>
-            </div>
-            <div class="kpi-tile">
-              <span class="kpi-label">Seri / Draw</span>
-              <span id="stat-draws" class="kpi-value is-yellow">0</span>
-              <span class="kpi-caption">Skor berimbang</span>
-            </div>
+          <div class="hp-bar-track" role="progressbar" aria-label="HP Pemain 2 Ken" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hp-aria-p2">
+            <div id="hp-trail-p2" class="hp-trail" style="width: 100%;"></div>
+            <div id="hp-fill-p2" class="hp-fill" style="width: 100%;"></div>
+            <div class="hp-segments"></div>
           </div>
-
-          <div class="field-group">
-            <span class="field-label">Riwayat Pertandingan Terakhir</span>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Waktu</th>
-                    <th>Pemenang</th>
-                    <th>Skor</th>
-                    <th>Sisa HP</th>
-                  </tr>
-                </thead>
-                <tbody id="history-table-body">
-                  <tr>
-                    <td colspan="4">Belum ada pertandingan yang selesai. Selesaikan satu duel untuk mencatat hasil di sini.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="btn-row">
-            <button type="button" id="reset-stats-btn" class="btn-neon is-yellow" onclick="resetSavedStats(this)">
-              Hapus Statistik Tersimpan
-            </button>
+          <div class="combo-row">
+            <span id="combo-p2" class="combo-badge">COMBO x0</span>
+            <span id="score-p2" class="score-readout">SKOR: 0</span>
           </div>
         </div>
-
-        <!-- Grammar & Study Guide Cheat Sheet -->
-        <div class="neon-panel is-neutral section-block">
-          <div>
-            <p class="kicker">Ringkasan Materi ASAS</p>
-            <h2 class="section-heading">Panduan Cepat Kelas 7</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Topik ASAS</th>
-                  <th>Rumus / Pola Kunci</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Greetings &amp; Time</td>
-                  <td><em>Good afternoon</em> (12.00–18.00) · <em>Half past</em> (:30) · <em>A quarter to</em> (:45)</td>
-                </tr>
-                <tr>
-                  <td>To Be (Present)</td>
-                  <td><strong>I am</strong> · <strong>He/She/It is</strong> · <strong>You/We/They are</strong></td>
-                </tr>
-                <tr>
-                  <td>Have / Has</td>
-                  <td><strong>I/You/We/They have</strong> · <strong>He/She/It has</strong></td>
-                </tr>
-                <tr>
-                  <td>Simple Present</td>
-                  <td>Subjek tunggal + Verb-s/es (<em>goes, studies</em>) · Negatif: <em>doesn't / don't + V1</em></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+        <div class="avatar-frame" aria-hidden="true">
+          <!-- Pure Inline SVG Avatar: Ken (Blonde Hair, Crimson Gi, Glowing Cyan Aura) -->
+          <svg class="avatar-svg" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="40" cy="40" r="36" fill="none" stroke="var(--p2-blue)" stroke-width="2" opacity="0.45"/>
+            <!-- Crimson Gi Shoulders -->
+            <path d="M14 78 C16 56, 26 50, 40 50 C54 50, 64 56, 66 78 Z" fill="var(--p2-gi)"/>
+            <path d="M28 50 L40 66 L52 50" fill="none" stroke="var(--p2-blue)" stroke-width="2.5"/>
+            <path d="M35 50 L40 62 L45 50" fill="var(--p2-skin)"/>
+            <!-- Face -->
+            <rect x="27" y="22" width="26" height="27" rx="10" fill="var(--p2-skin)"/>
+            <!-- Iconic Spiky Blonde Hair -->
+            <path d="M22 30 L20 18 L29 21 L34 11 L41 19 L49 11 L53 21 L61 17 L58 30 C52 24, 28 24, 22 30 Z" fill="var(--p2-hair)"/>
+            <!-- Fierce Eyes & Confident Smirk -->
+            <path d="M31 33 L37 35 M49 33 L43 35" stroke="var(--background)" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="34" cy="37" r="2" fill="var(--background)"/>
+            <circle cx="46" cy="37" r="2" fill="var(--background)"/>
+            <path d="M35 42 Q41 44 46 41" fill="none" stroke="var(--background)" stroke-width="1.8" stroke-linecap="round"/>
+            <!-- Fist Guard -->
+            <circle cx="18" cy="60" r="8" fill="var(--p2-skin)" stroke="var(--p2-blue)" stroke-width="2"/>
+          </svg>
         </div>
-      </div>
+      </article>
     </section>
 
-    <footer class="footer-note">
-      <span>Materi disusun mengacu pada kurikulum ASAS Bahasa Inggris SMP Kelas 7 (Kurikulum Merdeka).</span>
-      <span>Kontrol P1: A / S / D / F · Kontrol P2: 1 / 2 / 3 / 4 · Sinkronisasi: Gemini Notebook API</span>
+    <!-- Floating Combat Hit Banner (Never blocks pointer events) -->
+    <div id="combat-hit-banner" class="combat-hit-banner" role="status" aria-live="polite" aria-atomic="true">
+      <div id="banner-move" class="banner-move">HADOUKEN!</div>
+      <div id="banner-detail" class="banner-detail">P1 Ryu menyerang! -20 HP</div>
+    </div>
+
+    <!-- Battle Stage -->
+    <section class="arena-stage-wrap" aria-label="Arena Soal dan Kontrol Pertarungan">
+      <!-- Active Question Card -->
+      <div id="question-stage" class="question-stage">
+        <div class="question-meta">
+          <span id="question-topic" class="topic-badge">MEMUAT MATERI…</span>
+          <span id="question-progress" class="progress-text">Tekan tombol A/S/D/F atau 1/2/3/4 untuk menyerang</span>
+        </div>
+
+        <p id="question-prompt" class="question-prompt">Mempersiapkan arena GrammarClash…</p>
+
+        <div id="options-display-grid" class="options-display-grid">
+          <div class="option-card" data-opt="0"><span class="option-index-badge">1</span><span>Memuat opsi…</span></div>
+          <div class="option-card" data-opt="1"><span class="option-index-badge">2</span><span>Memuat opsi…</span></div>
+          <div class="option-card" data-opt="2"><span class="option-index-badge">3</span><span>Memuat opsi…</span></div>
+          <div class="option-card" data-opt="3"><span class="option-index-badge">4</span><span>Memuat opsi…</span></div>
+        </div>
+
+        <div id="rationale-bar" class="rationale-bar">
+          <span><strong>Tip Pertarungan:</strong> Jawab benar lebih cepat dari lawan untuk melancarkan serangan. 3x Combo beruntun memicu <strong>CRITICAL HADOUKEN / SHORYUKEN!</strong></span>
+        </div>
+      </div>
+
+      <!-- 3D Keycap Command Decks -->
+      <div class="command-decks">
+        <!-- P1 Red Deck -->
+        <div class="deck-panel p1" role="group" aria-label="Kontrol Pemain 1 Ryu">
+          <div class="deck-header">
+            <span>Panel P1 • RYU (Keyboard: A, S, D, F)</span>
+            <span id="p1-deck-status">SIAP SERANG</span>
+          </div>
+          <div class="keycaps-grid">
+            <button type="button" class="keycap-btn" id="p1-btn-0" data-player="1" data-idx="0" onclick="handleAnswer(1, 0)">
+              <span class="keycap-3d">A</span>
+              <span class="keycap-option-text" id="p1-opt-0">Opsi 1</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p1-btn-1" data-player="1" data-idx="1" onclick="handleAnswer(1, 1)">
+              <span class="keycap-3d">S</span>
+              <span class="keycap-option-text" id="p1-opt-1">Opsi 2</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p1-btn-2" data-player="1" data-idx="2" onclick="handleAnswer(1, 2)">
+              <span class="keycap-3d">D</span>
+              <span class="keycap-option-text" id="p1-opt-2">Opsi 3</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p1-btn-3" data-player="1" data-idx="3" onclick="handleAnswer(1, 3)">
+              <span class="keycap-3d">F</span>
+              <span class="keycap-option-text" id="p1-opt-3">Opsi 4</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- P2 Blue Deck -->
+        <div class="deck-panel p2" role="group" aria-label="Kontrol Pemain 2 Ken">
+          <div class="deck-header">
+            <span id="p2-deck-title">Panel P2 • KEN (Keyboard: 1, 2, 3, 4)</span>
+            <span id="p2-deck-status">SIAP SERANG</span>
+          </div>
+          <div class="keycaps-grid">
+            <button type="button" class="keycap-btn" id="p2-btn-0" data-player="2" data-idx="0" onclick="handleAnswer(2, 0)">
+              <span class="keycap-3d">1</span>
+              <span class="keycap-option-text" id="p2-opt-0">Opsi 1</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p2-btn-1" data-player="2" data-idx="1" onclick="handleAnswer(2, 1)">
+              <span class="keycap-3d">2</span>
+              <span class="keycap-option-text" id="p2-opt-1">Opsi 2</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p2-btn-2" data-player="2" data-idx="2" onclick="handleAnswer(2, 2)">
+              <span class="keycap-3d">3</span>
+              <span class="keycap-option-text" id="p2-opt-2">Opsi 3</span>
+            </button>
+            <button type="button" class="keycap-btn" id="p2-btn-3" data-player="2" data-idx="3" onclick="handleAnswer(2, 3)">
+              <span class="keycap-3d">4</span>
+              <span class="keycap-option-text" id="p2-opt-3">Opsi 4</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inline K.O. / Match Result Panel -->
+      <section id="ko-overlay-panel" class="ko-overlay-panel" aria-label="Hasil Pertandingan">
+        <div class="ko-header">
+          <div>
+            <span class="kicker">PERTANDINGAN SELESAI</span>
+            <h2 id="ko-title" class="ko-title">K.O.! RYU MENANG!</h2>
+          </div>
+          <button type="button" class="btn-arcade is-primary" onclick="restartMatch()">
+            Main Lagi (Acak Soal Baru)
+          </button>
+        </div>
+
+        <div class="stats-summary-grid">
+          <div class="stat-tile">
+            <span class="stat-tile-label">Kemenangan Ryu (P1)</span>
+            <span id="stat-p1-wins" class="stat-tile-val">0</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile-label">Kemenangan Ken (P2)</span>
+            <span id="stat-p2-wins" class="stat-tile-val">0</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile-label">Combo Tertinggi</span>
+            <span id="stat-best-combo" class="stat-tile-val">0x</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-tile-label">Akurasi Ronde Ini</span>
+            <span id="stat-accuracy" class="stat-tile-val">0%</span>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">Pembahasan Soal Pertandingan Ini</span>
+          <div id="review-list" class="review-list"></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Footer -->
+    <footer class="arcade-footer">
+      <span>Materi bersumber dari Bank Soal ASAS Bahasa Inggris Kelas VII (Unit 2–4, Reading &amp; HOTS) &amp; Psikologi Flow State.</span>
+      <span id="lifetime-record">Rekor Tersimpan: 0 Pertandingan</span>
     </footer>
   </main>
 
   <api-shim></api-shim>
+
   <script>
-    const DEFAULT_QUESTIONS = [
+    /* ============================================================
+       1. KONFIGURASI & FALLBACK BANK SOAL (GROUNDED IN SOURCES)
+       ============================================================ */
+    let AP_URL = ``;
+    const FETCH_TIMEOUT_MS = 2500;
+    const MAX_ROUNDS = 12;
+    const QUESTION_TIME_SEC = 15;
+
+    const FALLBACK_QUESTIONS = [
+      // --- UNIT 2: FOOD & QUANTIFIERS ---
       {
-        topic: `Greetings & Introduction`,
-        question: `Dina meets her teacher, Mr. Hendra, at 02:30 PM in front of the school library. What should Dina say?`,
-        hint: `Sapaan yang tepat pada pukul 14.30 siang hari.`,
-        options: [`Good morning, Sir.`, `Good afternoon, Sir.`, `Good evening, Sir.`, `Good night, Sir.`],
-        answer: 1,
-        explanation: `"Good afternoon" digunakan untuk menyapa sejak pukul 12.00 siang hingga sekitar pukul 18.00 sore.`
+        id: `q1`,
+        deck: `food`,
+        topic: `Quantifiers • Countable Nouns`,
+        prompt: `The food fair treasurer checked the supplies: "There are several boxes of paper sleeves, a little honey, and only a few reusable cups." Which item is a countable plural noun?`,
+        options: [`honey`, `tea`, `cups`, `waste`],
+        correct: 2,
+        rationale: `"Cups" adalah kata benda jamak yang dapat dihitung (countable plural noun), sedangkan honey, tea, dan waste tidak dapat dihitung.`
       },
       {
-        topic: `Greetings & Introduction`,
-        question: `Raka: "I have to go to sleep now, Mom. See you tomorrow." — Mother: "___, Raka. Have a nice dream."`,
-        hint: `Ungkapan perpisahan sebelum tidur malam.`,
-        options: [`Good evening`, `Good night`, `Good afternoon`, `How are you`],
-        answer: 1,
-        explanation: `"Good night" adalah ungkapan berpamitan pada malam hari atau sebelum tidur, bukan sapaan awal pertemuan.`
+        id: `q2`,
+        deck: `food`,
+        topic: `Quantifiers • Uncountable`,
+        prompt: `Choose the sentence that uses a quantifier correctly for the school food fair supplies.`,
+        options: [
+          `There are much paper sleeves in the storeroom.`,
+          `We have a little honey left.`,
+          `There is many reusable cups.`,
+          `We need a few sugar for the tea.`
+        ],
+        correct: 1,
+        rationale: `"A little" digunakan tepat untuk uncountable noun seperti "honey".`
       },
       {
-        topic: `Greetings & Introduction`,
-        question: `Sinta: "Hi, I'm Sinta. Nice to meet you!" — Bayu: "Hi, Sinta. ___"`,
-        hint: `Respons sopan saat berkenalan pertama kali.`,
-        options: [`I am fine, thank you.`, `See you later.`, `Nice to meet you, too.`, `Where do you live?`],
-        answer: 2,
-        explanation: `Ungkapan "Nice to meet you" dibalas dengan "Nice to meet you, too" (Senang bertemu denganmu juga).`
+        id: `q3`,
+        deck: `food`,
+        topic: `Quantifiers • Meaning`,
+        prompt: `The committee has "only a few reusable cups". What does this quantifier tell us?`,
+        options: [
+          `There are no cups at all.`,
+          `The number of cups is small but greater than zero.`,
+          `The cups are too expensive to use.`,
+          `The cups contain only a little tea.`
+        ],
+        correct: 1,
+        rationale: `"A few" menunjukkan jumlah kecil tetapi masih ada (lebih dari nol) untuk benda yang dapat dihitung.`
       },
       {
-        topic: `Greetings & Introduction`,
-        question: `Lina: "___ are you from, Kevin?" — Kevin: "I am from Surabaya, East Java."`,
-        hint: `Kata tanya untuk menanyakan asal daerah seseorang.`,
-        options: [`Who`, `When`, `Where`, `What`],
-        answer: 2,
-        explanation: `"Where are you from?" digunakan untuk menanyakan tempat asal seseorang.`
+        id: `q4`,
+        deck: `food`,
+        topic: `Functional Language • Polite Request`,
+        prompt: `Which sentence is the most polite way to ask a teacher for permission to use the school hall?`,
+        options: [
+          `Give us the hall now.`,
+          `We take the hall, okay?`,
+          `Could we use the hall for the food fair, please?`,
+          `You must let us use the hall.`
+        ],
+        correct: 2,
+        rationale: `Penggunaan modal "Could we..., please?" adalah bentuk permintaan izin paling sopan.`
       },
       {
-        topic: `Greetings & Introduction`,
-        question: `Bagas wants to introduce his new classmate, Nisa, to his sister. What does Bagas say?`,
-        hint: `Kalimat memperkenalkan orang lain kepada anggota keluarga.`,
-        options: [`This is my classmate, Nisa.`, `I am Nisa, your classmate.`, `What is your name, Nisa?`, `You are my sister, Bagas.`],
-        answer: 0,
-        explanation: `"This is..." adalah pola dasar yang sopan dan tepat untuk memperkenalkan seseorang kepada orang lain.`
+        id: `q5`,
+        deck: `food`,
+        topic: `Quantifiers • Questions`,
+        prompt: `Choose the grammatically correct question to ask about the number of vegetable sandwiches.`,
+        options: [
+          `How much sandwiches do we need?`,
+          `How many sandwiches do we need?`,
+          `How many bread do we need?`,
+          `How much cups do we need?`
+        ],
+        correct: 1,
+        rationale: `"How many" dipakai untuk menanyakan jumlah countable plural noun seperti "sandwiches".`
       },
       {
-        topic: `Greetings & Introduction`,
-        question: `Teacher: "How do you spell your first name, Dani?" — Dani: "___"`,
-        hint: `Meminta mengeja huruf nama depan D-A-N-I.`,
-        options: [`My name is Dani Pratama.`, `I am twelve years old.`, `It is D-A-N-I.`, `I live on Jalan Mawar.`],
-        answer: 2,
-        explanation: `"How do you spell..." menanyakan ejaan huruf demi huruf dari sebuah kata atau nama.`
+        id: `q6`,
+        deck: `food`,
+        topic: `Quantifiers • Negative Any`,
+        prompt: `The committee says, "We don't have any lemons." What does this sentence mean?`,
+        options: [
+          `They have a large number of lemons.`,
+          `They have some lemons.`,
+          `They have no lemons.`,
+          `They are buying lemons now.`
+        ],
+        correct: 2,
+        rationale: `Kata "any" pada kalimat negatif ("don't have any") berarti nol atau tidak memiliki sama sekali.`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `Look at the clock: 07:30. How do we say this time in English?`,
-        hint: `Pukul tujuh lewat tiga puluh menit.`,
-        options: [`A quarter past seven`, `Half past seven`, `Half to seven`, `Seven past thirty`],
-        answer: 1,
-        explanation: `30 menit lewat dari suatu jam dinyatakan dengan "half past + jam", yaitu "half past seven".`
+        id: `q7`,
+        deck: `food`,
+        topic: `Grammar • Subject-Verb Agreement`,
+        prompt: `Choose the sentence with the correct subject–verb agreement for the food fair preparation.`,
+        options: [
+          `The students prepares the tables.`,
+          `The teacher are checking the list.`,
+          `The reusable cups is clean.`,
+          `The volunteers are arranging the chairs.`
+        ],
+        correct: 3,
+        rationale: `Subjek jamak "The volunteers" berpasangan tepat dengan auxiliary jamak "are".`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `The English class ends at 09:45. Another way to say 09:45 is ___.`,
-        hint: `Lima belas menit menuju pukul sepuluh.`,
-        options: [`A quarter past nine`, `A quarter to nine`, `A quarter to ten`, `Half past nine`],
-        answer: 2,
-        explanation: `Menit ke-45 berarti kurang 15 menit menuju jam berikutnya, sehingga disebut "a quarter to ten".`
+        id: `q8`,
+        deck: `food`,
+        topic: `Quantifiers • Some vs Any`,
+        prompt: `Complete the patisserie report: "The baker didn't find ___ structural flaws in the meringue, so he added ___ almond meal."`,
+        options: [
+          `some / any`,
+          `any / some`,
+          `many / any`,
+          `a / many`
+        ],
+        correct: 1,
+        rationale: `Gunakan "any" untuk kalimat negatif ("didn't find") dan "some" untuk kalimat positif ("added some almond meal").`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `If today is Thursday, what day will it be tomorrow?`,
-        hint: `Urutan hari setelah Thursday (Kamis).`,
-        options: [`Wednesday`, `Friday`, `Saturday`, `Tuesday`],
-        answer: 1,
-        explanation: `Thursday adalah hari Kamis, sehingga besok (tomorrow) adalah Friday (Jumat).`
+        id: `q9`,
+        deck: `food`,
+        topic: `Quantifiers • A Lot Of`,
+        prompt: `Why is "a lot of" appropriate in the sentence "I drink a lot of water every day"?`,
+        options: [
+          `Because water can be counted as individual grains.`,
+          `Because "a lot of" effectively modifies uncountable nouns to denote a substantial quantity.`,
+          `Because "a lot of" can only be used in negative questions.`,
+          `Because three liters is considered a very small amount.`
+        ],
+        correct: 1,
+        rationale: `"A lot of" fleksibel untuk menyatakan jumlah besar pada uncountable noun seperti "water".`
+      },
+
+      // --- UNIT 3: TECH & PRESENT CONTINUOUS ---
+      {
+        id: `q10`,
+        deck: `tech`,
+        topic: `Present Continuous • Ongoing Action`,
+        prompt: `Which sentence describes an action happening right at the moment of speaking?`,
+        options: [
+          `Maya usually brings her lunch.`,
+          `Maya is washing the reusable cups now.`,
+          `Maya washed the cups yesterday.`,
+          `Maya will wash the cups tomorrow.`
+        ],
+        correct: 1,
+        rationale: `Present Continuous ("is washing ... now") menyatakan aksi yang sedang berlangsung saat ini.`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `Indonesia celebrates its Independence Day on August 17th. How do we read "17th"?`,
-        hint: `Penyebutan bilangan bertingkat (ordinal number) untuk tanggal 17.`,
-        options: [`Seventeen`, `Seventy`, `Seventeenth`, `Seventh`],
-        answer: 2,
-        explanation: `Tanggal dalam bahasa Inggris menggunakan ordinal number: 17th dibaca "seventeenth".`
+        id: `q11`,
+        deck: `tech`,
+        topic: `Tech Vocabulary • Devices`,
+        prompt: `A small device with a touch screen that you can carry easily to browse the internet or sketch is a ___.`,
+        options: [`refrigerator`, `tablet`, `washing machine`, `microwave`],
+        correct: 1,
+        rationale: `"Tablet" adalah perangkat portabel berlayar sentuh untuk menjelajah internet dan menggambar digital.`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `Which month comes right after October?`,
-        hint: `Bulan ke-11 dalam kalender Masehi.`,
-        options: [`September`, `November`, `December`, `August`],
-        answer: 1,
-        explanation: `Urutan bulan setelah October (Oktober) adalah November.`
+        id: `q12`,
+        deck: `tech`,
+        topic: `Tech Vocabulary • Peripherals`,
+        prompt: `According to Marcus's tech column, what key advantage does a mechanical keyboard offer programmers?`,
+        options: [
+          `It functions as a portable display screen.`,
+          `It provides tactile precision and durable switches for efficient input.`,
+          `It eliminates the need for computer processors.`,
+          `It projects 3D holographic images directly onto the desk.`
+        ],
+        correct: 1,
+        rationale: `Mechanical keyboard unggul karena presisi taktil dan switch yang tahan lama untuk mengetik efisien.`
       },
       {
-        topic: `Time, Days & Dates`,
-        question: `We always have a flag ceremony ___ Monday morning.`,
-        hint: `Preposisi waktu yang tepat sebelum nama hari.`,
-        options: [`in`, `at`, `on`, `to`],
-        answer: 2,
-        explanation: `Preposisi "on" digunakan untuk nama hari dan tanggal spesifik (on Monday, on Monday morning).`
+        id: `q13`,
+        deck: `tech`,
+        topic: `Adjective + Preposition`,
+        prompt: `Complete the sentence: "Sinta is fascinated ___ AI, but Leo is skeptical ___ full automation."`,
+        options: [`by / of`, `at / in`, `on / with`, `for / to`],
+        correct: 0,
+        rationale: `Pasangan kolokasi preposisi yang tepat adalah "fascinated by" dan "skeptical of".`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `My mother has a younger brother. He is my ___.`,
-        hint: `Istilah hubungan keluarga untuk saudara laki-laki ibu atau ayah.`,
-        options: [`cousin`, `nephew`, `uncle`, `grandfather`],
-        answer: 2,
-        explanation: `Saudara laki-laki dari ayah atau ibu disebut "uncle" (paman).`
+        id: `q14`,
+        deck: `tech`,
+        topic: `Adjective + Preposition`,
+        prompt: `Identify the correct prepositions: "Many teenagers feel anxious ___ missing updates, yet they remain interested ___ learning programming."`,
+        options: [`about / in`, `with / at`, `for / on`, `of / by`],
+        correct: 0,
+        rationale: `Pasangan kata sifat dan preposisi yang baku adalah "anxious about" dan "interested in".`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `A giraffe has a very ___ neck so it can eat leaves from tall trees.`,
-        hint: `Kata sifat yang menggambarkan leher jerapah.`,
-        options: [`short`, `long`, `heavy`, `narrow`],
-        answer: 1,
-        explanation: `"Long" berarti panjang, sesuai dengan ciri fisik leher jerapah untuk menjangkau daun di pohon tinggi.`
+        id: `q15`,
+        deck: `tech`,
+        topic: `Present Continuous • Simultaneous`,
+        prompt: `Live IT Log at 10:00 AM: "Currently, the server ___ critical databases, while our security team ___ network traffic."`,
+        options: [
+          `backed up / monitored`,
+          `is backing up / is monitoring`,
+          `backs up / monitors`,
+          `will back up / will monitor`
+        ],
+        correct: 1,
+        rationale: `Dua kejadian yang berlangsung bersamaan saat ini ("Currently ... while") memakai Present Continuous.`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `Mother usually cooks fried rice and soup in the ___.`,
-        hint: `Ruangan di rumah tempat memasak makanan.`,
-        options: [`bedroom`, `bathroom`, `living room`, `kitchen`],
-        answer: 3,
-        explanation: `"Kitchen" berarti dapur, yaitu ruangan yang digunakan untuk memasak.`
+        id: `q16`,
+        deck: `tech`,
+        topic: `Present Continuous • Negative`,
+        prompt: `Robotics Lab: "The quadcopter is hovering at five meters, but it ___ video yet because the sensor is calibrating."`,
+        options: [
+          `is not recording`,
+          `does not record`,
+          `did not record`,
+          `will not be record`
+        ],
+        correct: 0,
+        rationale: `Bentuk negatif Present Continuous menggunakan pola "is/are + not + V-ing" ("is not recording").`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `Notice on the school wall: "KEEP THE CLASSROOM CLEAN". What does the notice mean?`,
-        hint: `Makna imbauan menjaga kebersihan ruang kelas.`,
-        options: [`Students may throw trash anywhere.`, `Students must not litter in class.`, `Students should sleep in class.`, `Students cannot enter the room.`],
-        answer: 1,
-        explanation: `"Keep the classroom clean" mengimbau siswa agar tidak membuang sampah sembarangan (must not litter) dan menjaga kebersihan.`
+        id: `q17`,
+        deck: `tech`,
+        topic: `Present Continuous • Simultaneous`,
+        prompt: `Choose the correct sentence describing Nadia and her partner preparing slides right now.`,
+        options: [
+          `Nadia checks the labels while her partner added photographs.`,
+          `Nadia is checking the labels while her partner is adding photographs.`,
+          `Nadia checked the labels while her partner adds photographs yesterday.`,
+          `Nadia checking the labels while her partner adding photographs.`
+        ],
+        correct: 1,
+        rationale: `Kedua aksi berlangsung bersamaan sekarang, sehingga keduanya menggunakan Present Continuous ("is checking ... is adding").`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `An elephant is huge, while an ant is very ___.`,
-        hint: `Lawan kata dari "huge" (sangat besar).`,
-        options: [`tall`, `tiny`, `wide`, `loud`],
-        answer: 1,
-        explanation: `"Tiny" berarti sangat kecil, yang merupakan lawan kata yang tepat untuk "huge" (sangat besar).`
+        id: `q18`,
+        deck: `tech`,
+        topic: `Phone Etiquette • Reading`,
+        prompt: `Receptionist: "Please hold on a moment; I'll transfer your call to Ms. Nadia's office right away." What does this mean?`,
+        options: [
+          `Requesting the caller to hang up immediately.`,
+          `Asking the caller to wait briefly while connecting the line.`,
+          `Informing the caller that the wrong number was dialed.`,
+          `Inviting the caller to visit the building in person.`
+        ],
+        correct: 1,
+        rationale: `"Hold on a moment; I'll transfer your call" berarti meminta penelepon menunggu sebentar selagi sambungan dialihkan.`
+      },
+
+      // --- UNIT 4: BIG WORLD & COMPARATIVES ---
+      {
+        id: `q19`,
+        deck: `world`,
+        topic: `Comparatives • Short Adjectives`,
+        prompt: `Based on the geography data sheet (Everest 8,848 m vs Fuji 3,776 m), choose the grammatically correct comparison.`,
+        options: [
+          `Mount Everest is more high than Mount Fuji.`,
+          `Mount Everest is higher than Mount Fuji.`,
+          `Mount Everest is highest than Mount Fuji.`,
+          `Mount Everest is the higher than Mount Fuji.`
+        ],
+        correct: 1,
+        rationale: `Kata sifat satu suku kata "high" membentuk komparatif dengan akhiran "-er + than" ("higher than").`
       },
       {
-        topic: `Descriptive & Vocabulary`,
-        question: `Galang loves playing football every afternoon. His favorite ___ is football.`,
-        hint: `Kata benda yang berarti kegemaran atau hobi.`,
-        options: [`subject`, `hobby`, `address`, `uniform`],
-        answer: 1,
-        explanation: `"Hobby" berarti kegemaran atau aktivitas yang disukai pada waktu luang.`
+        id: `q20`,
+        deck: `world`,
+        topic: `Superlatives • Within a Set`,
+        prompt: `Which sentence correctly expresses the superlative within the group of three rivers (Nile 6,650 km, Amazon 6,400 km, Yangtze 6,300 km)?`,
+        options: [
+          `The Nile is the longer river.`,
+          `The Nile is longest than the Rhine.`,
+          `The Nile is the longest river in the group.`,
+          `The Nile is more long river.`
+        ],
+        correct: 2,
+        rationale: `Bentuk superlatif untuk membandingkan tiga hal atau lebih menggunakan "the + adjective-est" ("the longest river in the group").`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `Siti and Ayu ___ seventh-grade students at SMP Merdeka.`,
-        hint: `Kata kerja "to be" untuk subjek jamak (Siti and Ayu = they).`,
-        options: [`am`, `is`, `are`, `was`],
-        answer: 2,
-        explanation: `Subjek jamak "Siti and Ayu" setara dengan "they", sehingga menggunakan to be "are".`
+        id: `q21`,
+        deck: `world`,
+        topic: `Superlatives • Long & Short`,
+        prompt: `Which combination of superlative adjectives correctly describes Angel Falls as having the greatest height and beauty?`,
+        options: [
+          `the higher and most spectacular`,
+          `the highest and most spectacular`,
+          `the most high and spectacularer`,
+          `the high and spectacular`
+        ],
+        correct: 1,
+        rationale: `"High" (pendek) menjadi "the highest", sedangkan "spectacular" (panjang) menjadi "most spectacular".`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `Budi always ___ to school by bicycle every morning.`,
-        hint: `Simple Present Tense dengan subjek tunggal orang ketiga (Budi = he).`,
-        options: [`go`, `goes`, `going`, `went`],
-        answer: 1,
-        explanation: `Pada Simple Present Tense, kata kerja untuk subjek tunggal (He/She/It/Budi) mendapat akhiran -es: "goes".`
+        id: `q22`,
+        deck: `world`,
+        topic: `Cohesive Linkers • Contrast`,
+        prompt: `Which linker best completes the sentence? "The Nile is longer than the Rhine, ___ both rivers are important to the regions they cross."`,
+        options: [`although`, `because of`, `therefore of`, `despite that`],
+        correct: 0,
+        rationale: `"Although" tepat menghubungkan kontras antara perbedaan panjang sungai dan kesamaan pentingnya kedua sungai.`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `Monita ___ like very spicy food because it hurts her stomach.`,
-        hint: `Bentuk negatif Simple Present untuk subjek "Monita" (she).`,
-        options: [`don't`, `doesn't`, `isn't`, `aren't`],
-        answer: 1,
-        explanation: `Kalimat verbal negatif dengan subjek "she" (Monita) menggunakan auxiliary "doesn't" + Verb 1 ("like").`
+        id: `q23`,
+        deck: `world`,
+        topic: `Evidence-Based Claims`,
+        prompt: `Which sentence makes a cautious, evidence-based claim from the geography table?`,
+        options: [
+          `The Nile is definitely the longest river in every possible measurement.`,
+          `According to the group's data sheet, the Nile is the longest of the three rivers studied.`,
+          `The Nile is longer because it is more famous.`,
+          `Everyone knows that the Nile is the best river.`
+        ],
+        correct: 1,
+        rationale: `Klaim berbasis bukti membatasi pernyataan sesuai data yang tersedia ("According to the group's data sheet... of the three rivers studied").`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `My pet cat ___ soft white fur and blue eyes.`,
-        hint: `Penggunaan "have" atau "has" untuk menyatakan kepemilikan pada "my pet cat" (it).`,
-        options: [`have`, `has`, `having`, `are`],
-        answer: 1,
-        explanation: `Subjek tunggal "My pet cat" (it) berpasangan dengan "has", bukan "have".`
+        id: `q24`,
+        deck: `world`,
+        topic: `Sentence Clarity • Revision`,
+        prompt: `Which revision makes these short sentences clearest? "The map was useful. It showed the rivers. It showed the mountains."`,
+        options: [
+          `The map was useful because it showed both the rivers and the mountains.`,
+          `The map useful showing rivers mountains.`,
+          `The map was useful, it showed, and mountains.`,
+          `The map was useful although it showed the rivers and mountains.`
+        ],
+        correct: 0,
+        rationale: `Menggabungkan kalimat dengan "because" dan struktur paralel "both ... and ..." membuat makna logis dan jelas.`
+      },
+
+      // --- SECTION B, C, D: READING & HOTS EVALUATION ---
+      {
+        id: `q25`,
+        deck: `reading`,
+        topic: `Reading HOTS • Pronoun Reference`,
+        prompt: `Greenfield School's student council installed a water station. "It is now considering a second station." What does the word "It" refer to?`,
+        options: [
+          `the canteen`,
+          `the first break`,
+          `the student council`,
+          `the filtered water`
+        ],
+        correct: 2,
+        rationale: `Kata ganti "It" merujuk pada subjek pengambil keputusan di kalimat sebelumnya, yaitu "the student council".`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `We really like Mr. Adi. He is ___ favorite English teacher.`,
-        hint: `Possessive adjective (kata ganti kepemilikan) untuk subjek "we".`,
-        options: [`my`, `his`, `their`, `our`],
-        answer: 3,
-        explanation: `Kata ganti kepemilikan dari "we" (kami/kita) adalah "our".`
+        id: `q26`,
+        deck: `reading`,
+        topic: `Reading HOTS • Evidence vs Assumption`,
+        prompt: `In the tablet science task, Group A missed one reading (closed app early) and Group B put one value in the wrong column. Which statement is an ASSUMPTION rather than evidence?`,
+        options: [
+          `Group A missed one reading.`,
+          `Group B entered one value in the wrong column.`,
+          `Group A's students are less intelligent than Group B's students.`,
+          `The class agreed on a new procedure.`
+        ],
+        correct: 2,
+        rationale: `Menilai kecerdasan siswa tidak didukung bukti teks, melainkan asumsi yang tidak berdasar.`
       },
       {
-        topic: `Grammar & Simple Present`,
-        question: `The clock is hanging ___ the wall above the whiteboard.`,
-        hint: `Preposisi tempat untuk benda yang menempel di permukaan dinding.`,
-        options: [`in`, `on`, `under`, `between`],
-        answer: 1,
-        explanation: `Preposisi "on" digunakan untuk benda yang menempel pada permukaan datar seperti dinding ("on the wall").`
+        id: `q27`,
+        deck: `reading`,
+        topic: `Reading HOTS • Preventive Process`,
+        prompt: `Which procedure would most directly prevent Group A's problem of losing a temperature reading when an app closes?`,
+        options: [
+          `Entering data more quickly.`,
+          `Saving a copy after every measurement.`,
+          `Using a different colour for the tablet case.`,
+          `Removing the checking role.`
+        ],
+        correct: 1,
+        rationale: `Menyimpan salinan setelah setiap pengukuran mencegah hilangnya data bila aplikasi tertutup tak sengaja.`
+      },
+      {
+        id: `q28`,
+        deck: `reading`,
+        topic: `Evaluation • Criteria Decision`,
+        prompt: `An entrepreneurship team sells chilled herbal drinks that must avoid sunlight and wants to cut waste using a refundable deposit. Which option fits best?`,
+        options: [
+          `Option A: Clear one-time plastic bottle`,
+          `Option B: Dark reusable bottle with deposit`,
+          `Option C: Unverified layered paper carton`,
+          `None, because packaging never affects waste`
+        ],
+        correct: 1,
+        rationale: `Botol gelap pakai ulang (Option B) melindungi minuman dari cahaya matahari sekaligus menekan limbah lewat sistem deposit.`
       }
     ];
 
-    const SAMPLE_JSON_TEMPLATE = [
-      {
-        topic: `Greetings & Introduction`,
-        question: `Aldi: "Good morning, Rina. How are you today?" — Rina: "___"`,
-        hint: `Jawaban standar untuk menanyakan kabar.`,
-        options: [`I am twelve years old.`, `I am very well, thanks.`, `My name is Rina.`, `See you on Monday.`],
-        answer: 1,
-        explanation: `"How are you?" dijawab dengan "I am very well, thanks" atau "I am fine, thank you."`
-      },
-      {
-        topic: `Grammar & Simple Present`,
-        question: `They ___ basketball in the school yard every Friday.`,
-        hint: `Kata kerja Simple Present untuk subjek jamak "They".`,
-        options: [`plays`, `playing`, `play`, `played`],
-        answer: 2,
-        explanation: `Subjek jamak "They" menggunakan bentuk kata kerja dasar (Verb 1) tanpa akhiran -s: "play".`
-      }
-    ];
-
-    const P1_KEYS = [`A`, `S`, `D`, `F`];
-    const P2_KEYS = [`1`, `2`, `3`, `4`];
-
-    const appState = {
-      questionBank: DEFAULT_QUESTIONS.slice(),
-      bankSource: `Bawaan ASAS 7`,
-      config: {
-        p1Name: `P1 · RYU-7`,
-        p2Name: `P2 · KEN-7`,
-        topic: `all`,
-        startHp: 100,
-        timePerQ: 15,
-        maxQuestions: 12
-      },
-      matchHistory: [],
-      stats: {
-        totalMatches: 0,
+    /* ============================================================
+       2. STATE GAME & AUDIO SYNTHESIS
+       ============================================================ */
+    const state = {
+      mode: `pvp`,          // 'pvp' | 'cpu'
+      deck: `all`,          // 'all' | 'food' | 'tech' | 'world' | 'reading'
+      cpuDelayMs: 3400,
+      soundOn: true,
+      questions: [],
+      qIndex: 0,
+      roundNumber: 1,
+      p1Hp: 100,
+      p2Hp: 100,
+      p1Combo: 0,
+      p2Combo: 0,
+      p1Score: 0,
+      p2Score: 0,
+      timeLeft: QUESTION_TIME_SEC,
+      isTransitioning: false,
+      matchEnded: false,
+      timerInterval: null,
+      cpuTimeout: null,
+      nextQuestionTimeout: null,
+      bannerTimeout: null,
+      matchReview: [],
+      lifetime: {
+        matches: 0,
         p1Wins: 0,
         p2Wins: 0,
-        draws: 0
-      },
-      soundEnabled: true,
-      match: {
-        active: false,
-        questions: [],
-        currentIndex: 0,
-        p1Hp: 100,
-        p2Hp: 100,
-        p1Score: 0,
-        p2Score: 0,
-        p1Combo: 0,
-        p2Combo: 0,
-        p1Correct: 0,
-        p2Correct: 0,
-        timerLeft: 15,
-        timerId: null,
-        roundLocked: false,
-        p1Attempted: false,
-        p2Attempted: false,
-        counterPlayer: 0
+        bestCombo: 0
       }
     };
 
     let audioCtx = null;
 
-    function playTone(freq, durationSec, type, gainVal) {
-      if (!appState.soundEnabled) return;
+    function playArcadeSfx(type) {
+      if (!state.soundOn) return;
       try {
-        const AudioContextRef = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContextRef) return;
-        if (!audioCtx) audioCtx = new AudioContextRef();
-        if (audioCtx.state === `suspended`) audioCtx.resume();
+        const AudioContextCls = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextCls) return;
+        if (!audioCtx) {
+          audioCtx = new AudioContextCls();
+        }
+        if (audioCtx.state === `suspended`) {
+          audioCtx.resume();
+        }
+        const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
-        osc.type = type || `square`;
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        gain.gain.setValueAtTime(gainVal || 0.06, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + durationSec);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + durationSec);
-      } catch (e) {
-        // Ignore audio errors when blocked by browser autoplay policy
-      }
-    }
 
-    function playSfx(kind) {
-      if (kind === `hit`) {
-        playTone(180, 0.12, `sawtooth`, 0.08);
-        setTimeout(function () { playTone(440, 0.14, `square`, 0.06); }, 60);
-      } else if (kind === `crit`) {
-        playTone(220, 0.09, `sawtooth`, 0.09);
-        setTimeout(function () { playTone(523, 0.1, `square`, 0.07); }, 60);
-        setTimeout(function () { playTone(659, 0.16, `square`, 0.07); }, 130);
-      } else if (kind === `miss`) {
-        playTone(140, 0.22, `triangle`, 0.08);
-      } else if (kind === `ko`) {
-        playTone(300, 0.12, `sawtooth`, 0.09);
-        setTimeout(function () { playTone(200, 0.18, `sawtooth`, 0.09); }, 110);
-        setTimeout(function () { playTone(110, 0.35, `square`, 0.08); }, 250);
-      } else if (kind === `start`) {
-        playTone(330, 0.09, `square`, 0.05);
-        setTimeout(function () { playTone(440, 0.09, `square`, 0.05); }, 90);
-        setTimeout(function () { playTone(587, 0.14, `square`, 0.06); }, 180);
-      }
-    }
-
-    function toggleSound() {
-      appState.soundEnabled = !appState.soundEnabled;
-      const btn = document.getElementById(`sound-toggle-btn`);
-      if (btn) {
-        btn.textContent = appState.soundEnabled ? `Suara: Aktif` : `Suara: Mati`;
-      }
-      persistAppState();
-    }
-
-    function setApiStatusBadge(text, cls) {
-      const badge = document.getElementById(`api-status-badge`);
-      if (!badge) return;
-      badge.textContent = text;
-      badge.className = `hud-badge ${cls || `is-cyan`}`;
-    }
-
-    function setApiFeedback(text, statusType) {
-      const el = document.getElementById(`api-feedback-msg`);
-      if (!el) return;
-      el.textContent = text;
-      el.className = `inline-status`;
-      if (statusType === `ok`) el.classList.add(`is-ok`);
-      if (statusType === `err`) el.classList.add(`is-err`);
-    }
-
-    async function persistAppState() {
-      const payload = {
-        config: appState.config,
-        stats: appState.stats,
-        matchHistory: appState.matchHistory.slice(0, 12),
-        soundEnabled: appState.soundEnabled,
-        bankSource: appState.bankSource,
-        customQuestions: appState.bankSource === `Bawaan ASAS 7` ? null : appState.questionBank
-      };
-      try {
-        if (window.notebookAppApi && typeof window.notebookAppApi.setAppState === `function`) {
-          await window.notebookAppApi.setAppState(payload);
-          setApiStatusBadge(`API: Tersinkron`, `is-cyan`);
+        if (type === `hit`) {
+          osc.type = `sawtooth`;
+          osc.frequency.setValueAtTime(280, now);
+          osc.frequency.exponentialRampToValueAtTime(95, now + 0.16);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
+          osc.start(now);
+          osc.stop(now + 0.18);
+        } else if (type === `critical`) {
+          osc.type = `square`;
+          osc.frequency.setValueAtTime(420, now);
+          osc.frequency.exponentialRampToValueAtTime(840, now + 0.1);
+          osc.frequency.exponentialRampToValueAtTime(140, now + 0.28);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+          osc.start(now);
+          osc.stop(now + 0.31);
+        } else if (type === `miss`) {
+          osc.type = `triangle`;
+          osc.frequency.setValueAtTime(160, now);
+          osc.frequency.linearRampToValueAtTime(100, now + 0.22);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.start(now);
+          osc.stop(now + 0.25);
+        } else if (type === `ko`) {
+          osc.type = `square`;
+          osc.frequency.setValueAtTime(523.25, now);
+          osc.frequency.setValueAtTime(659.25, now + 0.1);
+          osc.frequency.setValueAtTime(783.99, now + 0.2);
+          osc.frequency.setValueAtTime(1046.5, now + 0.32);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+          osc.start(now);
+          osc.stop(now + 0.56);
         }
-      } catch (err) {
-        setApiStatusBadge(`API: Mode Lokal`, `is-yellow`);
+      } catch (_err) {
+        // Audio context blocked or unsupported — fail silently
       }
     }
 
-    async function hydrateFromApi() {
-      const verEl = document.getElementById(`api-version-val`);
-      const clientEl = document.getElementById(`api-client-val`);
-      try {
-        if (window.notebookAppApi) {
-          if (verEl) verEl.textContent = window.notebookAppApi.API_VERSION || `1.0`;
-          if (clientEl) {
-            const cType = window.notebookAppApi.clientType || `notebooklm-web`;
-            clientEl.textContent = `Klien: ${cType}`;
-          }
-          if (typeof window.notebookAppApi.getAppState === `function`) {
-            const saved = await window.notebookAppApi.getAppState();
-            if (saved && typeof saved === `object`) {
-              if (saved.config) {
-                appState.config = Object.assign({}, appState.config, saved.config);
-              }
-              if (saved.stats) {
-                appState.stats = Object.assign({}, appState.stats, saved.stats);
-              }
-              if (Array.isArray(saved.matchHistory)) {
-                appState.matchHistory = saved.matchHistory;
-              }
-              if (typeof saved.soundEnabled === `boolean`) {
-                appState.soundEnabled = saved.soundEnabled;
-              }
-              if (Array.isArray(saved.customQuestions) && saved.customQuestions.length > 0) {
-                appState.questionBank = saved.customQuestions;
-                appState.bankSource = saved.bankSource || `Kustom JSON`;
-              }
-            }
-            setApiStatusBadge(`API: Terhubung`, `is-cyan`);
-          }
-        } else {
-          if (clientEl) clientEl.textContent = `Klien: Mandiri`;
-          setApiStatusBadge(`API: Mandiri`, `is-yellow`);
-        }
-      } catch (err) {
-        setApiStatusBadge(`API: Mode Lokal`, `is-yellow`);
-      }
-
-      syncConfigInputsFromState();
-      renderStatsAndHistory();
-      updateBankMetadataUi();
-    }
-
-    function syncConfigInputsFromState() {
-      const p1In = document.getElementById(`input-p1-name`);
-      const p2In = document.getElementById(`input-p2-name`);
-      const topicSel = document.getElementById(`select-topic`);
-      const hpSel = document.getElementById(`select-hp`);
-      const timerSel = document.getElementById(`select-timer`);
-      const maxQSel = document.getElementById(`select-round-count`);
-      const soundBtn = document.getElementById(`sound-toggle-btn`);
-
-      if (p1In) p1In.value = appState.config.p1Name;
-      if (p2In) p2In.value = appState.config.p2Name;
-      if (topicSel) topicSel.value = appState.config.topic;
-      if (hpSel) hpSel.value = String(appState.config.startHp);
-      if (timerSel) timerSel.value = String(appState.config.timePerQ);
-      if (maxQSel) maxQSel.value = String(appState.config.maxQuestions);
-      if (soundBtn) soundBtn.textContent = appState.soundEnabled ? `Suara: Aktif` : `Suara: Mati`;
-
-      updatePlayerNamesUi();
-    }
-
-    function updatePlayerNames() {
-      const p1In = document.getElementById(`input-p1-name`);
-      const p2In = document.getElementById(`input-p2-name`);
-      if (p1In) appState.config.p1Name = p1In.value.trim() || `P1 · RYU-7`;
-      if (p2In) appState.config.p2Name = p2In.value.trim() || `P2 · KEN-7`;
-      updatePlayerNamesUi();
-      persistAppState();
-    }
-
-    function updatePlayerNamesUi() {
-      const p1Hud = document.getElementById(`hud-p1-name`);
-      const p2Hud = document.getElementById(`hud-p2-name`);
-      const p1Pad = document.getElementById(`pad-p1-label`);
-      const p2Pad = document.getElementById(`pad-p2-label`);
-      if (p1Hud) p1Hud.textContent = appState.config.p1Name;
-      if (p2Hud) p2Hud.textContent = appState.config.p2Name;
-      if (p1Pad) p1Pad.textContent = `${appState.config.p1Name} — Serangan`;
-      if (p2Pad) p2Pad.textContent = `${appState.config.p2Name} — Serangan`;
-    }
-
-    function saveConfigChanges() {
-      const topicSel = document.getElementById(`select-topic`);
-      const hpSel = document.getElementById(`select-hp`);
-      const timerSel = document.getElementById(`select-timer`);
-      const maxQSel = document.getElementById(`select-round-count`);
-
-      if (topicSel) appState.config.topic = topicSel.value;
-      if (hpSel) appState.config.startHp = Number(hpSel.value) || 100;
-      if (timerSel) appState.config.timePerQ = Number(timerSel.value);
-      if (maxQSel) appState.config.maxQuestions = Number(maxQSel.value) || 12;
-      persistAppState();
-    }
-
-    function applyConfigAndRestart() {
-      saveConfigChanges();
-      updatePlayerNames();
-      startNewMatch();
-    }
-
-    function updateBankMetadataUi() {
-      const countEl = document.getElementById(`api-bank-count`);
-      const sourceEl = document.getElementById(`api-bank-source`);
-      if (countEl) countEl.textContent = String(appState.questionBank.length);
-      if (sourceEl) sourceEl.textContent = `Sumber: ${appState.bankSource}`;
-    }
-
+    /* ============================================================
+       3. PENGACAKAN & PEMUATAN SOAL AMAN (SAFE FETCH + FALLBACK)
+       ============================================================ */
     function shuffleArray(arr) {
-      const copy = arr.slice();
+      const copy = [...arr];
       for (let i = copy.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         const tmp = copy[i];
@@ -1990,798 +1889,809 @@
       return copy;
     }
 
-    function clearRoundTimer() {
-      if (appState.match.timerId !== null) {
-        clearInterval(appState.match.timerId);
-        appState.match.timerId = null;
-      }
-    }
-
-    function startNewMatch() {
-      clearRoundTimer();
-      let pool = appState.questionBank.slice();
-      if (appState.config.topic !== `all`) {
-        const filtered = pool.filter(function (q) { return q.topic === appState.config.topic; });
-        if (filtered.length > 0) pool = filtered;
-      }
-      const shuffled = shuffleArray(pool);
-      const count = Math.min(appState.config.maxQuestions, shuffled.length);
-
-      appState.match = {
-        active: true,
-        questions: shuffled.slice(0, count),
-        currentIndex: 0,
-        p1Hp: appState.config.startHp,
-        p2Hp: appState.config.startHp,
-        p1Score: 0,
-        p2Score: 0,
-        p1Combo: 0,
-        p2Combo: 0,
-        p1Correct: 0,
-        p2Correct: 0,
-        timerLeft: appState.config.timePerQ,
-        timerId: null,
-        roundLocked: false,
-        p1Attempted: false,
-        p2Attempted: false,
-        counterPlayer: 0
+    function prepareQuestionWithShuffledOptions(rawQ) {
+      const tagged = rawQ.options.map((text, idx) => ({
+        text,
+        isCorrect: idx === rawQ.correct
+      }));
+      const shuffledOpts = shuffleArray(tagged);
+      const newCorrect = shuffledOpts.findIndex((o) => o.isCorrect);
+      return {
+        id: rawQ.id,
+        deck: rawQ.deck || `all`,
+        topic: rawQ.topic || `Grammar`,
+        prompt: rawQ.prompt,
+        options: shuffledOpts.map((o) => o.text),
+        correct: newCorrect >= 0 ? newCorrect : 0,
+        rationale: rawQ.rationale || `Periksa kembali kaidah tata bahasa pada konteks kalimat.`
       };
-
-      resetSpritesAndCallouts();
-      updateHudDisplay();
-      renderCurrentQuestion();
-      playSfx(`start`);
     }
 
-    function resetSpritesAndCallouts() {
-      const p1Sprite = document.getElementById(`p1-sprite`);
-      const p2Sprite = document.getElementById(`p2-sprite`);
-      const p1Callout = document.getElementById(`p1-callout`);
-      const p2Callout = document.getElementById(`p2-callout`);
-      const stageStatus = document.getElementById(`stage-status-text`);
-      const vsText = document.getElementById(`stage-vs-text`);
-
-      if (p1Sprite) p1Sprite.className = `fighter-sprite`;
-      if (p2Sprite) p2Sprite.className = `fighter-sprite`;
-      if (p1Callout) {
-        p1Callout.textContent = `SIAP BERTARUNG`;
-        p1Callout.className = `damage-callout`;
-      }
-      if (p2Callout) {
-        p2Callout.textContent = `SIAP BERTARUNG`;
-        p2Callout.className = `damage-callout`;
-      }
-      if (stageStatus) stageStatus.textContent = `Jawab Cepat Untuk Menyerang!`;
-      if (vsText) vsText.textContent = `VS`;
+    function buildDeckPool(deckKey) {
+      const filtered = deckKey === `all`
+        ? FALLBACK_QUESTIONS
+        : FALLBACK_QUESTIONS.filter((q) => q.deck === deckKey);
+      const base = filtered.length >= 4 ? filtered : FALLBACK_QUESTIONS;
+      return shuffleArray(base).map(prepareQuestionWithShuffledOptions);
     }
 
-    function updateHudDisplay() {
-      const m = appState.match;
-      const maxHp = appState.config.startHp;
-
-      const p1Ratio = Math.max(0, Math.min(1, m.p1Hp / maxHp));
-      const p2Ratio = Math.max(0, Math.min(1, m.p2Hp / maxHp));
-
-      const p1Bar = document.getElementById(`p1-hp-bar`);
-      const p2Bar = document.getElementById(`p2-hp-bar`);
-      const p1HpText = document.getElementById(`hud-p1-hp-text`);
-      const p2HpText = document.getElementById(`hud-p2-hp-text`);
-      const p1Role = document.getElementById(`p1-hp-role`);
-      const p2Role = document.getElementById(`p2-hp-role`);
-
-      if (p1Bar) {
-        p1Bar.style.transform = `scaleX(${p1Ratio})`;
-        p1Bar.classList.toggle(`is-critical`, p1Ratio <= 0.25);
+    function setSourceStatus(mode, labelText, feedbackText, isWarn) {
+      const pill = document.getElementById(`source-status-pill`);
+      const fb = document.getElementById(`fetch-feedback`);
+      if (pill) {
+        pill.className = `status-pill ` + mode;
+        pill.textContent = labelText;
       }
-      if (p2Bar) {
-        p2Bar.style.transform = `scaleX(${p2Ratio})`;
-        p2Bar.classList.toggle(`is-critical`, p2Ratio <= 0.25);
+      if (fb && feedbackText) {
+        fb.textContent = feedbackText;
+        fb.className = isWarn ? `fetch-feedback is-warn` : `fetch-feedback`;
       }
-      if (p1HpText) p1HpText.textContent = `${m.p1Hp} / ${maxHp} HP`;
-      if (p2HpText) p2HpText.textContent = `${m.p2Hp} / ${maxHp} HP`;
-      if (p1Role) {
-        p1Role.setAttribute(`aria-valuemax`, String(maxHp));
-        p1Role.setAttribute(`aria-valuenow`, String(m.p1Hp));
+    }
+
+    function validateExternalQuestions(payload) {
+      if (!Array.isArray(payload) || payload.length === 0) return null;
+      const valid = [];
+      for (let i = 0; i < payload.length; i++) {
+        const item = payload[i];
+        if (
+          item &&
+          typeof item.prompt === `string` &&
+          Array.isArray(item.options) &&
+          item.options.length === 4 &&
+          typeof item.correct === `number` &&
+          item.correct >= 0 &&
+          item.correct < 4
+        ) {
+          valid.push({
+            id: item.id || `ext_` + i,
+            deck: item.deck || `all`,
+            topic: item.topic || `Grammar Battle`,
+            prompt: item.prompt,
+            options: item.options.map(String),
+            correct: item.correct,
+            rationale: item.rationale || `Jawaban sesuai kaidah tata bahasa.`
+          });
+        }
       }
-      if (p2Role) {
-        p2Role.setAttribute(`aria-valuemax`, String(maxHp));
-        p2Role.setAttribute(`aria-valuenow`, String(m.p2Hp));
+      return valid.length > 0 ? valid : null;
+    }
+
+    async function loadQuestionsSafe(urlCandidate) {
+      const cleanUrl = (urlCandidate || ``).trim();
+      if (!cleanUrl) {
+        setSourceStatus(
+          `is-ok`,
+          `BANK SOAL LOKAL`,
+          `Menggunakan bank soal lokal terverifikasi (${FALLBACK_QUESTIONS.length} soal ASAS VII). Semua tombol siap diklik.`,
+          false
+        );
+        return buildDeckPool(state.deck);
       }
 
-      const p1ScoreEl = document.getElementById(`hud-p1-score`);
-      const p2ScoreEl = document.getElementById(`hud-p2-score`);
-      const p1ComboEl = document.getElementById(`hud-p1-combo`);
-      const p2ComboEl = document.getElementById(`hud-p2-combo`);
-      const p1AccEl = document.getElementById(`hud-p1-acc`);
-      const p2AccEl = document.getElementById(`hud-p2-acc`);
+      setSourceStatus(
+        `is-loading`,
+        `MEMUAT AP_URL…`,
+        `Menghubungi endpoint AP_URL dengan batas waktu ${FETCH_TIMEOUT_MS}ms…`,
+        false
+      );
 
-      if (p1ScoreEl) p1ScoreEl.textContent = `Skor: ${m.p1Score}`;
-      if (p2ScoreEl) p2ScoreEl.textContent = `Skor: ${m.p2Score}`;
-      if (p1ComboEl) p1ComboEl.textContent = `Kombo: ${m.p1Combo}x`;
-      if (p2ComboEl) p2ComboEl.textContent = `Kombo: ${m.p2Combo}x`;
-      if (p1AccEl) p1AccEl.textContent = `Benar: ${m.p1Correct}`;
-      if (p2AccEl) p2AccEl.textContent = `Benar: ${m.p2Correct}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+      try {
+        const response = await fetch(cleanUrl, {
+          method: `GET`,
+          signal: controller.signal,
+          headers: { Accept: `application/json` }
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ` + response.status);
+        }
+        const json = await response.json();
+        const validated = validateExternalQuestions(json);
+        if (!validated) {
+          throw new Error(`Format JSON soal tidak valid`);
+        }
+        setSourceStatus(
+          `is-ok`,
+          `AP_URL SINKRON`,
+          `Berhasil memuat ${validated.length} soal dari AP_URL.`,
+          false
+        );
+        return shuffleArray(validated).map(prepareQuestionWithShuffledOptions);
+      } catch (err) {
+        const reason = err && err.name === `AbortError`
+          ? `Koneksi lambat (>2.5 detik)`
+          : `Gagal memuat AP_URL (${err && err.message ? err.message : `jaringan terputus`})`;
+        setSourceStatus(
+          `is-fallback`,
+          `FALLBACK AKTIF`,
+          `${reason}. Fallback otomatis aktif: beralih mulus ke ${FALLBACK_QUESTIONS.length} soal lokal tanpa error.`,
+          true
+        );
+        return buildDeckPool(state.deck);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    /* ============================================================
+       4. COMBAT HIT BANNER (PENGGANTI ALERT, ANIMASI 1.2 DETIK)
+       ============================================================ */
+    function showCombatBanner(moveTitle, detailText, toneClass) {
+      const banner = document.getElementById(`combat-hit-banner`);
+      const moveEl = document.getElementById(`banner-move`);
+      const detailEl = document.getElementById(`banner-detail`);
+      if (!banner || !moveEl || !detailEl) return;
+
+      if (state.bannerTimeout) {
+        clearTimeout(state.bannerTimeout);
+      }
+
+      moveEl.textContent = moveTitle;
+      detailEl.textContent = detailText;
+
+      banner.classList.remove(`is-visible`, `tone-p1`, `tone-p2`, `tone-miss`, `tone-ko`);
+      // Reflow untuk me-restart animasi 1.2s secara bersih
+      void banner.offsetWidth;
+      banner.classList.add(toneClass, `is-visible`);
+
+      state.bannerTimeout = setTimeout(() => {
+        banner.classList.remove(`is-visible`);
+      }, 1220);
+    }
+
+    /* ============================================================
+       5. LOGIKA PERTARUNGAN & UI RENDERING
+       ============================================================ */
+    function clearTimers() {
+      if (state.timerInterval) {
+        clearInterval(state.timerInterval);
+        state.timerInterval = null;
+      }
+      if (state.cpuTimeout) {
+        clearTimeout(state.cpuTimeout);
+        state.cpuTimeout = null;
+      }
+      if (state.nextQuestionTimeout) {
+        clearTimeout(state.nextQuestionTimeout);
+        state.nextQuestionTimeout = null;
+      }
+    }
+
+    function setButtonsEnabled(enabled) {
+      for (let p = 1; p <= 2; p++) {
+        for (let i = 0; i < 4; i++) {
+          const btn = document.getElementById(`p${p}-btn-${i}`);
+          if (btn) {
+            // Pada mode CPU, tombol P2 dinonaktifkan agar user fokus di P1
+            if (p === 2 && state.mode === `cpu`) {
+              btn.disabled = true;
+            } else {
+              btn.disabled = !enabled;
+            }
+          }
+        }
+      }
+    }
+
+    function updateHud() {
+      const hp1 = Math.max(0, Math.min(100, state.p1Hp));
+      const hp2 = Math.max(0, Math.min(100, state.p2Hp));
+
+      const hpFill1 = document.getElementById(`hp-fill-p1`);
+      const hpTrail1 = document.getElementById(`hp-trail-p1`);
+      const hpText1 = document.getElementById(`hp-text-p1`);
+      const hpAria1 = document.getElementById(`hp-aria-p1`);
+
+      const hpFill2 = document.getElementById(`hp-fill-p2`);
+      const hpTrail2 = document.getElementById(`hp-trail-p2`);
+      const hpText2 = document.getElementById(`hp-text-p2`);
+      const hpAria2 = document.getElementById(`hp-aria-p2`);
+
+      if (hpFill1) {
+        hpFill1.style.width = hp1 + `%`;
+        hpFill1.classList.toggle(`is-critical`, hp1 <= 25);
+      }
+      if (hpTrail1) hpTrail1.style.width = hp1 + `%`;
+      if (hpText1) hpText1.textContent = hp1 + ` HP`;
+      if (hpAria1) hpAria1.setAttribute(`aria-valuenow`, String(hp1));
+
+      if (hpFill2) {
+        hpFill2.style.width = hp2 + `%`;
+        hpFill2.classList.toggle(`is-critical`, hp2 <= 25);
+      }
+      if (hpTrail2) hpTrail2.style.width = hp2 + `%`;
+      if (hpText2) hpText2.textContent = hp2 + ` HP`;
+      if (hpAria2) hpAria2.setAttribute(`aria-valuenow`, String(hp2));
+
+      const combo1El = document.getElementById(`combo-p1`);
+      const combo2El = document.getElementById(`combo-p2`);
+      const score1El = document.getElementById(`score-p1`);
+      const score2El = document.getElementById(`score-p2`);
+
+      if (combo1El) {
+        combo1El.textContent = state.p1Combo >= 3
+          ? `SUPER x${state.p1Combo}`
+          : `COMBO x${state.p1Combo}`;
+        combo1El.classList.toggle(`is-hot`, state.p1Combo >= 2);
+      }
+      if (combo2El) {
+        combo2El.textContent = state.p2Combo >= 3
+          ? `SUPER x${state.p2Combo}`
+          : `COMBO x${state.p2Combo}`;
+        combo2El.classList.toggle(`is-hot`, state.p2Combo >= 2);
+      }
+      if (score1El) score1El.textContent = `SKOR: ${state.p1Score}`;
+      if (score2El) score2El.textContent = `SKOR: ${state.p2Score}`;
 
       const roundEl = document.getElementById(`round-counter`);
       if (roundEl) {
-        const total = m.questions.length || 1;
-        const shownIdx = Math.min(m.currentIndex + 1, total);
-        roundEl.textContent = `SOAL ${shownIdx} / ${total}`;
+        roundEl.textContent = `SOAL ${Math.min(state.roundNumber, MAX_ROUNDS)} / ${MAX_ROUNDS}`;
+      }
+
+      const timerEl = document.getElementById(`timer-display`);
+      if (timerEl) {
+        timerEl.textContent = String(state.timeLeft);
+        timerEl.classList.toggle(`is-urgent`, state.timeLeft <= 5);
+      }
+
+      const p2Tag = document.getElementById(`p2-tag`);
+      const p2DeckTitle = document.getElementById(`p2-deck-title`);
+      const p2DeckStatus = document.getElementById(`p2-deck-status`);
+      if (p2Tag) p2Tag.textContent = state.mode === `cpu` ? `CPU AI` : `P2 • 1234`;
+      if (p2DeckTitle) {
+        p2DeckTitle.textContent = state.mode === `cpu`
+          ? `Panel P2 • KEN (Mode CPU Otomatis)`
+          : `Panel P2 • KEN (Keyboard: 1, 2, 3, 4)`;
+      }
+      if (p2DeckStatus) {
+        p2DeckStatus.textContent = state.mode === `cpu` ? `BOT AKTIF` : `SIAP SERANG`;
+      }
+    }
+
+    function triggerFighterVisual(attacker, victim) {
+      const cardAtt = document.getElementById(`card-p${attacker}`);
+      const cardVic = document.getElementById(`card-p${victim}`);
+      if (cardAtt) {
+        cardAtt.classList.remove(`is-attacking`);
+        void cardAtt.offsetWidth;
+        cardAtt.classList.add(`is-attacking`);
+        setTimeout(() => cardAtt.classList.remove(`is-attacking`), 380);
+      }
+      if (cardVic) {
+        cardVic.classList.remove(`is-hit`);
+        void cardVic.offsetWidth;
+        cardVic.classList.add(`is-hit`);
+        setTimeout(() => cardVic.classList.remove(`is-hit`), 400);
       }
     }
 
     function renderCurrentQuestion() {
-      const m = appState.match;
-      const q = m.questions[m.currentIndex];
-      if (!q) {
-        finishMatch(`Soal selesai!`);
-        return;
+      if (state.matchEnded) return;
+      if (!state.questions || state.questions.length === 0) {
+        state.questions = buildDeckPool(state.deck);
+        state.qIndex = 0;
+      }
+      if (state.qIndex >= state.questions.length) {
+        state.questions = buildDeckPool(state.deck);
+        state.qIndex = 0;
       }
 
-      m.roundLocked = false;
-      m.p1Attempted = false;
-      m.p2Attempted = false;
-      m.counterPlayer = 0;
+      const q = state.questions[state.qIndex];
+      const stageEl = document.getElementById(`question-stage`);
+      const topicEl = document.getElementById(`question-topic`);
+      const progEl = document.getElementById(`question-progress`);
+      const promptEl = document.getElementById(`question-prompt`);
+      const optGrid = document.getElementById(`options-display-grid`);
+      const rationaleEl = document.getElementById(`rationale-bar`);
 
-      const topicBadge = document.getElementById(`question-topic-badge`);
-      const dmgBadge = document.getElementById(`question-damage-badge`);
-      const modeBadge = document.getElementById(`turn-mode-badge`);
-      const qText = document.getElementById(`question-text`);
-      const qHint = document.getElementById(`question-hint`);
-      const feedbackEl = document.getElementById(`feedback-banner`);
-      const nextBtn = document.getElementById(`next-btn`);
-      const skipBtn = document.getElementById(`skip-btn`);
+      if (stageEl) {
+        stageEl.classList.add(`is-swapping`);
+        setTimeout(() => stageEl.classList.remove(`is-swapping`), 160);
+      }
 
-      if (topicBadge) topicBadge.textContent = `TOPIK: ${q.topic.toUpperCase()}`;
-      if (dmgBadge) dmgBadge.textContent = `DAMAGE: 15 HP (+KOMBO)`;
-      if (modeBadge) modeBadge.textContent = `MODE: REBUTAN CEPAT`;
-      if (qText) qText.textContent = q.question;
-      if (qHint) qHint.textContent = `Petunjuk: ${q.hint || `Pilih jawaban Bahasa Inggris yang paling tepat.`}`;
-      if (feedbackEl) feedbackEl.className = `feedback-banner`;
-      if (nextBtn) nextBtn.disabled = true;
-      if (skipBtn) skipBtn.disabled = false;
+      if (topicEl) topicEl.textContent = q.topic;
+      if (progEl) {
+        progEl.textContent = state.mode === `cpu`
+          ? `Klik opsi atau tekan A / S / D / F untuk menyerang!`
+          : `P1 (A/S/D/F) vs P2 (1/2/3/4) — Siapa cepat & tepat!`;
+      }
+      if (promptEl) promptEl.textContent = q.prompt;
 
-      resetSpritesAndCallouts();
-      renderOptionButtons(q.options);
-      startRoundTimer();
+      if (optGrid) {
+        optGrid.innerHTML = ``;
+        q.options.forEach((optText, idx) => {
+          const card = document.createElement(`button`);
+          card.type = `button`;
+          card.className = state.mode === `cpu` ? `option-card is-clickable` : `option-card`;
+          card.dataset.opt = String(idx);
+          card.onclick = function () {
+            if (state.mode === `cpu`) {
+              handleAnswer(1, idx);
+            }
+          };
+
+          const badge = document.createElement(`span`);
+          badge.className = `option-index-badge`;
+          badge.textContent = String(idx + 1);
+
+          const label = document.createElement(`span`);
+          label.textContent = optText;
+
+          card.appendChild(badge);
+          card.appendChild(label);
+          optGrid.appendChild(card);
+        });
+      }
+
+      for (let i = 0; i < 4; i++) {
+        const p1Opt = document.getElementById(`p1-opt-${i}`);
+        const p2Opt = document.getElementById(`p2-opt-${i}`);
+        if (p1Opt) p1Opt.textContent = q.options[i] || `-`;
+        if (p2Opt) p2Opt.textContent = q.options[i] || `-`;
+      }
+
+      if (rationaleEl) {
+        setRationaleMessage(`Arena Siap:`, `Pilih jawaban paling tepat sebelum waktu habis (${QUESTION_TIME_SEC} detik).`);
+      }
+
+      state.isTransitioning = false;
+      state.timeLeft = QUESTION_TIME_SEC;
+      setButtonsEnabled(true);
+      updateHud();
+      startQuestionTimer();
+      scheduleCpuMoveIfNeeded();
     }
 
-    function renderOptionButtons(options) {
-      const p1Container = document.getElementById(`p1-options`);
-      const p2Container = document.getElementById(`p2-options`);
-      if (!p1Container || !p2Container) return;
-
-      p1Container.innerHTML = ``;
-      p2Container.innerHTML = ``;
-
-      options.forEach(function (optText, idx) {
-        const btn1 = document.createElement(`button`);
-        btn1.type = `button`;
-        btn1.className = `option-btn is-p1`;
-        btn1.dataset.player = `1`;
-        btn1.dataset.index = String(idx);
-        btn1.onclick = function () { submitPlayerAnswer(1, idx); };
-
-        const key1 = document.createElement(`span`);
-        key1.className = `keycap is-p1`;
-        key1.textContent = P1_KEYS[idx];
-
-        const lbl1 = document.createElement(`span`);
-        lbl1.className = `option-label`;
-        lbl1.textContent = optText;
-
-        btn1.appendChild(key1);
-        btn1.appendChild(lbl1);
-        p1Container.appendChild(btn1);
-
-        const btn2 = document.createElement(`button`);
-        btn2.type = `button`;
-        btn2.className = `option-btn is-p2`;
-        btn2.dataset.player = `2`;
-        btn2.dataset.index = String(idx);
-        btn2.onclick = function () { submitPlayerAnswer(2, idx); };
-
-        const key2 = document.createElement(`span`);
-        key2.className = `keycap is-p2`;
-        key2.textContent = P2_KEYS[idx];
-
-        const lbl2 = document.createElement(`span`);
-        lbl2.className = `option-label`;
-        lbl2.textContent = optText;
-
-        btn2.appendChild(key2);
-        btn2.appendChild(lbl2);
-        p2Container.appendChild(btn2);
-      });
-    }
-
-    function startRoundTimer() {
-      clearRoundTimer();
-      const timerEl = document.getElementById(`timer-display`);
-      const limit = appState.config.timePerQ;
-      appState.match.timerLeft = limit;
-
-      if (limit <= 0) {
-        if (timerEl) {
-          timerEl.textContent = `∞`;
-          timerEl.classList.remove(`is-low`);
-        }
-        return;
-      }
-
-      if (timerEl) {
-        timerEl.textContent = String(limit);
-        timerEl.classList.toggle(`is-low`, limit <= 5);
-      }
-
-      appState.match.timerId = setInterval(function () {
-        if (!appState.match.active || appState.match.roundLocked) {
-          clearRoundTimer();
-          return;
-        }
-        appState.match.timerLeft -= 1;
-        if (timerEl) {
-          timerEl.textContent = String(Math.max(0, appState.match.timerLeft));
-          timerEl.classList.toggle(`is-low`, appState.match.timerLeft <= 5);
-        }
-        if (appState.match.timerLeft <= 0) {
-          clearRoundTimer();
-          handleRoundTimeout();
+    function startQuestionTimer() {
+      if (state.timerInterval) clearInterval(state.timerInterval);
+      state.timerInterval = setInterval(() => {
+        if (state.isTransitioning || state.matchEnded) return;
+        state.timeLeft -= 1;
+        updateHud();
+        if (state.timeLeft <= 0) {
+          handleTimeOut();
         }
       }, 1000);
     }
 
-    function setPadDisabled(playerNum, disabled) {
-      const containerId = playerNum === 1 ? `p1-options` : `p2-options`;
-      const container = document.getElementById(containerId);
-      if (!container) return;
-      const buttons = container.querySelectorAll(`button`);
-      buttons.forEach(function (b) { b.disabled = disabled; });
+    function scheduleCpuMoveIfNeeded() {
+      if (state.cpuTimeout) {
+        clearTimeout(state.cpuTimeout);
+        state.cpuTimeout = null;
+      }
+      if (state.mode !== `cpu` || state.matchEnded) return;
+
+      const jitter = Math.floor((Math.random() - 0.5) * 900);
+      const delay = Math.max(1300, state.cpuDelayMs + jitter);
+
+      state.cpuTimeout = setTimeout(() => {
+        if (state.isTransitioning || state.matchEnded || state.mode !== `cpu`) return;
+        const q = state.questions[state.qIndex];
+        if (!q) return;
+        // CPU 78% akurasi agar adil dan menyenangkan
+        const chooseCorrect = Math.random() < 0.78;
+        let choice = q.correct;
+        if (!chooseCorrect) {
+          const wrongs = [0, 1, 2, 3].filter((n) => n !== q.correct);
+          choice = wrongs[Math.floor(Math.random() * wrongs.length)];
+        }
+        handleAnswer(2, choice);
+      }, delay);
     }
 
-    function highlightAnswers(correctIdx, p1Chosen, p2Chosen) {
-      const p1Btns = document.querySelectorAll(`#p1-options .option-btn`);
-      const p2Btns = document.querySelectorAll(`#p2-options .option-btn`);
-
-      p1Btns.forEach(function (btn, idx) {
-        btn.disabled = true;
-        if (idx === correctIdx) btn.classList.add(`is-correct`);
-        else if (idx === p1Chosen) btn.classList.add(`is-wrong`);
-      });
-
-      p2Btns.forEach(function (btn, idx) {
-        btn.disabled = true;
-        if (idx === correctIdx) btn.classList.add(`is-correct`);
-        else if (idx === p2Chosen) btn.classList.add(`is-wrong`);
+    function revealAnswerFeedback(chosenIdx, correctIdx) {
+      const optGrid = document.getElementById(`options-display-grid`);
+      if (!optGrid) return;
+      const cards = optGrid.querySelectorAll(`.option-card`);
+      cards.forEach((card, idx) => {
+        if (idx === correctIdx) {
+          card.classList.add(`is-correct-reveal`);
+        } else if (idx === chosenIdx && chosenIdx !== correctIdx) {
+          card.classList.add(`is-wrong-reveal`);
+        }
       });
     }
 
-    function submitPlayerAnswer(playerNum, chosenIdx) {
-      const m = appState.match;
-      if (!m.active || m.roundLocked) return;
-      if (playerNum === 1 && m.p1Attempted) return;
-      if (playerNum === 2 && m.p2Attempted) return;
-
-      const q = m.questions[m.currentIndex];
+    function handleAnswer(playerNum, optIdx) {
+      if (state.isTransitioning || state.matchEnded) return;
+      const q = state.questions[state.qIndex];
       if (!q) return;
 
-      const isCorrect = chosenIdx === q.answer;
-      const p1Name = appState.config.p1Name;
-      const p2Name = appState.config.p2Name;
-      const p1Sprite = document.getElementById(`p1-sprite`);
-      const p2Sprite = document.getElementById(`p2-sprite`);
-      const p1Callout = document.getElementById(`p1-callout`);
-      const p2Callout = document.getElementById(`p2-callout`);
-      const stageStatus = document.getElementById(`stage-status-text`);
-      const modeBadge = document.getElementById(`turn-mode-badge`);
+      state.isTransitioning = true;
+      clearTimers();
+      setButtonsEnabled(false);
+
+      // Efek tekan keycap visual
+      const pressedBtn = document.getElementById(`p${playerNum}-btn-${optIdx}`);
+      if (pressedBtn) {
+        pressedBtn.classList.add(`is-pressed`);
+        setTimeout(() => pressedBtn.classList.remove(`is-pressed`), 200);
+      }
+
+      const isCorrect = optIdx === q.correct;
+      const opponent = playerNum === 1 ? 2 : 1;
+      const attackerName = playerNum === 1 ? `P1 RYU` : `P2 KEN`;
+      const victimName = opponent === 1 ? `P1 RYU` : `P2 KEN`;
+
+      revealAnswerFeedback(optIdx, q.correct);
 
       if (isCorrect) {
-        clearRoundTimer();
-        m.roundLocked = true;
+        let newCombo = 0;
+        if (playerNum === 1) {
+          state.p1Combo += 1;
+          state.p2Combo = 0;
+          newCombo = state.p1Combo;
+        } else {
+          state.p2Combo += 1;
+          state.p1Combo = 0;
+          newCombo = state.p2Combo;
+        }
 
-        let dmg = 15;
-        let isCrit = false;
+        const isSuper = newCombo >= 3;
+        const damage = isSuper ? 28 : (newCombo === 2 ? 22 : 18);
+        const points = damage * 10 + state.timeLeft * 5;
 
         if (playerNum === 1) {
-          m.p1Combo += 1;
-          m.p2Combo = 0;
-          m.p1Correct += 1;
-          if (m.p1Combo >= 3) {
-            dmg = 25;
-            isCrit = true;
-          } else if (m.counterPlayer === 1) {
-            dmg = 20;
-          }
-          m.p2Hp = Math.max(0, m.p2Hp - dmg);
-          m.p1Score += 100 + (m.p1Combo - 1) * 25;
-
-          if (p1Sprite) p1Sprite.className = `fighter-sprite attack-right`;
-          if (p2Sprite) p2Sprite.className = `fighter-sprite hit-recoil-right`;
-          if (p1Callout) {
-            p1Callout.textContent = isCrit ? `SERANGAN SUPER! KOMBO ${m.p1Combo}x` : `SERANGAN TEPAT!`;
-            p1Callout.className = isCrit ? `damage-callout is-crit` : `damage-callout is-win`;
-          }
-          if (p2Callout) {
-            p2Callout.textContent = `-${dmg} HP`;
-            p2Callout.className = `damage-callout is-hit`;
-          }
-          if (stageStatus) stageStatus.textContent = `${p1Name} Menghantam ${p2Name} (-${dmg} HP)!`;
-
-          highlightAnswers(q.answer, chosenIdx, -1);
-          showRoundFeedback(`is-p1`, `${p1Name} MENYERANG! (-${dmg} HP)`, `Jawaban benar: "${q.options[q.answer]}". ${q.explanation}`);
+          state.p2Hp = Math.max(0, state.p2Hp - damage);
+          state.p1Score += points;
         } else {
-          m.p2Combo += 1;
-          m.p1Combo = 0;
-          m.p2Correct += 1;
-          if (m.p2Combo >= 3) {
-            dmg = 25;
-            isCrit = true;
-          } else if (m.counterPlayer === 2) {
-            dmg = 20;
-          }
-          m.p1Hp = Math.max(0, m.p1Hp - dmg);
-          m.p2Score += 100 + (m.p2Combo - 1) * 25;
-
-          if (p2Sprite) p2Sprite.className = `fighter-sprite attack-left`;
-          if (p1Sprite) p1Sprite.className = `fighter-sprite hit-recoil-left`;
-          if (p2Callout) {
-            p2Callout.textContent = isCrit ? `SERANGAN SUPER! KOMBO ${m.p2Combo}x` : `SERANGAN TEPAT!`;
-            p2Callout.className = isCrit ? `damage-callout is-crit` : `damage-callout is-win`;
-          }
-          if (p1Callout) {
-            p1Callout.textContent = `-${dmg} HP`;
-            p1Callout.className = `damage-callout is-hit`;
-          }
-          if (stageStatus) stageStatus.textContent = `${p2Name} Menghantam ${p1Name} (-${dmg} HP)!`;
-
-          highlightAnswers(q.answer, -1, chosenIdx);
-          showRoundFeedback(`is-p2`, `${p2Name} MENYERANG! (-${dmg} HP)`, `Jawaban benar: "${q.options[q.answer]}". ${q.explanation}`);
+          state.p1Hp = Math.max(0, state.p1Hp - damage);
+          state.p2Score += points;
         }
 
-        playSfx(isCrit ? `crit` : `hit`);
-        updateHudDisplay();
-        enableNextButton();
-
-        if (m.p1Hp <= 0 || m.p2Hp <= 0) {
-          const winnerText = m.p1Hp <= 0 ? `${p2Name} MENANG K.O.!` : `${p1Name} MENANG K.O.!`;
-          finishMatch(winnerText);
+        if (newCombo > state.lifetime.bestCombo) {
+          state.lifetime.bestCombo = newCombo;
         }
-        return;
-      }
 
-      // Wrong answer logic: attacker takes 10 HP self-penalty, opponent gets Counter-Attack window!
-      playSfx(`miss`);
-      if (playerNum === 1) {
-        m.p1Attempted = true;
-        m.p1Combo = 0;
-        m.p1Hp = Math.max(0, m.p1Hp - 10);
-        setPadDisabled(1, true);
-        const btnWrong = document.querySelector(`#p1-options .option-btn[data-index="${chosenIdx}"]`);
-        if (btnWrong) btnWrong.classList.add(`is-wrong`);
-        if (p1Sprite) p1Sprite.className = `fighter-sprite hit-recoil-left`;
-        if (p1Callout) {
-          p1Callout.textContent = `MELESET! -10 HP`;
-          p1Callout.className = `damage-callout is-hit`;
-        }
+        triggerFighterVisual(playerNum, opponent);
+        playArcadeSfx(isSuper ? `critical` : `hit`);
+
+        const moveTitle = isSuper
+          ? (playerNum === 1 ? `SHINKU HADOUKEN!` : `SHORYUREPPA!`)
+          : (playerNum === 1 ? `HADOUKEN! P1 HIT` : `SHORYUKEN! P2 HIT`);
+        const detail = `${attackerName} tepat! Combo x${newCombo} → -${damage} HP ke ${victimName}`;
+        showCombatBanner(moveTitle, detail, playerNum === 1 ? `tone-p1` : `tone-p2`);
+
+        state.matchReview.push({
+          prompt: q.prompt,
+          correctText: q.options[q.correct],
+          chosenText: q.options[optIdx],
+          rationale: q.rationale,
+          who: attackerName,
+          ok: true
+        });
       } else {
-        m.p2Attempted = true;
-        m.p2Combo = 0;
-        m.p2Hp = Math.max(0, m.p2Hp - 10);
-        setPadDisabled(2, true);
-        const btnWrong = document.querySelector(`#p2-options .option-btn[data-index="${chosenIdx}"]`);
-        if (btnWrong) btnWrong.classList.add(`is-wrong`);
-        if (p2Sprite) p2Sprite.className = `fighter-sprite hit-recoil-right`;
-        if (p2Callout) {
-          p2Callout.textContent = `MELESET! -10 HP`;
-          p2Callout.className = `damage-callout is-hit`;
+        const selfDamage = 12;
+        if (playerNum === 1) {
+          state.p1Combo = 0;
+          state.p1Hp = Math.max(0, state.p1Hp - selfDamage);
+        } else {
+          state.p2Combo = 0;
+          state.p2Hp = Math.max(0, state.p2Hp - selfDamage);
         }
+
+        triggerFighterVisual(opponent, playerNum);
+        playArcadeSfx(`miss`);
+        showCombatBanner(
+          `GUARD BREAK! MELESET`,
+          `${attackerName} salah jawab (-${selfDamage} HP). Jawaban: "${q.options[q.correct]}"`,
+          `tone-miss`
+        );
+
+        state.matchReview.push({
+          prompt: q.prompt,
+          correctText: q.options[q.correct],
+          chosenText: q.options[optIdx],
+          rationale: q.rationale,
+          who: attackerName,
+          ok: false
+        });
       }
 
-      updateHudDisplay();
+      setRationaleMessage(`Pembahasan:`, q.rationale);
 
-      if (m.p1Hp <= 0 || m.p2Hp <= 0) {
-        clearRoundTimer();
-        m.roundLocked = true;
-        highlightAnswers(q.answer, m.p1Attempted ? chosenIdx : -1, m.p2Attempted ? chosenIdx : -1);
-        const winnerText = m.p1Hp <= 0 ? `${p2Name} MENANG K.O.!` : `${p1Name} MENANG K.O.!`;
-        finishMatch(winnerText);
-        return;
+      updateHud();
+      scheduleAdvanceOrEnd();
+    }
+
+    function setRationaleMessage(prefix, bodyText) {
+      const rationaleEl = document.getElementById(`rationale-bar`);
+      if (!rationaleEl) return;
+      rationaleEl.textContent = ``;
+      const span = document.createElement(`span`);
+      const strong = document.createElement(`strong`);
+      strong.textContent = prefix + ` `;
+      span.appendChild(strong);
+      span.appendChild(document.createTextNode(bodyText));
+      rationaleEl.appendChild(span);
+    }
+
+    function handleTimeOut() {
+      if (state.isTransitioning || state.matchEnded) return;
+      const q = state.questions[state.qIndex];
+      state.isTransitioning = true;
+      clearTimers();
+      setButtonsEnabled(false);
+
+      state.p1Combo = 0;
+      state.p2Combo = 0;
+      if (q) {
+        revealAnswerFeedback(-1, q.correct);
+        state.matchReview.push({
+          prompt: q.prompt,
+          correctText: q.options[q.correct],
+          chosenText: `Waktu Habis`,
+          rationale: q.rationale,
+          who: `DRAW`,
+          ok: false
+        });
+        setRationaleMessage(`Waktu Habis!`, `Jawaban benar: ${q.options[q.correct]} — ${q.rationale}`);
       }
 
-      if (m.p1Attempted && m.p2Attempted) {
-        clearRoundTimer();
-        m.roundLocked = true;
-        highlightAnswers(q.answer, -1, -1);
-        if (stageStatus) stageStatus.textContent = `Kedua Pemain Meleset!`;
-        showRoundFeedback(`is-draw`, `SERANGAN GAGAL — KEDUA PEMAIN SALAH`, `Jawaban yang benar adalah "${q.options[q.answer]}". ${q.explanation}`);
-        enableNextButton();
-      } else {
-        m.counterPlayer = playerNum === 1 ? 2 : 1;
-        const counterName = m.counterPlayer === 1 ? p1Name : p2Name;
-        if (modeBadge) modeBadge.textContent = `COUNTER-ATTACK: ${counterName}`;
-        if (stageStatus) stageStatus.textContent = `Kesempatan Serangan Balik untuk ${counterName}!`;
-        if (appState.config.timePerQ > 0) {
-          m.timerLeft = Math.min(m.timerLeft, 6);
-          const timerEl = document.getElementById(`timer-display`);
-          if (timerEl) {
-            timerEl.textContent = String(m.timerLeft);
-            timerEl.classList.add(`is-low`);
-          }
+      playArcadeSfx(`miss`);
+      showCombatBanner(`WAKTU HABIS!`, `Kedua petarung seri pada soal ini. Lanjut ronde berikut!`, `tone-miss`);
+      updateHud();
+      scheduleAdvanceOrEnd();
+    }
+
+    function scheduleAdvanceOrEnd() {
+      const someoneKo = state.p1Hp <= 0 || state.p2Hp <= 0;
+      const reachedEnd = state.roundNumber >= MAX_ROUNDS;
+
+      state.nextQuestionTimeout = setTimeout(() => {
+        if (someoneKo || reachedEnd) {
+          concludeMatch();
+        } else {
+          state.roundNumber += 1;
+          state.qIndex += 1;
+          renderCurrentQuestion();
         }
-      }
+      }, 1250);
     }
 
-    function handleRoundTimeout() {
-      const m = appState.match;
-      if (!m.active || m.roundLocked) return;
-      m.roundLocked = true;
-      const q = m.questions[m.currentIndex];
-      if (!q) return;
+    function concludeMatch() {
+      state.matchEnded = true;
+      clearTimers();
+      setButtonsEnabled(false);
+      playArcadeSfx(`ko`);
 
-      playSfx(`miss`);
-      highlightAnswers(q.answer, -1, -1);
-      const stageStatus = document.getElementById(`stage-status-text`);
-      if (stageStatus) stageStatus.textContent = `WAKTU HABIS!`;
-      showRoundFeedback(`is-draw`, `WAKTU HABIS`, `Jawaban yang benar: "${q.options[q.answer]}". ${q.explanation}`);
-      enableNextButton();
+      let winnerText = `SERI! DOUBLE K.O.`;
+      if (state.p1Hp > state.p2Hp || (state.p1Hp === state.p2Hp && state.p1Score > state.p2Score)) {
+        winnerText = `K.O.! RYU (P1) MENANG!`;
+        state.lifetime.p1Wins += 1;
+      } else if (state.p2Hp > state.p1Hp || (state.p2Hp === state.p1Hp && state.p2Score > state.p1Score)) {
+        winnerText = `K.O.! KEN (P2) MENANG!`;
+        state.lifetime.p2Wins += 1;
+      }
+      state.lifetime.matches += 1;
+
+      showCombatBanner(winnerText, `Skor Akhir P1 ${state.p1Score} vs P2 ${state.p2Score}`, `tone-ko`);
+
+      const koPanel = document.getElementById(`ko-overlay-panel`);
+      const koTitle = document.getElementById(`ko-title`);
+      const p1WinsEl = document.getElementById(`stat-p1-wins`);
+      const p2WinsEl = document.getElementById(`stat-p2-wins`);
+      const bestComboEl = document.getElementById(`stat-best-combo`);
+      const accEl = document.getElementById(`stat-accuracy`);
+      const reviewList = document.getElementById(`review-list`);
+      const footerRecord = document.getElementById(`lifetime-record`);
+
+      const correctCount = state.matchReview.filter((r) => r.ok).length;
+      const accPct = state.matchReview.length > 0
+        ? Math.round((correctCount / state.matchReview.length) * 100)
+        : 0;
+
+      if (koTitle) koTitle.textContent = winnerText;
+      if (p1WinsEl) p1WinsEl.textContent = String(state.lifetime.p1Wins);
+      if (p2WinsEl) p2WinsEl.textContent = String(state.lifetime.p2Wins);
+      if (bestComboEl) bestComboEl.textContent = state.lifetime.bestCombo + `x`;
+      if (accEl) accEl.textContent = accPct + `%`;
+      if (footerRecord) {
+        footerRecord.textContent = `Rekor Tersimpan: ${state.lifetime.matches} Pertandingan (P1 ${state.lifetime.p1Wins} - P2 ${state.lifetime.p2Wins})`;
+      }
+
+      if (reviewList) {
+        reviewList.innerHTML = ``;
+        state.matchReview.forEach((item, i) => {
+          const row = document.createElement(`div`);
+          row.className = item.ok ? `review-item` : `review-item is-miss`;
+          const header = document.createElement(`div`);
+          const strongWho = document.createElement(`strong`);
+          strongWho.textContent = `#${i + 1} (${item.who})`;
+          const strongKey = document.createElement(`strong`);
+          strongKey.textContent = item.correctText;
+          header.appendChild(strongWho);
+          header.appendChild(document.createTextNode(` — ${item.ok ? `Benar` : `Salah`} | Kunci: `));
+          header.appendChild(strongKey);
+          const desc = document.createElement(`div`);
+          desc.textContent = item.rationale;
+          row.appendChild(header);
+          row.appendChild(desc);
+          reviewList.appendChild(row);
+        });
+      }
+
+      if (koPanel) {
+        koPanel.classList.add(`is-open`);
+        koPanel.scrollIntoView({ behavior: `smooth`, block: `nearest` });
+      }
+
+      persistAppState();
     }
 
-    function skipQuestion() {
-      const m = appState.match;
-      if (!m.active) return;
-      if (!m.roundLocked) {
-        clearRoundTimer();
-        m.roundLocked = true;
-        const q = m.questions[m.currentIndex];
-        if (q) {
-          highlightAnswers(q.answer, -1, -1);
-          showRoundFeedback(`is-draw`, `SOAL DILEWATI`, `Jawaban yang benar: "${q.options[q.answer]}". ${q.explanation}`);
-        }
-        enableNextButton();
-      } else {
-        advanceRound();
-      }
-    }
+    /* ============================================================
+       6. KONTROL TOOLBAR, KEYBOARD (ASDF / 1234), & STATE SHIM API
+       ============================================================ */
+    async function restartMatch() {
+      clearTimers();
+      state.p1Hp = 100;
+      state.p2Hp = 100;
+      state.p1Combo = 0;
+      state.p2Combo = 0;
+      state.p1Score = 0;
+      state.p2Score = 0;
+      state.roundNumber = 1;
+      state.qIndex = 0;
+      state.matchEnded = false;
+      state.isTransitioning = false;
+      state.matchReview = [];
 
-    function showRoundFeedback(cls, title, body) {
-      const banner = document.getElementById(`feedback-banner`);
-      const titleEl = document.getElementById(`feedback-title`);
-      const bodyEl = document.getElementById(`feedback-body`);
-      if (banner) banner.className = `feedback-banner is-visible ${cls}`;
-      if (titleEl) titleEl.textContent = title;
-      if (bodyEl) bodyEl.textContent = body;
-    }
+      const koPanel = document.getElementById(`ko-overlay-panel`);
+      if (koPanel) koPanel.classList.remove(`is-open`);
 
-    function enableNextButton() {
-      const nextBtn = document.getElementById(`next-btn`);
-      const skipBtn = document.getElementById(`skip-btn`);
-      if (nextBtn) {
-        nextBtn.disabled = false;
-        const m = appState.match;
-        const isLast = m.currentIndex >= m.questions.length - 1 || m.p1Hp <= 0 || m.p2Hp <= 0;
-        nextBtn.textContent = isLast ? `Lihat Hasil Akhir` : `Soal Berikutnya →`;
-      }
-      if (skipBtn) skipBtn.disabled = true;
-    }
-
-    function advanceRound() {
-      const m = appState.match;
-      if (!m.active) {
-        startNewMatch();
-        return;
-      }
-      if (m.p1Hp <= 0 || m.p2Hp <= 0 || m.currentIndex >= m.questions.length - 1) {
-        finishMatch(`Pertandingan Selesai!`);
-        return;
-      }
-      m.currentIndex += 1;
-      updateHudDisplay();
+      state.questions = await loadQuestionsSafe(AP_URL);
       renderCurrentQuestion();
+      showCombatBanner(`FIGHT!`, `Ronde baru dimulai — Cepat dan tepat!`, `tone-ko`);
     }
 
-    function finishMatch(bannerLabel) {
-      const m = appState.match;
-      if (!m.active) return;
-      clearRoundTimer();
-      m.active = false;
-      m.roundLocked = true;
-
-      const p1Name = appState.config.p1Name;
-      const p2Name = appState.config.p2Name;
-      const p1Sprite = document.getElementById(`p1-sprite`);
-      const p2Sprite = document.getElementById(`p2-sprite`);
-      const stageStatus = document.getElementById(`stage-status-text`);
-      const vsText = document.getElementById(`stage-vs-text`);
-      const nextBtn = document.getElementById(`next-btn`);
-      const skipBtn = document.getElementById(`skip-btn`);
-
-      let winner = `Seri`;
-      let winnerCls = `is-draw`;
-
-      if (m.p1Hp > m.p2Hp) {
-        winner = p1Name;
-        winnerCls = `is-p1`;
-        appState.stats.p1Wins += 1;
-        if (p2Sprite && m.p2Hp <= 0) p2Sprite.className = `fighter-sprite is-ko-p2`;
-      } else if (m.p2Hp > m.p1Hp) {
-        winner = p2Name;
-        winnerCls = `is-p2`;
-        appState.stats.p2Wins += 1;
-        if (p1Sprite && m.p1Hp <= 0) p1Sprite.className = `fighter-sprite is-ko`;
-      } else if (m.p1Score > m.p2Score) {
-        winner = p1Name;
-        winnerCls = `is-p1`;
-        appState.stats.p1Wins += 1;
-      } else if (m.p2Score > m.p1Score) {
-        winner = p2Name;
-        winnerCls = `is-p2`;
-        appState.stats.p2Wins += 1;
-      } else {
-        appState.stats.draws += 1;
+    function toggleGameMode() {
+      state.mode = state.mode === `pvp` ? `cpu` : `pvp`;
+      const btn = document.getElementById(`btn-mode-toggle`);
+      if (btn) {
+        btn.textContent = state.mode === `cpu` ? `Mode: 1P vs CPU` : `Mode: 2P Lokal`;
+        btn.classList.toggle(`is-active`, state.mode === `cpu`);
       }
+      persistAppState();
+      restartMatch();
+    }
 
-      appState.stats.totalMatches += 1;
-
-      const now = new Date();
-      const timeStr = `${String(now.getHours()).padStart(2, `0`)}:${String(now.getMinutes()).padStart(2, `0`)}`;
-      appState.matchHistory.unshift({
-        time: timeStr,
-        winner: winner,
-        scoreText: `${m.p1Score} - ${m.p2Score}`,
-        hpText: `${m.p1Hp} vs ${m.p2Hp}`
-      });
-      if (appState.matchHistory.length > 12) appState.matchHistory.pop();
-
-      playSfx(`ko`);
-      if (vsText) vsText.textContent = m.p1Hp <= 0 || m.p2Hp <= 0 ? `K.O.!` : `SELESAI`;
-      if (stageStatus) stageStatus.textContent = winner === `Seri` ? `Hasil Pertandingan Seri!` : `Pemenang: ${winner}!`;
-
-      showRoundFeedback(
-        winnerCls,
-        `${bannerLabel} — ${winner === `Seri` ? `PERTANDINGAN SERI` : `PEMENANG: ${winner.toUpperCase()}`}`,
-        `Skor Akhir: ${p1Name} (${m.p1Score} poin, ${m.p1Hp} HP) vs ${p2Name} (${m.p2Score} poin, ${m.p2Hp} HP). Klik "Mulai Duel Baru" untuk tanding ulang!`
-      );
-
-      if (nextBtn) {
-        nextBtn.disabled = false;
-        nextBtn.textContent = `Main Lagi ↻`;
+    function toggleSound() {
+      state.soundOn = !state.soundOn;
+      const btn = document.getElementById(`btn-sound-toggle`);
+      if (btn) {
+        btn.textContent = state.soundOn ? `Suara: ON` : `Suara: OFF`;
+        btn.classList.toggle(`is-active`, state.soundOn);
       }
-      if (skipBtn) skipBtn.disabled = true;
-
-      renderStatsAndHistory();
       persistAppState();
     }
 
-    function renderStatsAndHistory() {
-      const totalEl = document.getElementById(`stat-total-matches`);
-      const p1El = document.getElementById(`stat-p1-wins`);
-      const p2El = document.getElementById(`stat-p2-wins`);
-      const drawEl = document.getElementById(`stat-draws`);
-      const tbody = document.getElementById(`history-table-body`);
-
-      if (totalEl) totalEl.textContent = String(appState.stats.totalMatches);
-      if (p1El) p1El.textContent = String(appState.stats.p1Wins);
-      if (p2El) p2El.textContent = String(appState.stats.p2Wins);
-      if (drawEl) drawEl.textContent = String(appState.stats.draws);
-
-      if (!tbody) return;
-      tbody.innerHTML = ``;
-      if (appState.matchHistory.length === 0) {
-        const emptyRow = document.createElement(`tr`);
-        const emptyCell = document.createElement(`td`);
-        emptyCell.colSpan = 4;
-        emptyCell.textContent = `Belum ada pertandingan yang selesai. Selesaikan satu duel untuk mencatat hasil di sini.`;
-        emptyRow.appendChild(emptyCell);
-        tbody.appendChild(emptyRow);
-        return;
-      }
-
-      appState.matchHistory.forEach(function (item) {
-        const tr = document.createElement(`tr`);
-        const tdTime = document.createElement(`td`);
-        const tdWin = document.createElement(`td`);
-        const tdScore = document.createElement(`td`);
-        const tdHp = document.createElement(`td`);
-
-        tdTime.textContent = item.time;
-        tdWin.textContent = item.winner;
-        tdScore.textContent = item.scoreText;
-        tdHp.textContent = item.hpText;
-
-        tr.appendChild(tdTime);
-        tr.appendChild(tdWin);
-        tr.appendChild(tdScore);
-        tr.appendChild(tdHp);
-        tbody.appendChild(tr);
-      });
+    function toggleSettingsDrawer() {
+      const drawer = document.getElementById(`config-drawer`);
+      const btn = document.getElementById(`btn-settings-toggle`);
+      if (!drawer) return;
+      const opening = !drawer.classList.contains(`is-open`);
+      drawer.classList.toggle(`is-open`, opening);
+      if (btn) btn.setAttribute(`aria-expanded`, String(opening));
     }
 
-    function resetSavedStats(btn) {
-      if (!btn) return;
-      if (btn.dataset.armed !== `true`) {
-        btn.dataset.armed = `true`;
-        btn.textContent = `Klik Sekali Lagi untuk Hapus`;
-        setTimeout(function () {
-          if (btn.dataset.armed === `true`) {
-            btn.dataset.armed = `false`;
-            btn.textContent = `Hapus Statistik Tersimpan`;
+    function changeDeck(val) {
+      state.deck = val || `all`;
+      persistAppState();
+      restartMatch();
+    }
+
+    function changeCpuSpeed(val) {
+      state.cpuDelayMs = Number(val) || 3400;
+      persistAppState();
+      if (state.mode === `cpu` && !state.isTransitioning && !state.matchEnded) {
+        scheduleCpuMoveIfNeeded();
+      }
+    }
+
+    async function syncQuestionsFromEndpoint() {
+      const input = document.getElementById(`input-ap-url`);
+      AP_URL = input ? input.value.trim() : ``;
+      await restartMatch();
+    }
+
+    function handleKeyDown(e) {
+      if (e.repeat) return;
+      const activeTag = document.activeElement ? document.activeElement.tagName : ``;
+      if (activeTag === `INPUT` || activeTag === `SELECT` || activeTag === `TEXTAREA`) {
+        return;
+      }
+      const key = (e.key || ``).toLowerCase();
+      const p1Map = { a: 0, s: 1, d: 2, f: 3 };
+      const p2Map = { "1": 0, "2": 1, "3": 2, "4": 3 };
+
+      if (Object.prototype.hasOwnProperty.call(p1Map, key)) {
+        e.preventDefault();
+        handleAnswer(1, p1Map[key]);
+      } else if (state.mode === `pvp` && Object.prototype.hasOwnProperty.call(p2Map, key)) {
+        e.preventDefault();
+        handleAnswer(2, p2Map[key]);
+      }
+    }
+
+    async function persistAppState() {
+      try {
+        if (window.notebookAppApi && typeof window.notebookAppApi.setAppState === `function`) {
+          await window.notebookAppApi.setAppState({
+            mode: state.mode,
+            deck: state.deck,
+            cpuDelayMs: state.cpuDelayMs,
+            soundOn: state.soundOn,
+            lifetime: state.lifetime
+          });
+        }
+      } catch (_err) {
+        // Abaikan jika API belum tersedia
+      }
+    }
+
+    async function initGame() {
+      document.addEventListener(`keydown`, handleKeyDown);
+
+      try {
+        if (window.notebookAppApi && typeof window.notebookAppApi.getAppState === `function`) {
+          const saved = await window.notebookAppApi.getAppState();
+          if (saved && typeof saved === `object`) {
+            if (saved.mode === `pvp` || saved.mode === `cpu`) state.mode = saved.mode;
+            if (typeof saved.deck === `string`) state.deck = saved.deck;
+            if (typeof saved.cpuDelayMs === `number`) state.cpuDelayMs = saved.cpuDelayMs;
+            if (typeof saved.soundOn === `boolean`) state.soundOn = saved.soundOn;
+            if (saved.lifetime && typeof saved.lifetime === `object`) {
+              state.lifetime = {
+                matches: Number(saved.lifetime.matches) || 0,
+                p1Wins: Number(saved.lifetime.p1Wins) || 0,
+                p2Wins: Number(saved.lifetime.p2Wins) || 0,
+                bestCombo: Number(saved.lifetime.bestCombo) || 0
+              };
+            }
           }
-        }, 4000);
-        return;
-      }
-      btn.dataset.armed = `false`;
-      btn.textContent = `Hapus Statistik Tersimpan`;
-      appState.stats = { totalMatches: 0, p1Wins: 0, p2Wins: 0, draws: 0 };
-      appState.matchHistory = [];
-      renderStatsAndHistory();
-      persistAppState();
-      setApiFeedback(`Statistik pertandingan berhasil direset dan disinkronkan.`, `ok`);
-    }
-
-    function validateQuestionArray(arr) {
-      if (!Array.isArray(arr) || arr.length === 0) return null;
-      const cleaned = [];
-      for (let i = 0; i < arr.length; i++) {
-        const q = arr[i];
-        if (!q || typeof q.question !== `string` || !Array.isArray(q.options) || q.options.length !== 4) {
-          return null;
         }
-        const ansIdx = Number(q.answer);
-        if (!Number.isInteger(ansIdx) || ansIdx < 0 || ansIdx > 3) return null;
-        cleaned.push({
-          topic: typeof q.topic === `string` && q.topic.trim() ? q.topic.trim() : `ASAS Kelas 7`,
-          question: q.question.trim(),
-          hint: typeof q.hint === `string` ? q.hint.trim() : `Pilih jawaban yang paling tepat.`,
-          options: q.options.map(function (o) { return String(o); }),
-          answer: ansIdx,
-          explanation: typeof q.explanation === `string` ? q.explanation.trim() : `Pelajari kembali materi terkait.`
-        });
+      } catch (_err) {
+        // Fallback ke default awal
       }
-      return cleaned;
-    }
 
-    function loadSampleJsonTemplate() {
-      const ta = document.getElementById(`json-bank-input`);
-      if (!ta) return;
-      ta.value = JSON.stringify(SAMPLE_JSON_TEMPLATE, null, 2);
-      setApiFeedback(`Contoh template JSON (2 soal) dimuat ke editor. Anda bisa mengedit lalu klik "Terapkan Bank Soal JSON".`, `ok`);
-    }
-
-    function importCustomJsonQuestions() {
-      const ta = document.getElementById(`json-bank-input`);
-      if (!ta) return;
-      const raw = ta.value.trim();
-      if (!raw) {
-        setApiFeedback(`Editor JSON kosong. Klik "Muat Contoh JSON" atau tempel array soal JSON terlebih dahulu.`, `err`);
-        return;
+      const modeBtn = document.getElementById(`btn-mode-toggle`);
+      if (modeBtn) {
+        modeBtn.textContent = state.mode === `cpu` ? `Mode: 1P vs CPU` : `Mode: 2P Lokal`;
+        modeBtn.classList.toggle(`is-active`, state.mode === `cpu`);
       }
+
+      const soundBtn = document.getElementById(`btn-sound-toggle`);
+      if (soundBtn) {
+        soundBtn.textContent = state.soundOn ? `Suara: ON` : `Suara: OFF`;
+        soundBtn.classList.toggle(`is-active`, state.soundOn);
+      }
+
+      const deckSel = document.getElementById(`select-deck`);
+      if (deckSel) deckSel.value = state.deck;
+
+      const cpuSel = document.getElementById(`select-cpu-speed`);
+      if (cpuSel) cpuSel.value = String(state.cpuDelayMs);
+
+      const footerRecord = document.getElementById(`lifetime-record`);
+      if (footerRecord) {
+        footerRecord.textContent = `Rekor Tersimpan: ${state.lifetime.matches} Pertandingan (P1 ${state.lifetime.p1Wins} - P2 ${state.lifetime.p2Wins})`;
+      }
+
+      state.questions = await loadQuestionsSafe(AP_URL);
+      renderCurrentQuestion();
+
       try {
-        const parsed = JSON.parse(raw);
-        const validated = validateQuestionArray(parsed);
-        if (!validated) {
-          setApiFeedback(`Format JSON tidak valid: pastikan berupa array objek dengan field "question", "options" (4 item), dan "answer" (0-3).`, `err`);
-          return;
+        if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === `function`) {
+          window.notebookAppApi.notifyAppReady();
         }
-        appState.questionBank = validated;
-        appState.bankSource = `Kustom JSON`;
-        updateBankMetadataUi();
-        persistAppState();
-        startNewMatch();
-        setApiFeedback(`Berhasil menerapkan ${validated.length} soal kustom dan memulai duel baru.`, `ok`);
-      } catch (e) {
-        setApiFeedback(`Gagal mengurai JSON: ${e.message}. Periksa tanda kutip dan koma pada teks JSON Anda.`, `err`);
+      } catch (_err) {
+        // Aman di luar host
       }
     }
 
-    function restoreDefaultQuestions() {
-      appState.questionBank = DEFAULT_QUESTIONS.slice();
-      appState.bankSource = `Bawaan ASAS 7`;
-      updateBankMetadataUi();
-      persistAppState();
-      startNewMatch();
-      setApiFeedback(`Bank soal dikembalikan ke 24 soal bawaan ASAS Bahasa Inggris Kelas 7.`, `ok`);
-    }
-
-    async function fetchExternalQuizApi() {
-      const urlInput = document.getElementById(`api-endpoint-input`);
-      if (!urlInput) return;
-      const endpoint = urlInput.value.trim();
-      if (!endpoint) {
-        setApiFeedback(`Masukkan URL endpoint REST API yang mengembalikan array soal JSON.`, `err`);
-        return;
-      }
-      if (!endpoint.startsWith(`https://`) && !endpoint.startsWith(`/`)) {
-        setApiFeedback(`URL endpoint harus diawali "https://" atau path relatif "/".`, `err`);
-        return;
-      }
-      setApiFeedback(`Menghubungi endpoint API…`, ``);
-      try {
-        const resp = await fetch(endpoint, { headers: { Accept: `application/json` } });
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const data = await resp.json();
-        const list = Array.isArray(data) ? data : (Array.isArray(data.questions) ? data.questions : null);
-        const validated = validateQuestionArray(list);
-        if (!validated) {
-          setApiFeedback(`Respons API tidak sesuai skema soal (butuh array berisi question, options[4], answer 0–3).`, `err`);
-          return;
-        }
-        appState.questionBank = validated;
-        appState.bankSource = `Endpoint API`;
-        updateBankMetadataUi();
-        persistAppState();
-        startNewMatch();
-        setApiFeedback(`Berhasil memuat ${validated.length} soal dari endpoint API eksternal!`, `ok`);
-      } catch (err) {
-        setApiFeedback(`Permintaan API eksternal diblokir oleh sandbox/CSP atau endpoint tidak merespons (${err.message}). Gunakan Editor JSON di bawah untuk memuat soal kustom ke Notebook API.`, `err`);
-      }
-    }
-
-    function exportMatchCsv() {
-      const rows = [`Waktu,Pemenang,Skor,Sisa_HP`];
-      appState.matchHistory.forEach(function (h) {
-        const cleanWinner = String(h.winner).replace(/,/g, ` `);
-        rows.push(`${h.time},${cleanWinner},${h.scoreText},${h.hpText}`);
-      });
-      const csvString = rows.join(`\n`);
-      if (window.notebookAppApi && typeof window.notebookAppApi.triggerFileDownload === `function`) {
-        window.notebookAppApi.triggerFileDownload({
-          content: csvString,
-          contentType: `text/csv`,
-          encoding: `UTF-8`,
-          filename: `riwayat-duel-asas-inggris-7.csv`
-        });
-        setApiFeedback(`File CSV riwayat pertandingan berhasil diekspor melalui Notebook API.`, `ok`);
-      } else {
-        setApiFeedback(`Ekspor CSV hanya tersedia di lingkungan Notebook API. Data tetap tersimpan di tabel riwayat.`, `err`);
-      }
-    }
-
-    function handleGlobalKeydown(e) {
-      const target = e.target;
-      if (target && (target.tagName === `INPUT` || target.tagName === `TEXTAREA` || target.tagName === `SELECT`)) {
-        return;
-      }
-
-      const key = (e.key || ``).toUpperCase();
-      const p1Idx = P1_KEYS.indexOf(key);
-      if (p1Idx !== -1) {
-        e.preventDefault();
-        submitPlayerAnswer(1, p1Idx);
-        return;
-      }
-
-      const p2Idx = P2_KEYS.indexOf(key);
-      if (p2Idx !== -1) {
-        e.preventDefault();
-        submitPlayerAnswer(2, p2Idx);
-        return;
-      }
-
-      if (key === ` ` || key === `ENTER`) {
-        const nextBtn = document.getElementById(`next-btn`);
-        if (nextBtn && !nextBtn.disabled) {
-          e.preventDefault();
-          advanceRound();
-        }
-      }
-    }
-
-    async function initApp() {
-      document.addEventListener(`keydown`, handleGlobalKeydown);
-      await hydrateFromApi();
-      const ta = document.getElementById(`json-bank-input`);
-      if (ta && !ta.value.trim()) {
-        ta.value = JSON.stringify(SAMPLE_JSON_TEMPLATE, null, 2);
-      }
-      startNewMatch();
-      if (window.notebookAppApi && typeof window.notebookAppApi.notifyAppReady === `function`) {
-        window.notebookAppApi.notifyAppReady();
-      }
-    }
-
-    document.addEventListener(`DOMContentLoaded`, initApp);
+    initGame();
   </script>
 </body>
 </html>
