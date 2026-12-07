@@ -1,0 +1,6 @@
+{
+  "name": "GrammarClashHolistic",
+  "description": "Street Fighter 2P Speed Battle — interactive English grammar quiz game imported from GitHub.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
