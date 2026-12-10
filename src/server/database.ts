@@ -29,6 +29,15 @@ export interface StoredChatMessage {
   timestamp: string;
 }
 
+export interface StoredAccount {
+  personalId: string;
+  playerName: string;
+  secretHash: string;
+  pinSalt: string | null;
+  pinHash: string | null;
+  profileSnapshot: Record<string, unknown>;
+}
+
 let pool: pg.Pool | null = null;
 export let databaseEnabled = false;
 
@@ -96,6 +105,16 @@ export async function initializeDatabase(): Promise<void> {
 
       CREATE INDEX IF NOT EXISTS parcels_recipient_pending_idx
         ON parcels (recipient_id, claimed_at);
+
+      CREATE TABLE IF NOT EXISTS player_accounts (
+        personal_id TEXT PRIMARY KEY,
+        player_name TEXT NOT NULL,
+        secret_hash TEXT NOT NULL,
+        pin_salt TEXT,
+        pin_hash TEXT,
+        profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
 
     databaseEnabled = true;
@@ -326,6 +345,69 @@ export async function claimParcel(
     return null;
   } finally {
     client?.release();
+  }
+}
+
+export async function loadAccount(personalId: string): Promise<StoredAccount | null> {
+  if (!pool) return null;
+  try {
+    const result = await pool.query<{
+      personal_id: string;
+      player_name: string;
+      secret_hash: string;
+      pin_salt: string | null;
+      pin_hash: string | null;
+      profile_snapshot: Record<string, unknown> | null;
+    }>(
+      `
+      SELECT personal_id, player_name, secret_hash, pin_salt, pin_hash, profile_snapshot
+      FROM player_accounts
+      WHERE personal_id = $1
+    `,
+      [personalId],
+    );
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    return {
+      personalId: row.personal_id,
+      playerName: row.player_name,
+      secretHash: row.secret_hash,
+      pinSalt: row.pin_salt,
+      pinHash: row.pin_hash,
+      profileSnapshot: row.profile_snapshot || {},
+    };
+  } catch {
+    await disablePool('Gagal memuat akun PostgreSQL — beralih ke penyimpanan lokal.');
+    return null;
+  }
+}
+
+export async function upsertAccount(account: StoredAccount): Promise<void> {
+  if (!pool) return;
+  try {
+    await pool.query(
+      `
+      INSERT INTO player_accounts (personal_id, player_name, secret_hash, pin_salt, pin_hash, profile_snapshot)
+      VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+      ON CONFLICT (personal_id) DO UPDATE SET
+        player_name = EXCLUDED.player_name,
+        secret_hash = EXCLUDED.secret_hash,
+        pin_salt = EXCLUDED.pin_salt,
+        pin_hash = EXCLUDED.pin_hash,
+        profile_snapshot = EXCLUDED.profile_snapshot,
+        updated_at = NOW()
+    `,
+      [
+        account.personalId,
+        account.playerName,
+        account.secretHash,
+        account.pinSalt,
+        account.pinHash,
+        JSON.stringify(account.profileSnapshot || {}),
+      ],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan akun ke PostgreSQL — beralih ke penyimpanan lokal.');
   }
 }
 

@@ -27,10 +27,12 @@ import {
   createParcel,
   databaseEnabled,
   initializeDatabase,
+  loadAccount,
   loadChatHistory,
   loadEconomy,
   loadPendingParcels,
   saveChatMessage,
+  upsertAccount,
   upsertEconomy,
 } from './src/server/database.ts';
 import {
@@ -237,7 +239,26 @@ interface ServerDuelRoom {
   nextTimer: NodeJS.Timeout | null;
 }
 
+interface RegisteredAccount {
+  personalId: string;
+  playerName: string;
+  secretHash: string;
+  pinSalt: string | null;
+  pinHash: string | null;
+  profileSnapshot: Record<string, unknown>;
+  updatedAt: string;
+}
+
+interface ActiveSession {
+  personalId: string;
+  tokenHash: string;
+  issuedAt: number;
+  lastSeen: number;
+}
+
 const players = new Map<string, OnlinePlayer>();
+const registeredAccounts = new Map<string, RegisteredAccount>();
+const activeSessions = new Map<string, ActiveSession>();
 const accountSecretHashes = new Map<string, string>();
 const economies = new Map<string, EconomyState>();
 const syncRateWindow = new Map<string, { windowStart: number; gained: number }>();
@@ -251,16 +272,178 @@ const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
 const WORLD_ZONE = 'bumi-nusantara';
 const WORLD_CAPACITY = 200;
+const HTTP_ACTIVE_TTL_MS = 10000;
+const AUTH_GRACE_TTL_MS = 4500;
 let peakWorldPopulation = 1;
 let quickMatchWaiterId: string | null = null;
 
+function normalizePersonalId(raw: unknown): string {
+  return String(raw || '').trim().toUpperCase().slice(0, 40);
+}
+
 function getCurrentWorldMetrics() {
-  peakWorldPopulation = Math.max(peakWorldPopulation, players.size, accountSecretHashes.size);
+  peakWorldPopulation = Math.max(
+    peakWorldPopulation,
+    players.size,
+    accountSecretHashes.size,
+    registeredAccounts.size,
+  );
   return computeWorldMetrics(peakWorldPopulation, players.size);
 }
 
 function hashSecret(secret: string): string {
   return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+function createPinHash(pin: string): { salt: string; hash: string } {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPinHash(pin: string, salt: string | null, hash: string | null): boolean {
+  if (!salt || !hash || !pin) return false;
+  try {
+    const derived = crypto.scryptSync(pin, salt, 64);
+    const stored = Buffer.from(hash, 'hex');
+    if (derived.length !== stored.length) return false;
+    return crypto.timingSafeEqual(derived, stored);
+  } catch {
+    return false;
+  }
+}
+
+function sweepStaleSessions(now = Date.now()): void {
+  for (const [key, plr] of players.entries()) {
+    if (!plr.ws && now - plr.lastSeen > 15000) {
+      players.delete(key);
+    }
+  }
+  for (const [pid, sess] of activeSessions.entries()) {
+    const hasOpenWs = Array.from(players.values()).some(
+      (p) => p.personalId === pid && p.ws && p.ws.readyState === WebSocket.OPEN,
+    );
+    const hasFreshHttp = Array.from(players.values()).some(
+      (p) => p.personalId === pid && !p.ws && now - p.lastSeen < HTTP_ACTIVE_TTL_MS,
+    );
+    const inGrace = now - sess.issuedAt < AUTH_GRACE_TTL_MS && now - sess.lastSeen < AUTH_GRACE_TTL_MS;
+    if (!hasOpenWs && !hasFreshHttp && !inGrace) {
+      activeSessions.delete(pid);
+    }
+  }
+}
+
+function isAccountCurrentlyActive(personalId: string, excludeTokenHash?: string | null): boolean {
+  const now = Date.now();
+  sweepStaleSessions(now);
+  const existingSession = activeSessions.get(personalId);
+  if (excludeTokenHash && existingSession && existingSession.tokenHash === excludeTokenHash) {
+    return false;
+  }
+  for (const plr of players.values()) {
+    if (plr.personalId !== personalId) continue;
+    if (plr.ws && plr.ws.readyState === WebSocket.OPEN) return true;
+    if (!plr.ws && now - plr.lastSeen < HTTP_ACTIVE_TTL_MS) return true;
+  }
+  if (existingSession && now - existingSession.issuedAt < AUTH_GRACE_TTL_MS) {
+    return true;
+  }
+  return false;
+}
+
+function issuePlayerSession(personalId: string): string {
+  const token = crypto.randomBytes(24).toString('hex');
+  const now = Date.now();
+  activeSessions.set(personalId, {
+    personalId,
+    tokenHash: hashSecret(token),
+    issuedAt: now,
+    lastSeen: now,
+  });
+  return token;
+}
+
+function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const obj = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof obj.era === 'string' && VALID_ERA_SET.has(obj.era)) out.era = obj.era;
+  if (Number.isFinite(Number(obj.level))) out.level = Math.max(1, Math.min(999, Math.floor(Number(obj.level))));
+  if (Number.isFinite(Number(obj.xp))) out.xp = Math.max(0, Math.min(100000000, Math.floor(Number(obj.xp))));
+  if (typeof obj.equippedWeapon === 'string' && VALID_WEAPON_SET.has(obj.equippedWeapon)) {
+    out.equippedWeapon = obj.equippedWeapon;
+  }
+  if (typeof obj.equippedArmor === 'string' && VALID_ARMOR_SET.has(obj.equippedArmor)) {
+    out.equippedArmor = obj.equippedArmor;
+  }
+  if (typeof obj.equippedTool === 'string' && VALID_TOOL_SET.has(obj.equippedTool)) {
+    out.equippedTool = obj.equippedTool;
+  }
+  if (obj.activeVehicle === null || (typeof obj.activeVehicle === 'string' && VALID_VEHICLE_SET.has(obj.activeVehicle))) {
+    out.activeVehicle = obj.activeVehicle;
+  }
+  if (Number.isFinite(Number(obj.homeTier))) out.homeTier = Math.max(0, Math.min(5, Math.floor(Number(obj.homeTier))));
+  const hp = obj.homePos as { x?: unknown; z?: unknown } | null | undefined;
+  if (hp && Number.isFinite(Number(hp.x)) && Number.isFinite(Number(hp.z))) {
+    out.homePos = { x: Number(hp.x), z: Number(hp.z) };
+  }
+  if (typeof obj.torchLit === 'boolean') out.torchLit = obj.torchLit;
+  if (Array.isArray(obj.unlockedTechs)) {
+    out.unlockedTechs = obj.unlockedTechs
+      .filter((t): t is string => typeof t === 'string')
+      .slice(0, 60);
+  }
+  if (Array.isArray(obj.discoveredExperiments)) {
+    out.discoveredExperiments = obj.discoveredExperiments
+      .filter((t): t is string => typeof t === 'string')
+      .slice(0, 60);
+  }
+  if (Array.isArray(obj.ownedVehicles)) {
+    out.ownedVehicles = obj.ownedVehicles
+      .filter((v): v is string => typeof v === 'string' && VALID_VEHICLE_SET.has(v))
+      .slice(0, 20);
+  }
+  if (Number.isFinite(Number(obj.completedDiscoveries))) {
+    out.completedDiscoveries = Math.max(0, Math.min(100000, Math.floor(Number(obj.completedDiscoveries))));
+  }
+  return out;
+}
+
+async function getRegisteredAccount(personalId: string): Promise<RegisteredAccount | null> {
+  const mem = registeredAccounts.get(personalId);
+  if (mem) return mem;
+  if (databaseEnabled) {
+    const dbAcc = await loadAccount(personalId);
+    if (dbAcc) {
+      const loaded: RegisteredAccount = {
+        personalId: dbAcc.personalId,
+        playerName: dbAcc.playerName,
+        secretHash: dbAcc.secretHash,
+        pinSalt: dbAcc.pinSalt,
+        pinHash: dbAcc.pinHash,
+        profileSnapshot: dbAcc.profileSnapshot || {},
+        updatedAt: new Date().toISOString(),
+      };
+      registeredAccounts.set(personalId, loaded);
+      accountSecretHashes.set(personalId, loaded.secretHash);
+      return loaded;
+    }
+  }
+  const legacySecretHash = accountSecretHashes.get(personalId);
+  if (legacySecretHash) {
+    const legacy: RegisteredAccount = {
+      personalId,
+      playerName: personalId,
+      secretHash: legacySecretHash,
+      pinSalt: null,
+      pinHash: null,
+      profileSnapshot: {},
+      updatedAt: new Date().toISOString(),
+    };
+    registeredAccounts.set(personalId, legacy);
+    return legacy;
+  }
+  return null;
 }
 
 function getClientIp(req: express.Request): string {
@@ -770,24 +953,300 @@ async function startServer() {
     res.json({ ok: true, count: serverCustomQuestions.length });
   });
 
+  app.get('/api/auth/accounts', (_req, res) => {
+    sweepStaleSessions();
+    const seen = new Set<string>();
+    const onlinePlayers: Array<{ personalId: string; playerName: string; era: string; level: number }> = [];
+    for (const plr of players.values()) {
+      if (seen.has(plr.personalId)) continue;
+      seen.add(plr.personalId);
+      onlinePlayers.push({
+        personalId: plr.personalId,
+        playerName: plr.playerName,
+        era: plr.era,
+        level: plr.level,
+      });
+    }
+    res.json({
+      onlinePlayers,
+      worldMetrics: getCurrentWorldMetrics(),
+    });
+  });
+
+  app.get('/api/auth/check', async (req, res) => {
+    const personalId = normalizePersonalId(req.query.id);
+    if (personalId.length < 3) {
+      res.json({ personalId, registered: false, active: false, hasPin: false });
+      return;
+    }
+    const account = await getRegisteredAccount(personalId);
+    const active = isAccountCurrentlyActive(personalId);
+    res.json({
+      personalId,
+      registered: Boolean(account),
+      active,
+      hasPin: Boolean(account?.pinHash),
+      playerName: account?.playerName || null,
+    });
+  });
+
+  app.post('/api/auth/enter', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const mode = body.mode === 'create' ? 'create' : body.mode === 'resume' ? 'resume' : 'login';
+    const personalId = normalizePersonalId(body.personalId);
+    const rawName = String(body.playerName || '').trim().slice(0, 40);
+    const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+
+    if (personalId.length < 3 || !/^[A-Z0-9_-]{3,24}$/.test(personalId)) {
+      res.status(400).json({
+        code: 'INVALID_ID',
+        error: 'ID Perintis harus 3–24 karakter (huruf, angka, tanda - atau _).',
+      });
+      return;
+    }
+    if (accountSecret.length < 16) {
+      res.status(400).json({ code: 'INVALID_SECRET', error: 'Kredensial sesi perangkat tidak valid.' });
+      return;
+    }
+    if (pin && (pin.length < 4 || pin.length > 32)) {
+      res.status(400).json({ code: 'INVALID_PIN', error: 'PIN Pemulihan minimal 4 karakter.' });
+      return;
+    }
+
+    if (isAccountCurrentlyActive(personalId)) {
+      res.status(409).json({
+        code: 'ACCOUNT_ACTIVE',
+        error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+      });
+      return;
+    }
+
+    const secretHash = hashSecret(accountSecret);
+    const existing = await getRegisteredAccount(personalId);
+
+    if (mode === 'create') {
+      if (existing) {
+        res.status(409).json({
+          code: 'ID_TAKEN',
+          error: `ID Perintis ${personalId} sudah terdaftar. Gunakan ID lain atau pilih Masuk Akun.`,
+        });
+        return;
+      }
+      if (rawName.length < 2) {
+        res.status(400).json({ code: 'INVALID_NAME', error: 'Nama karakter minimal 2 karakter.' });
+        return;
+      }
+      const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
+      const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+      const created: RegisteredAccount = {
+        personalId,
+        playerName: rawName,
+        secretHash,
+        pinSalt: pinData.salt,
+        pinHash: pinData.hash,
+        profileSnapshot: snapshot,
+        updatedAt: new Date().toISOString(),
+      };
+      registeredAccounts.set(personalId, created);
+      accountSecretHashes.set(personalId, secretHash);
+      if (databaseEnabled) {
+        await upsertAccount(created);
+      }
+      const sessionToken = issuePlayerSession(personalId);
+      const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+      res.status(201).json({
+        ok: true,
+        personalId,
+        playerName: created.playerName,
+        sessionToken,
+        hasPin: Boolean(created.pinHash),
+        economy: storedEconomy || { coins: 0, inventory: {} },
+        profileSnapshot: created.profileSnapshot,
+        worldMetrics: getCurrentWorldMetrics(),
+      });
+      return;
+    }
+
+    // Login or Resume existing account
+    if (!existing) {
+      // Allow restoring a local saved profile if this server just booted from fresh memory
+      if (mode === 'resume' && rawName.length >= 2) {
+        const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
+        const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+        const restored: RegisteredAccount = {
+          personalId,
+          playerName: rawName,
+          secretHash,
+          pinSalt: pinData.salt,
+          pinHash: pinData.hash,
+          profileSnapshot: snapshot,
+          updatedAt: new Date().toISOString(),
+        };
+        registeredAccounts.set(personalId, restored);
+        accountSecretHashes.set(personalId, secretHash);
+        if (databaseEnabled) {
+          await upsertAccount(restored);
+        }
+        const sessionToken = issuePlayerSession(personalId);
+        const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+        res.json({
+          ok: true,
+          personalId,
+          playerName: restored.playerName,
+          sessionToken,
+          hasPin: Boolean(restored.pinHash),
+          economy: storedEconomy || null,
+          profileSnapshot: restored.profileSnapshot,
+          worldMetrics: getCurrentWorldMetrics(),
+        });
+        return;
+      }
+      res.status(404).json({
+        code: 'NOT_FOUND',
+        error: `ID Perintis ${personalId} belum terdaftar di dunia. Pilih Karakter Baru untuk mendaftarkannya.`,
+      });
+      return;
+    }
+
+    const secretMatches = timingSafeCompareString(existing.secretHash, secretHash);
+    const pinMatches = pin ? verifyPinHash(pin, existing.pinSalt, existing.pinHash) : false;
+
+    if (!secretMatches && !pinMatches) {
+      res.status(403).json({
+        code: 'AUTH_FAILED',
+        error: existing.pinHash
+          ? 'PIN Pemulihan salah untuk ID Perintis ini.'
+          : 'Akun ini dibuat di perangkat lain dan belum dilengkapi PIN Pemulihan.',
+      });
+      return;
+    }
+
+    // If logging in via PIN from a new device, bind this device's secretHash & update name if missing
+    if (!secretMatches && pinMatches) {
+      existing.secretHash = secretHash;
+      accountSecretHashes.set(personalId, secretHash);
+      if (rawName.length >= 2 && existing.playerName === personalId) {
+        existing.playerName = rawName;
+      }
+    }
+    if (pin && !existing.pinHash) {
+      const pinData = createPinHash(pin);
+      existing.pinSalt = pinData.salt;
+      existing.pinHash = pinData.hash;
+    }
+    existing.updatedAt = new Date().toISOString();
+    if (databaseEnabled) {
+      await upsertAccount(existing);
+    }
+
+    const sessionToken = issuePlayerSession(personalId);
+    const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+    res.json({
+      ok: true,
+      personalId,
+      playerName: existing.playerName,
+      sessionToken,
+      hasPin: Boolean(existing.pinHash),
+      economy: storedEconomy || null,
+      profileSnapshot: existing.profileSnapshot || {},
+      worldMetrics: getCurrentWorldMetrics(),
+    });
+  });
+
+  app.post('/api/auth/pin', async (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const personalId = normalizePersonalId(body.personalId);
+    const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+    if (!personalId || accountSecret.length < 16 || pin.length < 4 || pin.length > 32) {
+      res.status(400).json({ error: 'PIN minimal 4 karakter.' });
+      return;
+    }
+    const account = await getRegisteredAccount(personalId);
+    if (!account || !timingSafeCompareString(account.secretHash, hashSecret(accountSecret))) {
+      res.status(403).json({ error: 'Sesi akun tidak valid.' });
+      return;
+    }
+    const pinData = createPinHash(pin);
+    account.pinSalt = pinData.salt;
+    account.pinHash = pinData.hash;
+    account.updatedAt = new Date().toISOString();
+    if (databaseEnabled) {
+      await upsertAccount(account);
+    }
+    res.json({ ok: true, hasPin: true });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const personalId = normalizePersonalId(body.personalId);
+    const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+    const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    if (!personalId) {
+      res.json({ ok: true });
+      return;
+    }
+    const sess = activeSessions.get(personalId);
+    const acc = registeredAccounts.get(personalId);
+    const tokenOk = Boolean(sess && sessionToken && timingSafeCompareString(sess.tokenHash, hashSecret(sessionToken)));
+    const secretOk = Boolean(acc && accountSecret && timingSafeCompareString(acc.secretHash, hashSecret(accountSecret)));
+    if (tokenOk || secretOk) {
+      activeSessions.delete(personalId);
+      for (const [key, plr] of players.entries()) {
+        if (plr.personalId === personalId) {
+          players.delete(key);
+          if (plr.ws && plr.ws.readyState === WebSocket.OPEN) {
+            try {
+              plr.ws.close(1000, 'Logged out');
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+      broadcastLobbyState();
+    }
+    res.json({ ok: true });
+  });
+
   // HTTP REST multiplayer fallback for environments where WebSocket upgrades drop or are blocked
   app.post('/api/world/sync', async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
-    const personalId = String(body.personalId || '').trim().slice(0, 40);
+    const personalId = normalizePersonalId(body.personalId);
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
     if (!personalId || accountSecret.length < 16) {
       res.status(400).json({ error: 'Sesi akun tidak valid.' });
       return;
     }
 
     const secretHash = hashSecret(accountSecret);
+    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
     const registeredHash = accountSecretHashes.get(personalId);
-    if (registeredHash && registeredHash !== secretHash) {
+    if (registeredHash && !timingSafeCompareString(registeredHash, secretHash)) {
       res.status(403).json({ error: 'ID akun ini dilindungi sesi pemilik asli.' });
       return;
     }
+    if (isAccountCurrentlyActive(personalId, tokenHash)) {
+      res.status(409).json({ error: 'Akun ini sedang dipakai di perangkat atau tab lain.' });
+      return;
+    }
     accountSecretHashes.set(personalId, secretHash);
+    if (tokenHash) {
+      const sess = activeSessions.get(personalId);
+      if (sess && sess.tokenHash === tokenHash) {
+        sess.lastSeen = Date.now();
+      } else if (!sess) {
+        activeSessions.set(personalId, {
+          personalId,
+          tokenHash,
+          issuedAt: Date.now(),
+          lastSeen: Date.now(),
+        });
+      }
+    }
 
     const httpKey = `http_${personalId}`;
     // Prefer active WS session if already open for this player
@@ -842,12 +1301,18 @@ async function startServer() {
       });
     }
 
-    // Purge stale HTTP-only players inactive > 20s
-    for (const [key, plr] of players.entries()) {
-      if (!plr.ws && now - plr.lastSeen > 20000) {
-        players.delete(key);
+    if (body.profileSnapshot) {
+      const acc = await getRegisteredAccount(personalId);
+      if (acc) {
+        acc.profileSnapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+        acc.updatedAt = new Date().toISOString();
+        if (databaseEnabled) {
+          await upsertAccount(acc);
+        }
       }
     }
+
+    sweepStaleSessions(now);
 
     const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
     const incomingInv = sanitizeInventory(body.inventory);
@@ -909,9 +1374,10 @@ async function startServer() {
 
   app.post('/api/world/chat', async (req, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
-    const personalId = String(body.personalId || '').trim().slice(0, 40);
+    const personalId = normalizePersonalId(body.personalId);
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
     const text = String(body.text || '').trim().slice(0, 160);
     const rawChannel = String(body.channel || 'dunia');
     const channel: 'dunia' | 'bursa' | 'area' =
@@ -922,14 +1388,24 @@ async function startServer() {
       return;
     }
     const secretHash = hashSecret(accountSecret);
+    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
     const registeredHash = accountSecretHashes.get(personalId);
-    if (registeredHash && registeredHash !== secretHash) {
-      res.status(403).json({ error: 'ID akun ini dilindungi sesi pemilik asli.' });
+    if (registeredHash && !timingSafeCompareString(registeredHash, secretHash)) {
+      res.status(403).json({ error: 'Sesi akun tidak cocok. Silakan keluar dan masuk ulang.' });
+      return;
+    }
+    if (isAccountCurrentlyActive(personalId, tokenHash)) {
+      res.status(409).json({ error: 'Akun sedang dipakai di perangkat atau tab lain.' });
       return;
     }
     accountSecretHashes.set(personalId, secretHash);
+    if (tokenHash) {
+      const sess = activeSessions.get(personalId);
+      if (sess && sess.tokenHash === tokenHash) sess.lastSeen = Date.now();
+    }
 
     const sender = Array.from(players.values()).find((p) => p.personalId === personalId);
+    if (sender) sender.lastSeen = Date.now();
     const chatMsg: PlazaChatMessage = {
       id: `msg_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
       senderId: personalId,
@@ -1031,9 +1507,10 @@ async function startServer() {
       }
 
       if (type === 'lobby:join') {
-        const personalId = String(msg.personalId || '').trim().slice(0, 40);
+        const personalId = normalizePersonalId(msg.personalId);
         const playerName = String(msg.playerName || personalId).trim().slice(0, 50);
         const accountSecret = typeof msg.accountSecret === 'string' ? msg.accountSecret.trim() : '';
+        const sessionToken = typeof msg.sessionToken === 'string' ? msg.sessionToken.trim() : '';
         if (!personalId || accountSecret.length < 16) {
           sendWs(ws, { type: 'economy:notice', text: 'Sesi akun tidak valid. Muat ulang halaman.' });
           ws.close(1008, 'Missing account secret');
@@ -1041,24 +1518,46 @@ async function startServer() {
         }
 
         const secretHash = hashSecret(accountSecret);
+        const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
         const registeredHash = accountSecretHashes.get(personalId);
-        if (registeredHash && registeredHash !== secretHash) {
+        if (registeredHash && !timingSafeCompareString(registeredHash, secretHash)) {
           sendWs(ws, {
             type: 'economy:notice',
-            text: 'ID Perintis ini sedang dipakai di perangkat lain. Gunakan ID berbeda.',
+            text: 'Akun ini milik sesi/perangkat lain. Gunakan ID berbeda atau masuk dengan PIN.',
           });
           ws.close(1008, 'Account ownership mismatch');
           return;
         }
+        if (isAccountCurrentlyActive(personalId, tokenHash)) {
+          sendWs(ws, {
+            type: 'economy:notice',
+            text: `Akun ${personalId} sedang dipakai di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+          });
+          ws.close(1008, 'Account active elsewhere');
+          return;
+        }
         accountSecretHashes.set(personalId, secretHash);
+        if (tokenHash) {
+          const sess = activeSessions.get(personalId);
+          if (sess && sess.tokenHash === tokenHash) {
+            sess.lastSeen = Date.now();
+          } else if (!sess) {
+            activeSessions.set(personalId, {
+              personalId,
+              tokenHash,
+              issuedAt: Date.now(),
+              lastSeen: Date.now(),
+            });
+          }
+        }
 
-        // Clean up any stale previous socket or HTTP placeholder for the same owner
+        // Clean up only stale/HTTP placeholder or same-session previous socket for this owner
         for (const [oldSocketId, existing] of players.entries()) {
           if (existing.personalId === personalId && oldSocketId !== socketId) {
             players.delete(oldSocketId);
             if (existing.ws) {
               try {
-                existing.ws.close(1000, 'Replaced by newer session');
+                existing.ws.close(1000, 'Replaced by own reconnect');
               } catch {
                 // ignore
               }
@@ -1212,6 +1711,16 @@ async function startServer() {
         if (typeof msg.torchLit === 'boolean') currentPlayer.torchLit = msg.torchLit;
         if (Number.isFinite(Number(msg.resourceScore))) {
           currentPlayer.resourceScore = Math.max(0, Math.min(10000000, Math.floor(Number(msg.resourceScore))));
+        }
+        if (msg.profileSnapshot) {
+          const acc = await getRegisteredAccount(currentPlayer.personalId);
+          if (acc) {
+            acc.profileSnapshot = sanitizeProfileSnapshot(msg.profileSnapshot);
+            acc.updatedAt = new Date().toISOString();
+            if (databaseEnabled) {
+              await upsertAccount(acc);
+            }
+          }
         }
         broadcastLobbyState();
         return;
@@ -1792,6 +2301,14 @@ async function startServer() {
         }
       }
       players.delete(socketId);
+      if (currentPlayer) {
+        const hasAnotherConnection = Array.from(players.values()).some(
+          (p) => p.personalId === currentPlayer?.personalId,
+        );
+        if (!hasAnotherConnection) {
+          activeSessions.delete(currentPlayer.personalId);
+        }
+      }
       broadcastLobbyState();
     });
   });

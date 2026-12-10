@@ -12,6 +12,7 @@ import {
   Hammer,
   Heart,
   Home,
+  KeyRound,
   LogOut,
   Map,
   Maximize2,
@@ -28,6 +29,7 @@ import {
   Sun,
   Sunset,
   Swords,
+  Trash2,
   Trophy,
   Users,
   Volume2,
@@ -186,30 +188,159 @@ function AppLogo() {
   );
 }
 
+interface OnlineRosterEntry {
+  personalId: string;
+  playerName: string;
+  era: string;
+  level: number;
+}
+
+interface IdCheckStatus {
+  personalId: string;
+  registered: boolean;
+  active: boolean;
+  hasPin: boolean;
+  playerName?: string | null;
+}
+
 function LoginScreen({
+  savedProfiles,
+  initialError,
+  isSubmitting,
   onEnter,
+  onRemoveSaved,
 }: {
-  onEnter: (id: string, name: string, isNew: boolean) => void;
+  savedProfiles: PlayerProfile[];
+  initialError: string;
+  isSubmitting: boolean;
+  onEnter: (opts: {
+    mode: 'create' | 'login' | 'resume';
+    id: string;
+    name: string;
+    pin: string;
+    existingProfile?: PlayerProfile;
+  }) => Promise<string | null>;
+  onRemoveSaved: (id: string) => void;
 }) {
   const [accountId, setAccountId] = useState('');
   const [playerName, setPlayerName] = useState('');
-  const [mode, setMode] = useState<'create' | 'login'>('create');
-  const [error, setError] = useState('');
+  const [pin, setPin] = useState('');
+  const [mode, setMode] = useState<'create' | 'login'>(savedProfiles.length > 0 ? 'login' : 'create');
+  const [error, setError] = useState(initialError);
+  const [onlineRoster, setOnlineRoster] = useState<OnlineRosterEntry[]>([]);
+  const [idCheck, setIdCheck] = useState<IdCheckStatus | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const submit = (event: FormEvent) => {
+  useEffect(() => {
+    setError(initialError);
+  }, [initialError]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchRoster = async () => {
+      try {
+        const res = await fetch('/api/auth/accounts');
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { onlinePlayers?: OnlineRosterEntry[] };
+        if (!cancelled && Array.isArray(data.onlinePlayers)) {
+          setOnlineRoster(data.onlinePlayers);
+        }
+      } catch {
+        // ignore transient network check
+      }
+    };
+    void fetchRoster();
+    const timer = window.setInterval(() => void fetchRoster(), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const normalizedId = accountId.trim().toUpperCase();
+  const savedMatch = savedProfiles.find((p) => p.id === normalizedId) || null;
+  const activeIdSet = useMemo(
+    () => new Set(onlineRoster.map((p) => p.personalId.toUpperCase())),
+    [onlineRoster],
+  );
+
+  useEffect(() => {
+    if (normalizedId.length < 3) {
+      setIdCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/auth/check?id=${encodeURIComponent(normalizedId)}`);
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as IdCheckStatus;
+        if (!cancelled) setIdCheck(data);
+      } catch {
+        // ignore
+      }
+    }, 240);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [normalizedId]);
+
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const id = accountId.trim().toUpperCase();
+    const id = normalizedId;
     const name = playerName.trim();
+    const cleanPin = pin.trim();
     if (id.length < 3) {
-      setError('ID akun minimal 3 karakter.');
+      setError('ID Perintis minimal 3 karakter.');
+      return;
+    }
+    if (!/^[A-Z0-9_-]{3,24}$/.test(id)) {
+      setError('ID hanya boleh huruf, angka, tanda - atau _ (tanpa spasi).');
       return;
     }
     if (mode === 'create' && name.length < 2) {
       setError('Masukkan nama karakter minimal 2 karakter.');
       return;
     }
+    if (cleanPin && cleanPin.length < 4) {
+      setError('PIN Pemulihan minimal 4 karakter.');
+      return;
+    }
+    if (mode === 'login' && !savedMatch && cleanPin.length < 4) {
+      setError('Masukkan PIN Pemulihan untuk masuk dari perangkat baru (atau pilih akun dari Riwayat di bawah).');
+      return;
+    }
+    if (activeIdSet.has(id) || idCheck?.active) {
+      setError(`Akun ${id} sedang dipakai bermain sekarang dan tidak bisa dimasuki bersamaan.`);
+      return;
+    }
     setError('');
-    onEnter(id, name, mode === 'create');
+    const err = await onEnter({
+      mode,
+      id,
+      name,
+      pin: cleanPin,
+      existingProfile: mode === 'login' ? savedMatch || undefined : undefined,
+    });
+    if (err) setError(err);
+  };
+
+  const quickResume = async (saved: PlayerProfile) => {
+    if (isSubmitting) return;
+    if (activeIdSet.has(saved.id)) {
+      setError(`Akun ${saved.id} sedang aktif digunakan di perangkat atau tab lain.`);
+      return;
+    }
+    setError('');
+    const err = await onEnter({
+      mode: 'resume',
+      id: saved.id,
+      name: saved.name,
+      pin: '',
+      existingProfile: saved,
+    });
+    if (err) setError(err);
   };
 
   return (
@@ -226,6 +357,7 @@ function LoginScreen({
               dirikan rumah, dan berdagang langsung bersama pemain lain.
             </p>
           </div>
+
           <div className="era-trail" aria-label="Tahapan peradaban">
             <span>Kegelapan</span>
             <span>·</span>
@@ -237,6 +369,31 @@ function LoginScreen({
             <span>·</span>
             <span>Digital & Ekologi</span>
           </div>
+
+          <div className="rounded-lg border border-emerald-400/20 bg-[#0d1a16]/90 p-3.5">
+            <div className="mb-2 flex items-center justify-between text-xs font-bold uppercase tracking-wider text-emerald-300">
+              <span>Perintis Sedang Online Sekarang</span>
+              <span className="tabular-nums text-emerald-200/80">{onlineRoster.length} Aktif</span>
+            </div>
+            {onlineRoster.length === 0 ? (
+              <p className="m-0 text-xs text-slate-400">
+                Belum ada perintis aktif di dunia saat ini. Jadilah yang pertama masuk!
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {onlineRoster.map((plr) => (
+                  <span
+                    key={plr.personalId}
+                    className="inline-flex items-center gap-1.5 rounded border border-emerald-400/25 bg-[#08110e] px-2 py-1 text-xs"
+                  >
+                    <strong className="text-slate-100">{plr.playerName}</strong>
+                    <span className="tabular-nums text-emerald-300">({plr.personalId})</span>
+                    <span className="text-slate-400">· Lv.{plr.level}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="login-card">
@@ -245,20 +402,117 @@ function LoginScreen({
             <p>
               {mode === 'create'
                 ? 'Setiap perintis memulai dari nol di Era Kegelapan dengan tas kosong.'
-                : 'Masukkan ID akun yang pernah tersimpan di perangkat ini.'}
+                : 'Pilih akun dari riwayat perangkat ini atau masuk dari perangkat lain dengan ID & PIN.'}
             </p>
           </div>
 
+          {savedProfiles.length > 0 && (
+            <div className="mb-5 rounded-lg border border-emerald-400/20 bg-[#08110e] p-3">
+              <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <span>Riwayat Akun di Perangkat Ini</span>
+                <span className="tabular-nums text-slate-400">{savedProfiles.length} Tersimpan</span>
+              </div>
+              <div className="flex max-h-48 flex-col gap-2 overflow-y-auto pr-0.5">
+                {savedProfiles.map((saved) => {
+                  const isActiveElsewhere = activeIdSet.has(saved.id);
+                  const savedEra = getPlayerEra(saved.unlockedTechs);
+                  const lastTime = saved.lastSavedAt
+                    ? new Date(saved.lastSavedAt).toLocaleString('id-ID', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : '-';
+                  return (
+                    <div
+                      key={saved.id}
+                      className="flex items-center justify-between gap-2 rounded-md border border-white/10 bg-[#0f1c18] px-2.5 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <strong className="truncate text-slate-100">{saved.name}</strong>
+                          <span className="tabular-nums font-bold text-emerald-300">{saved.id}</span>
+                          {isActiveElsewhere && (
+                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                              Sedang Dipakai
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                          <span style={{ color: ERA_COLORS[savedEra] }}>{ERA_LABELS[savedEra]}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">Lv.{saved.level}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">{formatCoins(saved.coins)} Koin</span>
+                          <span>·</span>
+                          <span>{lastTime}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isActiveElsewhere || isSubmitting}
+                          onClick={() => void quickResume(saved)}
+                          className="rounded border border-emerald-400/40 bg-emerald-400/15 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
+                          title={isActiveElsewhere ? 'Sedang aktif di sesi lain' : `Masuk sebagai ${saved.name}`}
+                        >
+                          {isActiveElsewhere ? 'Aktif' : 'Masuk'}
+                        </button>
+                        {confirmDeleteId === saved.id ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onRemoveSaved(saved.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="rounded border border-rose-400/40 bg-rose-500/20 px-2 py-1 text-[11px] font-bold text-rose-200"
+                          >
+                            Hapus?
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(saved.id)}
+                            className="rounded border border-white/10 p-1 text-slate-400 hover:border-rose-400/40 hover:text-rose-300"
+                            aria-label={`Hapus riwayat ${saved.id} dari perangkat ini`}
+                            title="Hapus dari riwayat perangkat ini"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="mode-switch">
-            <button type="button" className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>
+            <button
+              type="button"
+              className={mode === 'create' ? 'active' : ''}
+              onClick={() => {
+                setMode('create');
+                setError('');
+              }}
+            >
               Karakter Baru
             </button>
-            <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
+            <button
+              type="button"
+              className={mode === 'login' ? 'active' : ''}
+              onClick={() => {
+                setMode('login');
+                setError('');
+              }}
+            >
               Masuk Akun
             </button>
           </div>
 
-          <form onSubmit={submit}>
+          <form onSubmit={(e) => void submit(e)}>
             <label htmlFor="account-id">ID Perintis</label>
             <div className="input-wrap">
               <Users size={17} />
@@ -271,6 +525,32 @@ function LoginScreen({
                 autoComplete="username"
               />
             </div>
+
+            {normalizedId.length >= 3 && (idCheck || activeIdSet.has(normalizedId)) && (
+              <p
+                className={`mt-1.5 mb-0 text-xs font-semibold ${
+                  activeIdSet.has(normalizedId) || idCheck?.active
+                    ? 'text-rose-300'
+                    : mode === 'create'
+                      ? idCheck?.registered
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                      : idCheck?.registered || savedMatch
+                        ? 'text-emerald-300'
+                        : 'text-amber-300'
+                }`}
+              >
+                {activeIdSet.has(normalizedId) || idCheck?.active
+                  ? 'Akun ini sedang dipakai bermain sekarang — tidak bisa masuk bersamaan.'
+                  : mode === 'create'
+                    ? idCheck?.registered
+                      ? 'ID ini sudah terdaftar. Gunakan ID lain atau pindah ke tab Masuk Akun.'
+                      : 'ID tersedia untuk karakter baru.'
+                    : idCheck?.registered || savedMatch
+                      ? `Akun ${idCheck?.playerName || savedMatch?.name || normalizedId} siap dimasuki.`
+                      : 'ID belum terdaftar di dunia.'}
+              </p>
+            )}
 
             {mode === 'create' && (
               <>
@@ -289,10 +569,40 @@ function LoginScreen({
               </>
             )}
 
+            <label htmlFor="account-pin">
+              {mode === 'create'
+                ? 'PIN Pemulihan (Opsional, 4–20 karakter)'
+                : savedMatch
+                  ? 'PIN Pemulihan (Opsional untuk perangkat ini)'
+                  : 'PIN Pemulihan (Untuk masuk dari perangkat baru)'}
+            </label>
+            <div className="input-wrap">
+              <KeyRound size={17} />
+              <input
+                id="account-pin"
+                type="password"
+                value={pin}
+                onChange={(event) => setPin(event.target.value)}
+                placeholder={
+                  mode === 'create'
+                    ? 'Agar akun bisa dibuka di HP/Tablet lain'
+                    : savedMatch
+                      ? 'Kosongkan jika langsung masuk dari perangkat ini'
+                      : 'Masukkan PIN akunmu'
+                }
+                maxLength={32}
+                autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
+              />
+            </div>
+
             {error && <p className="form-error">{error}</p>}
 
-            <button type="submit" className="primary-button">
-              {mode === 'create' ? 'Masuk ke Era Kegelapan' : 'Masuk Dunia'}
+            <button type="submit" className="primary-button" disabled={isSubmitting}>
+              {isSubmitting
+                ? 'Memverifikasi Sesi...'
+                : mode === 'create'
+                  ? 'Masuk ke Era Kegelapan'
+                  : 'Masuk Dunia'}
               <ArrowRight size={18} />
             </button>
           </form>
@@ -305,6 +615,10 @@ function LoginScreen({
 export function TechOnlineGame() {
   const [profiles, setProfiles] = useState<Record<string, PlayerProfile>>(loadProfiles);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [sessionToken, setSessionToken] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [newRecoveryPin, setNewRecoveryPin] = useState('');
   const [activeTab, setActiveTab] = useState<TabKey>('dunia');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -369,6 +683,24 @@ export function TechOnlineGame() {
       homePos: profile?.homePos || null,
       torchLit: Boolean(profile?.torchLit),
       resourceScore: profile ? computeResourceScore(profile) : 0,
+      profileSnapshot: profile
+        ? {
+            era: currentEra,
+            level: profile.level,
+            xp: profile.xp,
+            equippedWeapon: profile.equippedWeapon,
+            equippedArmor: profile.equippedArmor,
+            equippedTool: profile.equippedTool,
+            activeVehicle: profile.activeVehicle,
+            homeTier: profile.homeTier,
+            homePos: profile.homePos,
+            torchLit: profile.torchLit,
+            unlockedTechs: profile.unlockedTechs,
+            discoveredExperiments: profile.discoveredExperiments,
+            ownedVehicles: profile.ownedVehicles,
+            completedDiscoveries: profile.completedDiscoveries,
+          }
+        : undefined,
     }),
     [profile, currentEra],
   );
@@ -377,14 +709,31 @@ export function TechOnlineGame() {
     profile?.id || '',
     profile?.name || '',
     profile?.accountSecret || '',
+    sessionToken,
     { coins: profile?.coins || 0, inventory: profile?.inventory || {} },
     visualProfile,
   );
   const audio = useGameAudio();
 
+  const savedProfilesList = useMemo(
+    () =>
+      Object.values(profiles).sort(
+        (a, b) => new Date(b.lastSavedAt || 0).getTime() - new Date(a.lastSavedAt || 0).getTime(),
+      ),
+    [profiles],
+  );
+
   useEffect(() => {
     const activeId = window.localStorage.getItem(ACTIVE_KEY);
-    if (activeId && profiles[activeId]) setProfile(profiles[activeId]);
+    if (!activeId || !profiles[activeId]) return;
+    const saved = profiles[activeId];
+    void enterAccount({
+      mode: 'resume',
+      id: saved.id,
+      name: saved.name,
+      pin: '',
+      existingProfile: saved,
+    });
   }, []);
 
   useEffect(() => {
@@ -462,25 +811,190 @@ export function TechOnlineGame() {
     setProfile((current) => (current ? updater(current) : current));
   };
 
-  const enterAccount = (id: string, name: string, isNew: boolean) => {
-    const existing = profiles[id];
-    if (!isNew && !existing) {
-      setToast('Akun tidak ditemukan di perangkat ini. Buat karakter baru terlebih dahulu.');
-      return;
+  const enterAccount = async ({
+    mode,
+    id,
+    name,
+    pin,
+    existingProfile,
+  }: {
+    mode: 'create' | 'login' | 'resume';
+    id: string;
+    name: string;
+    pin: string;
+    existingProfile?: PlayerProfile;
+  }): Promise<string | null> => {
+    const cleanId = id.trim().toUpperCase();
+    const localSaved = existingProfile || profiles[cleanId];
+    if (mode === 'create' && localSaved) {
+      const msg = 'ID akun sudah ada di riwayat perangkat ini. Gunakan Masuk Akun.';
+      setLoginError(msg);
+      return msg;
     }
-    if (isNew && existing) {
-      setToast('ID akun sudah digunakan. Pilih ID lain atau masuk ke akun tersebut.');
-      return;
+
+    const baseProfile = localSaved || createProfile(cleanId, name || cleanId);
+    setAuthBusy(true);
+    setLoginError('');
+    try {
+      const res = await fetch('/api/auth/enter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode,
+          personalId: cleanId,
+          playerName: baseProfile.name,
+          accountSecret: baseProfile.accountSecret,
+          pin,
+          profileSnapshot: localSaved
+            ? {
+                era: getPlayerEra(localSaved.unlockedTechs),
+                level: localSaved.level,
+                xp: localSaved.xp,
+                equippedWeapon: localSaved.equippedWeapon,
+                equippedArmor: localSaved.equippedArmor,
+                equippedTool: localSaved.equippedTool,
+                activeVehicle: localSaved.activeVehicle,
+                homeTier: localSaved.homeTier,
+                homePos: localSaved.homePos,
+                torchLit: localSaved.torchLit,
+                unlockedTechs: localSaved.unlockedTechs,
+                discoveredExperiments: localSaved.discoveredExperiments,
+                ownedVehicles: localSaved.ownedVehicles,
+                completedDiscoveries: localSaved.completedDiscoveries,
+              }
+            : undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        sessionToken?: string;
+        playerName?: string;
+        economy?: { coins: number; inventory: Record<string, number> } | null;
+        profileSnapshot?: Partial<PlayerProfile>;
+      };
+
+      if (!res.ok || !data.sessionToken) {
+        if (mode === 'resume') {
+          window.localStorage.removeItem(ACTIVE_KEY);
+        }
+        const errText = data.error || 'Gagal memverifikasi akun dengan server.';
+        setLoginError(errText);
+        return errText;
+      }
+
+      const snap = data.profileSnapshot || {};
+      const mergedProfile: PlayerProfile = {
+        ...baseProfile,
+        name: data.playerName || baseProfile.name,
+        coins: data.economy?.coins ?? baseProfile.coins,
+        inventory:
+          data.economy && Object.keys(data.economy.inventory || {}).length > 0
+            ? data.economy.inventory
+            : baseProfile.inventory,
+        level: typeof snap.level === 'number' ? Math.max(baseProfile.level, snap.level) : baseProfile.level,
+        xp: typeof snap.xp === 'number' ? Math.max(baseProfile.xp, snap.xp) : baseProfile.xp,
+        unlockedTechs:
+          Array.isArray(snap.unlockedTechs) && snap.unlockedTechs.length > baseProfile.unlockedTechs.length
+            ? snap.unlockedTechs
+            : baseProfile.unlockedTechs,
+        discoveredExperiments:
+          Array.isArray(snap.discoveredExperiments) &&
+          snap.discoveredExperiments.length > baseProfile.discoveredExperiments.length
+            ? snap.discoveredExperiments
+            : baseProfile.discoveredExperiments,
+        ownedVehicles:
+          Array.isArray(snap.ownedVehicles) && snap.ownedVehicles.length > baseProfile.ownedVehicles.length
+            ? snap.ownedVehicles
+            : baseProfile.ownedVehicles,
+        homeTier: typeof snap.homeTier === 'number' ? Math.max(baseProfile.homeTier, snap.homeTier) : baseProfile.homeTier,
+        homePos: snap.homePos ?? baseProfile.homePos,
+        equippedWeapon: snap.equippedWeapon || baseProfile.equippedWeapon,
+        equippedArmor: snap.equippedArmor || baseProfile.equippedArmor,
+        equippedTool: snap.equippedTool || baseProfile.equippedTool,
+        activeVehicle: snap.activeVehicle !== undefined ? snap.activeVehicle : baseProfile.activeVehicle,
+      };
+
+      setSessionToken(data.sessionToken);
+      setProfile(mergedProfile);
+      setProfiles((current) => {
+        const next = { ...current, [cleanId]: mergedProfile };
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        return next;
+      });
+      window.localStorage.setItem(ACTIVE_KEY, cleanId);
+      setLoginError('');
+      return null;
+    } catch {
+      const msg = 'Tidak dapat terhubung ke server untuk verifikasi akun. Coba lagi.';
+      setLoginError(msg);
+      return msg;
+    } finally {
+      setAuthBusy(false);
     }
-    const next = existing || createProfile(id, name);
-    setProfile(next);
-    setProfiles((current) => ({ ...current, [id]: next }));
-    window.localStorage.setItem(ACTIVE_KEY, id);
+  };
+
+  const removeSavedProfile = (id: string) => {
+    setProfiles((current) => {
+      const next = { ...current };
+      delete next[id];
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+    if (window.localStorage.getItem(ACTIVE_KEY) === id) {
+      window.localStorage.removeItem(ACTIVE_KEY);
+    }
   };
 
   const logout = () => {
+    const active = profile;
+    const token = sessionToken;
     window.localStorage.removeItem(ACTIVE_KEY);
+    setSessionToken('');
     setProfile(null);
+    setLoginError('');
+    if (active) {
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({
+          personalId: active.id,
+          sessionToken: token,
+          accountSecret: active.accountSecret,
+        }),
+      }).catch(() => {});
+    }
+  };
+
+  const saveRecoveryPin = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!profile) return;
+    const clean = newRecoveryPin.trim();
+    if (clean.length < 4 || clean.length > 32) {
+      setToast('PIN Pemulihan minimal 4 karakter.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          personalId: profile.id,
+          accountSecret: profile.accountSecret,
+          pin: clean,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setToast(data.error || 'Gagal menyimpan PIN pemulihan.');
+        return;
+      }
+      setNewRecoveryPin('');
+      setToast('PIN Pemulihan disimpan! Akunmu sekarang bisa dibuka dari perangkat lain saat sedang offline.');
+    } catch {
+      setToast('Gagal terhubung ke server saat menyimpan PIN.');
+    }
   };
 
   const activeWeapon = useMemo(
@@ -1106,7 +1620,17 @@ export function TechOnlineGame() {
     return () => window.removeEventListener('keydown', onHotkey);
   }, [profile, activeTab, activeQuizTech]);
 
-  if (!profile) return <LoginScreen onEnter={enterAccount} />;
+  if (!profile) {
+    return (
+      <LoginScreen
+        savedProfiles={savedProfilesList}
+        initialError={loginError}
+        isSubmitting={authBusy}
+        onEnter={enterAccount}
+        onRemoveSaved={removeSavedProfile}
+      />
+    );
+  }
 
   const filteredRecipes = CRAFTING_RECIPES.filter((r) => craftFilter === 'semua' || r.category === craftFilter);
   const hasFireTech = profile.unlockedTechs.includes('api');
@@ -1313,8 +1837,15 @@ export function TechOnlineGame() {
                     </span>
                   </div>
                   {social.connectionMode === 'conflict' && (
-                    <div className="darkness-hint">
-                      Perangkat lain memakai ID Perintis yang sama. Masuk dengan ID berbeda di HP dan Tablet agar bisa bertemu dan chat.
+                    <div className="darkness-hint flex flex-wrap items-center justify-between gap-2">
+                      <span>Sesi akun ini konflik atau sedang dipakai di tempat lain.</span>
+                      <button
+                        type="button"
+                        onClick={logout}
+                        className="rounded border border-amber-300/40 bg-amber-300/15 px-2 py-0.5 text-[11px] font-bold text-amber-200"
+                      >
+                        Keluar & Ganti Akun
+                      </button>
                     </div>
                   )}
                   {currentEra === 'kegelapan' && !profile.torchLit && (
@@ -1497,11 +2028,11 @@ export function TechOnlineGame() {
                       e.preventDefault();
                       const pending = chatInput.trim();
                       if (!pending) return;
-                      const ok = await social.sendChat(pending, chatChannel);
-                      if (ok) {
+                      const result = await social.sendChat(pending, chatChannel);
+                      if (result.ok) {
                         setChatInput('');
                       } else {
-                        setToast('Pesan belum terkirim. Periksa koneksi atau konflik ID akun.');
+                        setToast(result.error || 'Pesan belum terkirim. Periksa koneksi server.');
                       }
                     }}
                   >
@@ -2385,6 +2916,29 @@ export function TechOnlineGame() {
                   </article>
                 );
               })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="panel-box">
+              <div className="panel-box-head">
+                <h3><KeyRound size={17} /> PIN Pemulihan Akun Lintas Perangkat</h3>
+                <span>Gunakan akun {profile.id} di HP/Tablet lain saat perangkat ini sedang keluar</span>
+              </div>
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => void saveRecoveryPin(e)}>
+                <input
+                  type="password"
+                  value={newRecoveryPin}
+                  onChange={(e) => setNewRecoveryPin(e.target.value)}
+                  placeholder="Buat / ubah PIN (min. 4 karakter)"
+                  minLength={4}
+                  maxLength={32}
+                  className="h-9 min-w-[220px] flex-1 rounded-md border border-white/15 bg-[#08110e] px-3 text-sm"
+                />
+                <button type="submit" className="btn-outline">
+                  Simpan PIN Pemulihan
+                </button>
+              </form>
             </div>
           </section>
         </main>

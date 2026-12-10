@@ -57,6 +57,7 @@ export interface PlayerVisualProfile {
   homePos: { x: number; z: number } | null;
   torchLit: boolean;
   resourceScore: number;
+  profileSnapshot?: Record<string, unknown>;
 }
 
 interface EconomySnapshot {
@@ -73,6 +74,7 @@ export function useWorldSocial(
   playerId: string,
   playerName: string,
   accountSecret: string,
+  sessionToken: string,
   economy: EconomySnapshot,
   visualProfile: PlayerVisualProfile,
 ) {
@@ -105,13 +107,26 @@ export function useWorldSocial(
   }, [visualProfile]);
 
   useEffect(() => {
-    if (!playerId || !playerName || !accountSecret) return;
+    if (!playerId || !playerName || !accountSecret || !sessionToken) return;
     let disposed = false;
     let reconnectTimer: number | null = null;
     let heartbeatTimer: number | null = null;
     let httpPollTimer: number | null = null;
     conflictRef.current = false;
     setConnectionMode('connecting');
+
+    const releaseOnPageHide = () => {
+      try {
+        const blob = new Blob(
+          [JSON.stringify({ personalId: playerId, sessionToken, accountSecret })],
+          { type: 'application/json' },
+        );
+        navigator.sendBeacon('/api/auth/logout', blob);
+      } catch {
+        // ignore beacon failure
+      }
+    };
+    window.addEventListener('pagehide', releaseOnPageHide);
 
     const runHttpSync = async () => {
       if (disposed || conflictRef.current) return;
@@ -123,18 +138,26 @@ export function useWorldSocial(
             personalId: playerId,
             playerName,
             accountSecret,
+            sessionToken,
             x: posRef.current.x,
             y: posRef.current.y,
             inventory: economyRef.current.inventory,
             ...visualRef.current,
           }),
         });
-        if (res.status === 403) {
+        if (res.status === 403 || res.status === 409) {
+          let errMsg = 'ID Perintis ini sedang dipakai di perangkat atau tab lain.';
+          try {
+            const errBody = (await res.json()) as { error?: string };
+            if (errBody.error) errMsg = errBody.error;
+          } catch {
+            // ignore
+          }
           conflictRef.current = true;
           setHttpConnected(false);
           setWsConnected(false);
           setConnectionMode('conflict');
-          setNotice('ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.');
+          setNotice(errMsg);
           return;
         }
         if (!res.ok) return;
@@ -200,6 +223,7 @@ export function useWorldSocial(
           personalId: playerId,
           playerName,
           accountSecret,
+          sessionToken,
           x: posRef.current.x,
           y: posRef.current.y,
           inventory: economyRef.current.inventory,
@@ -301,13 +325,14 @@ export function useWorldSocial(
 
     return () => {
       disposed = true;
+      window.removeEventListener('pagehide', releaseOnPageHide);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (heartbeatTimer) window.clearInterval(heartbeatTimer);
       stopHttpFallback();
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [playerId, playerName, accountSecret]);
+  }, [playerId, playerName, accountSecret, sessionToken]);
 
   useEffect(() => {
     if (!wsConnected) return;
@@ -349,38 +374,62 @@ export function useWorldSocial(
     send({ type: 'lobby:move', x, y });
   }, [send]);
 
-  const sendChat = useCallback(async (text: string, channel: ChatChannel = 'dunia'): Promise<boolean> => {
-    const trimmed = text.trim();
-    if (!trimmed) return false;
-    if (send({ type: 'chat:send', text: trimmed, channel })) {
-      return true;
-    }
-    try {
-      const res = await fetch('/api/world/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          personalId: playerId,
-          playerName,
-          accountSecret,
-          text: trimmed,
-          channel,
-        }),
-      });
-      if (!res.ok) return false;
-      const data = (await res.json()) as { message?: ChatMessage };
-      if (data.message) {
-        const incoming = data.message;
-        setMessages((current) => {
-          if (current.some((item) => item.id === incoming.id)) return current;
-          return [...current.slice(-59), incoming];
-        });
+  const sendChat = useCallback(
+    async (text: string, channel: ChatChannel = 'dunia'): Promise<{ ok: boolean; error?: string }> => {
+      const trimmed = text.trim();
+      if (!trimmed) return { ok: false, error: 'Pesan masih kosong.' };
+      if (conflictRef.current) {
+        return {
+          ok: false,
+          error: 'Sesi akun ini konflik atau sedang aktif di tempat lain. Keluar dan masuk ulang.',
+        };
       }
-      return true;
-    } catch {
-      return false;
-    }
-  }, [send, playerId, playerName, accountSecret]);
+      if (send({ type: 'chat:send', text: trimmed, channel })) {
+        return { ok: true };
+      }
+      try {
+        const res = await fetch('/api/world/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: playerId,
+            playerName,
+            accountSecret,
+            sessionToken,
+            text: trimmed,
+            channel,
+          }),
+        });
+        if (!res.ok) {
+          let errMsg = 'Server belum merespons. Periksa koneksi internetmu.';
+          try {
+            const errData = (await res.json()) as { error?: string };
+            if (errData.error) errMsg = errData.error;
+          } catch {
+            // ignore
+          }
+          if (res.status === 403 || res.status === 409) {
+            conflictRef.current = true;
+            setConnectionMode('conflict');
+            setNotice(errMsg);
+          }
+          return { ok: false, error: errMsg };
+        }
+        const data = (await res.json()) as { message?: ChatMessage };
+        if (data.message) {
+          const incoming = data.message;
+          setMessages((current) => {
+            if (current.some((item) => item.id === incoming.id)) return current;
+            return [...current.slice(-59), incoming];
+          });
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Koneksi jaringan terputus saat mengirim pesan.' };
+      }
+    },
+    [send, playerId, playerName, accountSecret, sessionToken],
+  );
 
   const listMarketItem = useCallback((item: string, quantity: number, pricePerUnit: number) => {
     return send({ type: 'market:list', item, quantity, pricePerUnit });
