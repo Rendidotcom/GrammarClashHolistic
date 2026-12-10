@@ -8,16 +8,20 @@ import {
   ChevronRight,
   CircleUserRound,
   Coins,
+  Compass,
   Gamepad2,
+  Hammer,
   Home,
   LogOut,
   Map,
   Menu,
+  MousePointer2,
   Rocket,
   ShoppingBag,
   Sparkles,
   Star,
   Trophy,
+  Trees,
   X,
   Zap,
 } from 'lucide-react';
@@ -625,19 +629,53 @@ export function TechOnlineGame() {
                 onMove={social.sendMove}
                 onFarmPlot={interactWithFarmPlot}
               />
-              <div className="hero-content">
-                <span className="eyebrow"><Star size={15} /> PERJALANAN KAMU</span>
-                <h1>Dunia <em>{profile.name}</em></h1>
-                <p>Mulai dari kegelapan. Temukan bahan, tempa alat, dan buka jalan menuju era pertanian.</p>
-                <div className="xp-card">
-                  <div><span>LEVEL {profile.level}</span><strong>{formatCoins(profile.xp)} XP</strong></div>
-                  <div className="progress-track"><span style={{ width: `${levelProgress}%` }} /></div>
-                  <small>{levelProgress}% menuju level {profile.level + 1}</small>
+              <div className="world-hud">
+                <div className="region-banner">
+                  <span>ZONE 01 • WILAYAH TERLUPAKAN</span>
+                  <strong><Compass size={15} /> Hutan Fajar</strong>
+                  <small>Bahaya: Rendah • Pemain: {social.players.length + 1}</small>
                 </div>
-              </div>
-              <div className="world-player-caption">
-                <strong>{profile.name}</strong>
-                <span>{activeVehicle ? `Naik ${activeVehicle.name}` : 'Berjalan kaki'}</span>
+
+                <div className="world-objective">
+                  <div className="objective-head"><span>JEJAK MISTERIUS</span><em>01 / 03</em></div>
+                  <h2>Suara di bawah tanah</h2>
+                  <p>Temukan jejak teknologi pertama sebelum malam menyelimuti hutan.</p>
+                  <div className="objective-step complete"><Check size={13} /> Masuki Hutan Fajar</div>
+                  <div className="objective-step"><span /> Kumpulkan bahan misterius</div>
+                  <div className="objective-step"><span /> Tempa alat pertama</div>
+                </div>
+
+                <div className="world-minimap">
+                  <div className="minimap-grid" />
+                  <span className="minimap-player" />
+                  <span className="minimap-node node-a" />
+                  <span className="minimap-node node-b" />
+                  <span className="minimap-node node-c" />
+                  <div><strong>Hutan Fajar</strong><small>N 18° • 04:42</small></div>
+                </div>
+
+                <div className="world-vitals">
+                  <div className="vital-avatar">{profile.name.slice(0, 1).toUpperCase()}</div>
+                  <div className="vital-info">
+                    <div><strong>{profile.name}</strong><span>LV. {profile.level}</span></div>
+                    <div className="vital-bar hp"><span style={{ width: '92%' }} /></div>
+                    <div className="vital-bar xp"><span style={{ width: `${levelProgress}%` }} /></div>
+                    <small>{formatCoins(profile.xp)} XP • {activeVehicle ? activeVehicle.name : 'Berjalan kaki'}</small>
+                  </div>
+                </div>
+
+                <div className="world-event-log">
+                  <span><Trees size={13} /> Hutan memberi tanda...</span>
+                  <span><Sparkles size={13} /> Bahan langka dapat ditemukan di kabut.</span>
+                </div>
+
+                <div className="world-actionbar">
+                  <button title="Gerak"><MousePointer2 size={18} /><span>1</span></button>
+                  <button title="Kumpulkan"><Hammer size={18} /><span>2</span></button>
+                  <button title="Tempa"><Sparkles size={18} /><span>3</span></button>
+                  <button title="Peta"><Map size={18} /><span>4</span></button>
+                  <button title="Inventaris" onClick={() => setActiveTab('inventaris')}><Backpack size={18} /><span>5</span></button>
+                </div>
               </div>
             </section>
 
