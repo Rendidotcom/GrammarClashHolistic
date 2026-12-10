@@ -1,27 +1,360 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Atom,
+  Axe,
+  BatteryCharging,
   Bike,
   Bot,
   BrainCircuit,
   Car,
+  Compass,
   Cpu,
   Flame,
   Hammer,
   Home,
-  Hotel,
   Laptop,
   Lightbulb,
+  Pickaxe,
   Plane,
-  RadioTower,
   Rocket,
-  Sparkles,
+  Shield,
+  Sprout,
+  Sun,
+  Swords,
   TrainFront,
   Wifi,
   Wrench,
   Zap,
 } from 'lucide-react';
 
-export type TechEra = 'tradisional' | 'pertanian' | 'industri' | 'listrik' | 'digital' | 'modern';
+export type TechEra =
+  | 'kegelapan'
+  | 'batu'
+  | 'pertanian'
+  | 'logam'
+  | 'industri'
+  | 'listrik'
+  | 'digital'
+  | 'mutakhir';
+
+export const ERA_ORDER: TechEra[] = [
+  'kegelapan',
+  'batu',
+  'pertanian',
+  'logam',
+  'industri',
+  'listrik',
+  'digital',
+  'mutakhir',
+];
+
+export const ERA_LABELS: Record<TechEra, string> = {
+  kegelapan: 'Era Kegelapan',
+  batu: 'Zaman Batu & Api',
+  pertanian: 'Era Agraria',
+  logam: 'Era Metalurgi',
+  industri: 'Revolusi Industri',
+  listrik: 'Era Listrik',
+  digital: 'Era Digital',
+  mutakhir: 'Era Kecerdasan & Ekologi',
+};
+
+export const ERA_TITLES: Record<TechEra, string> = {
+  kegelapan: 'Pengembara Tanpa Api',
+  batu: 'Perintis Api & Batu',
+  pertanian: 'Petani Peradaban',
+  logam: 'Pandai Besi',
+  industri: 'Insinyur Uap',
+  listrik: 'Arsitek Energi',
+  digital: 'Perekayasa Silikon',
+  mutakhir: 'Pelopor Peradaban Hijau',
+};
+
+export const ERA_COLORS: Record<TechEra, string> = {
+  kegelapan: '#7a827d',
+  batu: '#d99a4e',
+  pertanian: '#68b663',
+  logam: '#c88855',
+  industri: '#b67d5b',
+  listrik: '#4eb8e5',
+  digital: '#5390f5',
+  mutakhir: '#25d09b',
+};
+
+export type ItemCategory = 'alam' | 'olahan' | 'alat' | 'senjata' | 'pakaian' | 'komponen' | 'konsumsi';
+
+export interface ItemMeta {
+  id: string;
+  name: string;
+  category: ItemCategory;
+  era: TechEra;
+  scienceNote: string;
+  baseValue: number;
+}
+
+export const ITEMS: Record<string, ItemMeta> = {
+  // Raw Earth Resources (gathered directly from biomes)
+  kayu: {
+    id: 'kayu',
+    name: 'Kayu Gelondong',
+    category: 'alam',
+    era: 'kegelapan',
+    scienceNote: 'Selulosa & lignin alami: bahan dasar gagang alat, konstruksi, dan bahan bakar.',
+    baseValue: 6,
+  },
+  batu: {
+    id: 'batu',
+    name: 'Batu Rijang & Kali',
+    category: 'alam',
+    era: 'kegelapan',
+    scienceNote: 'Silika padat yang dapat dibelah tajam (knapping) dan menghasilkan percikan api.',
+    baseValue: 7,
+  },
+  serat: {
+    id: 'serat',
+    name: 'Serat Tumbuhan',
+    category: 'alam',
+    era: 'kegelapan',
+    scienceNote: 'Serat rami dan kulit pohon lentur untuk mengikat mata kapak dan menenun kain.',
+    baseValue: 5,
+  },
+  tanah_liat: {
+    id: 'tanah_liat',
+    name: 'Tanah Liat',
+    category: 'alam',
+    era: 'kegelapan',
+    scienceNote: 'Mineral silikat plastis dari tepian sungai untuk membuat batu bata dan tungku peleburan.',
+    baseValue: 8,
+  },
+  bibit: {
+    id: 'bibit',
+    name: 'Bibit Padi Liar',
+    category: 'alam',
+    era: 'batu',
+    scienceNote: 'Benih serealia unggul yang membutuhkan air, tanah gembur, dan cahaya matahari.',
+    baseValue: 10,
+  },
+  bijih_besi: {
+    id: 'bijih_besi',
+    name: 'Bijih Besi (Hematit)',
+    category: 'alam',
+    era: 'pertanian',
+    scienceNote: 'Oksida besi Fe2O3; dilebur bersama karbon (batu bara/arang) untuk menghasilkan besi tempa.',
+    baseValue: 18,
+  },
+  bijih_tembaga: {
+    id: 'bijih_tembaga',
+    name: 'Bijih Tembaga',
+    category: 'alam',
+    era: 'pertanian',
+    scienceNote: 'Logam konduktor panas dan listrik terbaik yang mudah ditempa sejak awal sejarah.',
+    baseValue: 20,
+  },
+  batu_bara: {
+    id: 'batu_bara',
+    name: 'Batu Bara',
+    category: 'alam',
+    era: 'pertanian',
+    scienceNote: 'Karbon fosil berenergi tinggi untuk memanaskan tungku metalurgi dan ketel uap.',
+    baseValue: 16,
+  },
+  pasir_silika: {
+    id: 'pasir_silika',
+    name: 'Pasir Silika',
+    category: 'alam',
+    era: 'logam',
+    scienceNote: 'Dioksida silikon (SiO2) dari tepi sungai yang dilebur menjadi kaca dan wafer silikon.',
+    baseValue: 14,
+  },
+  kuarsa: {
+    id: 'kuarsa',
+    name: 'Kristal Kuarsa',
+    category: 'alam',
+    era: 'industri',
+    scienceNote: 'Kristal piezoelektrik presisi tinggi untuk osilator komputer, optik laser, dan sensor.',
+    baseValue: 42,
+  },
+  bijih_emas: {
+    id: 'bijih_emas',
+    name: 'Bijih Emas Aluvial',
+    category: 'alam',
+    era: 'logam',
+    scienceNote: 'Logam mulia tahan korosi untuk konduktor mikrochip dan pencetakan koin perdagangan.',
+    baseValue: 60,
+  },
+  kulit: {
+    id: 'kulit',
+    name: 'Kulit Hewan',
+    category: 'alam',
+    era: 'batu',
+    scienceNote: 'Kulit alami hasil buruan yang disamak dengan tanin kulit kayu menjadi pelindung lentur.',
+    baseValue: 14,
+  },
+  daging: {
+    id: 'daging',
+    name: 'Daging Segar',
+    category: 'konsumsi',
+    era: 'kegelapan',
+    scienceNote: 'Sumber protein; memasaknya di atas api membunuh bakteri dan meningkatkan energi.',
+    baseValue: 12,
+  },
+  padi: {
+    id: 'padi',
+    name: 'Gabah Padi',
+    category: 'konsumsi',
+    era: 'pertanian',
+    scienceNote: 'Karbohidrat utama hasil budidaya lahan basah yang menjadi fondasi pemukiman.',
+    baseValue: 15,
+  },
+
+  // Refined & Smelted Materials
+  arang: {
+    id: 'arang',
+    name: 'Arang Kayu',
+    category: 'olahan',
+    era: 'batu',
+    scienceNote: 'Pirolisis kayu minim oksigen menghasilkan karbon murni yang membakar lebih panas.',
+    baseValue: 14,
+  },
+  bata: {
+    id: 'bata',
+    name: 'Bata Bakar',
+    category: 'olahan',
+    era: 'pertanian',
+    scienceNote: 'Tanah liat yang dibakar pada 900°C menjadi material bangunan dan dinding tungku tahan panas.',
+    baseValue: 18,
+  },
+  besi_tempa: {
+    id: 'besi_tempa',
+    name: 'Batangan Besi',
+    category: 'olahan',
+    era: 'logam',
+    scienceNote: 'Hasil reduksi bijih besi dalam tungku panas; jauh lebih kuat dan ulet daripada batu.',
+    baseValue: 40,
+  },
+  tembaga_murni: {
+    id: 'tembaga_murni',
+    name: 'Kawat Tembaga',
+    category: 'olahan',
+    era: 'logam',
+    scienceNote: 'Tembaga murni yang ditarik menjadi gulungan konduktor untuk dinamo dan kelistrikan.',
+    baseValue: 44,
+  },
+  baja: {
+    id: 'baja',
+    name: 'Pelat Baja',
+    category: 'olahan',
+    era: 'industri',
+    scienceNote: 'Paduan besi dengan kadar karbon terkontrol (~0,8%) yang sangat keras untuk mesin & zirah.',
+    baseValue: 75,
+  },
+  kaca_silikon: {
+    id: 'kaca_silikon',
+    name: 'Kaca & Wafer Silikon',
+    category: 'olahan',
+    era: 'listrik',
+    scienceNote: 'Silika murni untuk panel surya, lensa, dan substrat semikonduktor komputer.',
+    baseValue: 82,
+  },
+  mesin_kecil: {
+    id: 'mesin_kecil',
+    name: 'Roda Gigi & Piston',
+    category: 'komponen',
+    era: 'industri',
+    scienceNote: 'Mekanisme konversi gerak bolak-balik uap menjadi rotasi mekanis yang presisi.',
+    baseValue: 115,
+  },
+  baterai: {
+    id: 'baterai',
+    name: 'Sel Baterai',
+    category: 'komponen',
+    era: 'listrik',
+    scienceNote: 'Sel elektrokimia penyimpan energi listrik arus searah untuk perangkat bergerak.',
+    baseValue: 165,
+  },
+  chip: {
+    id: 'chip',
+    name: 'Prosesor Silikon',
+    category: 'komponen',
+    era: 'digital',
+    scienceNote: 'Jutaan gerbang logika transistor pada wafer silikon dengan jalur tembaga & emas.',
+    baseValue: 280,
+  },
+  panel_surya: {
+    id: 'panel_surya',
+    name: 'Panel Surya',
+    category: 'komponen',
+    era: 'mutakhir',
+    scienceNote: 'Sel fotovoltaik yang mengubah foton matahari langsung menjadi energi listrik bersih.',
+    baseValue: 340,
+  },
+  daging_bakar: {
+    id: 'daging_bakar',
+    name: 'Daging Panggang',
+    category: 'konsumsi',
+    era: 'batu',
+    scienceNote: 'Protein matang yang memulihkan +45 HP dan +30 Stamina secara instan.',
+    baseValue: 26,
+  },
+  nasi_hangat: {
+    id: 'nasi_hangat',
+    name: 'Nasi Energi',
+    category: 'konsumsi',
+    era: 'pertanian',
+    scienceNote: 'Pangan hasil panen yang dimasak bersih; memulihkan +60 HP dan +50 Stamina.',
+    baseValue: 32,
+  },
+
+  // Tools & Crafted Equipment
+  obor: {
+    id: 'obor',
+    name: 'Obor Damar',
+    category: 'alat',
+    era: 'kegelapan',
+    scienceNote: 'Pembakaran serat dan kayu yang memancarkan cahaya untuk menembus era kegelapan.',
+    baseValue: 18,
+  },
+  kapak_batu: {
+    id: 'kapak_batu',
+    name: 'Kapak & Beliung Batu',
+    category: 'alat',
+    era: 'batu',
+    scienceNote: 'Alat tumbuk berikat serat yang menggandakan hasil penebangan kayu dan pemecahan batu.',
+    baseValue: 28,
+  },
+  cangkul: {
+    id: 'cangkul',
+    name: 'Cangkul Pertanian',
+    category: 'alat',
+    era: 'pertanian',
+    scienceNote: 'Memadukan bilah bijih besi, batu asah, dan gagang kayu untuk menggemburkan tanah subur.',
+    baseValue: 62,
+  },
+  beliung_besi: {
+    id: 'beliung_besi',
+    name: 'Beliung Tempa Besi',
+    category: 'alat',
+    era: 'logam',
+    scienceNote: 'Alat tambang berujung besi keras untuk mengekstrak urat bijih dalam dan kuarsa.',
+    baseValue: 95,
+  },
+  bor_uap: {
+    id: 'bor_uap',
+    name: 'Bor Mekanis Uap',
+    category: 'alat',
+    era: 'industri',
+    scienceNote: 'Bor putar bertenaga piston baja yang meningkatkan perolehan sumber daya hingga 3x lipat.',
+    baseValue: 220,
+  },
+  pemindai_kuantum: {
+    id: 'pemindai_kuantum',
+    name: 'Ekstraktor Laser Surya',
+    category: 'alat',
+    era: 'mutakhir',
+    scienceNote: 'Pemotong berkas terfokus berdaya surya tanpa limbah untuk menambang mineral presisi.',
+    baseValue: 540,
+  },
+};
 
 export interface Technology {
   id: string;
@@ -30,38 +363,532 @@ export interface Technology {
   cost: number;
   xp: number;
   description: string;
+  sciencePrinciple: string;
   benefit: string;
   icon: LucideIcon;
   required?: string;
+  materialRequirement?: Record<string, number>;
+  quizPrompt: {
+    question: string;
+    options: [string, string, string];
+    correct: number;
+    explanation: string;
+  };
 }
 
-export interface ShopItem {
+export const TECHNOLOGIES: Technology[] = [
+  {
+    id: 'api',
+    name: 'Pengendalian Api',
+    era: 'batu',
+    cost: 0,
+    xp: 90,
+    description: 'Menciptakan percikan api dari benturan batu rijang, ranting kering, dan serat.',
+    sciencePrinciple: 'Segitiga Api: panas gesekan + bahan bakar selulosa + oksigen udara.',
+    benefit: 'Menyingkirkan kegelapan dunia, membuka pemanggangan makanan & arang.',
+    icon: Flame,
+    materialRequirement: { kayu: 2, batu: 2, serat: 2 },
+    quizPrompt: {
+      question: 'Tiga unsur fisik apa yang wajib ada agar pembakaran api dapat menyala?',
+      options: [
+        'Panas, Bahan Bakar, dan Oksigen',
+        'Air, Tanah Liat, dan Nitrogen',
+        'Batu Bara, Besi, dan Gelap',
+      ],
+      correct: 0,
+      explanation: 'Segitiga Api terdiri dari panas (energi aktivasi), bahan bakar, dan oksigen sebagai pengoksidasi.',
+    },
+  },
+  {
+    id: 'pertanian',
+    name: 'Pertanian & Cangkul',
+    era: 'pertanian',
+    cost: 0,
+    xp: 160,
+    description: 'Mengolah tanah subur dengan cangkul berbilah bijih besi, kayu, dan batu asah.',
+    sciencePrinciple: 'Aerasi tanah meningkatkan oksigen akar dan siklus nitrogen bagi pertumbuhan padi.',
+    benefit: 'Membuka budidaya lahan pertanian tetap dan konstruksi bata.',
+    icon: Sprout,
+    required: 'api',
+    materialRequirement: { kayu: 3, batu: 2, bijih_besi: 1 },
+    quizPrompt: {
+      question: 'Mengapa tanah perlu digemburkan dengan cangkul sebelum menanam bibit padi?',
+      options: [
+        'Agar akar mendapat sirkulasi udara dan resapan air yang baik',
+        'Agar tanah berubah menjadi logam besi murni',
+        'Untuk mencegah sinar matahari menyentuh daun',
+      ],
+      correct: 0,
+      explanation: 'Penggemburan (aerasi) melonggarkan pori tanah sehingga air, mineral, dan oksigen mudah diserap akar.',
+    },
+  },
+  {
+    id: 'metalurgi',
+    name: 'Metalurgi & Tungku Lebur',
+    era: 'logam',
+    cost: 0,
+    xp: 260,
+    description: 'Membangun tungku bata tahan api untuk mereduksi bijih besi dan tembaga menggunakan karbon.',
+    sciencePrinciple: 'Reaksi Reduksi (Smelting): Fe2O3 + 3CO → 2Fe + 3CO2 pada suhu > 1.100°C.',
+    benefit: 'Membuka peleburan Besi Tempa, Tembaga Murni, Kaca Silika, dan Pencetakan Koin Emas.',
+    icon: Hammer,
+    required: 'pertanian',
+    materialRequirement: { tanah_liat: 4, bijih_besi: 3, batu_bara: 2 },
+    quizPrompt: {
+      question: 'Apa fungsi batu bara/arang saat melebur bijih besi di dalam tungku panas?',
+      options: [
+        'Menghasilkan panas tinggi sekaligus karbon untuk mengikat oksigen dari bijih besi',
+        'Mendinginkan besi agar cepat membeku menjadi es',
+        'Mengubah warna tanah liat menjadi kaca biru',
+      ],
+      correct: 0,
+      explanation: 'Karbon bereaksi dengan oksigen dalam oksida besi (reduksi), membebaskan logam besi murni.',
+    },
+  },
+  {
+    id: 'mesin-uap',
+    name: 'Mesin Uap & Mekanika',
+    era: 'industri',
+    cost: 300,
+    xp: 420,
+    description: 'Mengubah energi panas pembakaran batu bara menjadi tekanan uap penggerak piston baja.',
+    sciencePrinciple: 'Termodinamika: ekspansi uap air bertekanan mendorong torak menjadi kerja mekanik.',
+    benefit: 'Membuka produksi baja, bor uap, senjata bertekanan, dan lokomotif cepat.',
+    icon: TrainFront,
+    required: 'metalurgi',
+    materialRequirement: { besi_tempa: 3, batu_bara: 4, tembaga_murni: 2 },
+    quizPrompt: {
+      question: 'Prinsip fisika utama apa yang menggerakkan piston pada mesin uap?',
+      options: [
+        'Tekanan ekspansi uap air panas yang diubah menjadi gerak mekanis',
+        'Tarikan gravitasi bulan terhadap air laut',
+        'Gelombang radio dari menara tembaga',
+      ],
+      correct: 0,
+      explanation: 'Air yang dipanaskan mengembang menjadi uap bertekanan tinggi dan mendorong piston secara mekanis.',
+    },
+  },
+  {
+    id: 'listrik',
+    name: 'Induksi Listrik & Baterai',
+    era: 'listrik',
+    cost: 680,
+    xp: 650,
+    description: 'Memanfaatkan induksi elektromagnetik pada kumparan tembaga untuk membangkitkan arus listrik.',
+    sciencePrinciple: 'Hukum Faraday: perubahan fluks magnet dalam kumparan tembaga menghasilkan tegangan listrik.',
+    benefit: 'Membuka kabel tembaga, sel baterai, penerangan kota, dan mobil elektrik.',
+    icon: Zap,
+    required: 'mesin-uap',
+    materialRequirement: { tembaga_murni: 4, baja: 2, kaca_silikon: 1 },
+    quizPrompt: {
+      question: 'Mengapa kumparan tembaga digunakan pada generator dan kabel listrik?',
+      options: [
+        'Tembaga memiliki hambatan listrik rendah sehingga sangat efisien menghantarkan elektron',
+        'Tembaga lebih ringan daripada udara',
+        'Tembaga tidak dapat meleleh pada suhu berapa pun',
+      ],
+      correct: 0,
+      explanation: 'Tembaga punya konduktivitas listrik sangat tinggi dengan kehilangan energi panas yang minimal.',
+    },
+  },
+  {
+    id: 'komputer',
+    name: 'Semikonduktor & Komputasi',
+    era: 'digital',
+    cost: 1400,
+    xp: 980,
+    description: 'Memurnikan pasir silika menjadi wafer silikon dan merangkai jutaan gerbang logika.',
+    sciencePrinciple: 'Semikonduktor silikon didoping agar mampu bertindak sebagai sakelar biner (0 & 1) berkecepatan tinggi.',
+    benefit: 'Membuka prosesor silikon, instrumen presisi, dan jaringan informasi.',
+    icon: Cpu,
+    required: 'listrik',
+    materialRequirement: { kaca_silikon: 3, tembaga_murni: 3, kuarsa: 2 },
+    quizPrompt: {
+      question: 'Bahan alam utama apa yang dimurnikan menjadi wafer semikonduktor chip komputer?',
+      options: [
+        'Silikon dari pasir silika dan kuarsa',
+        'Serat kapas dan tanah gambut',
+        'Arang kayu bakar biasa',
+      ],
+      correct: 0,
+      explanation: 'Silikon murni dari silika (SiO2) menjadi bahan dasar transistor pada hampir semua mikroprosesor modern.',
+    },
+  },
+  {
+    id: 'internet',
+    name: 'Jaringan Global & Data',
+    era: 'digital',
+    cost: 2400,
+    xp: 1450,
+    description: 'Menghubungkan komputasi melalui serat optik kaca dan gelombang elektromagnetik.',
+    sciencePrinciple: 'Total Internal Reflection memandu pulsa cahaya data melalui serat kaca silika murni.',
+    benefit: 'Menambah +25% nilai pengetahuan & akses komunikasi jarak jauh.',
+    icon: Wifi,
+    required: 'komputer',
+    materialRequirement: { chip: 2, kaca_silikon: 3, baterai: 2 },
+    quizPrompt: {
+      question: 'Bagaimana kabel serat optik mengirimkan data internet dengan kecepatan sangat tinggi?',
+      options: [
+        'Memantulkan pulsa cahaya laser di dalam inti kaca silika murni',
+        'Mengalirkan air bertekanan tinggi lewat pipa besi',
+        'Menggunakan asap dari pembakaran batu bara',
+      ],
+      correct: 0,
+      explanation: 'Cahaya membawa bit data melalui pemantulan internal sempurna di sepanjang serat kaca yang sangat jernih.',
+    },
+  },
+  {
+    id: 'ai',
+    name: 'Kecerdasan Buatan & Energi Bersih',
+    era: 'mutakhir',
+    cost: 4200,
+    xp: 2200,
+    description: 'Mengintegrasikan panel fotovoltaik surya, baterai densitas tinggi, dan komputasi cerdas berkelanjutan.',
+    sciencePrinciple: 'Efek Fotovoltaik & Pembelajaran Mesin: energi matahari menggerakkan sistem adaptif tanpa emisi karbon.',
+    benefit: 'Mencapai Era Mutakhir: Exo-Armor, Ekstraktor Laser Surya, Villa Ekologi, & Pesawat Listrik.',
+    icon: BrainCircuit,
+    required: 'internet',
+    materialRequirement: { chip: 3, baterai: 3, kuarsa: 3 },
+    quizPrompt: {
+      question: 'Mengapa kombinasi panel surya dan penyimpanan baterai penting bagi peradaban berkelanjutan?',
+      options: [
+        'Menangkap energi terbarukan matahari tanpa membakar bahan bakar fosil dan menyimpannya saat malam',
+        'Menghentikan rotasi bumi agar siang hari permanen',
+        'Menghapus seluruh pohon dari permukaan bumi',
+      ],
+      correct: 0,
+      explanation: 'Energi surya + baterai menyediakan daya bersih berkesinambungan tanpa menguras cadangan fosil.',
+    },
+  },
+];
+
+export interface CraftingRecipe {
   id: string;
-  name: string;
-  category: 'alat' | 'bahan' | 'gadget';
-  cost: number;
+  outputId: string;
+  outputName: string;
+  outputAmount: number;
+  category: 'olahan' | 'alat' | 'senjata' | 'pakaian' | 'komponen' | 'konsumsi';
+  era: TechEra;
+  requiredTech?: string;
+  requirements: Record<string, number>;
+  xp: number;
+  coinsReward?: number;
   description: string;
-  icon: LucideIcon;
+  scienceFact: string;
 }
 
-export interface Property {
+export const CRAFTING_RECIPES: CraftingRecipe[] = [
+  // Era Kegelapan -> Zaman Batu
+  {
+    id: 'craft-obor',
+    outputId: 'obor',
+    outputName: 'Obor Damar',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'kegelapan',
+    requirements: { kayu: 2, serat: 1, batu: 1 },
+    xp: 35,
+    description: 'Obor tangan pertama untuk menerangi hutan gelap dan mengusir rasa takut.',
+    scienceFact: 'Gesekan batu rijang memicu percikan panas ke serat kering yang mudah terbakar.',
+  },
+  {
+    id: 'craft-kapak-batu',
+    outputId: 'kapak_batu',
+    outputName: 'Kapak & Beliung Batu',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'batu',
+    requiredTech: 'api',
+    requirements: { kayu: 2, batu: 2, serat: 2 },
+    xp: 55,
+    description: 'Alat kerja awal yang menggandakan hasil tebangan kayu dan pecahan batu.',
+    scienceFact: 'Ikatan serat menyebarkan gaya tumbukan agar mata batu tidak lepas dari gagang kayu.',
+  },
+  {
+    id: 'smelt-arang',
+    outputId: 'arang',
+    outputName: 'Arang Kayu',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'batu',
+    requiredTech: 'api',
+    requirements: { kayu: 3, batu: 1 },
+    xp: 28,
+    description: 'Kayu yang dibakar tertutup tanah menghasilkan karbon panas tinggi.',
+    scienceFact: 'Pirolisis menguapkan air & tar sehingga menyisakan karbon padat berkalori tinggi.',
+  },
+  {
+    id: 'cook-daging',
+    outputId: 'daging_bakar',
+    outputName: 'Daging Panggang',
+    outputAmount: 1,
+    category: 'konsumsi',
+    era: 'batu',
+    requiredTech: 'api',
+    requirements: { daging: 1, kayu: 1 },
+    xp: 22,
+    description: 'Makanan bergizi yang memulihkan +45 HP dan +30 Stamina.',
+    scienceFact: 'Pemanasan > 75°C mendenaturasi protein sehingga lebih mudah dicerna tubuh manusia.',
+  },
+  // Era Agraria (including exact user example: Cangkul = batu + kayu + bijih besi!)
+  {
+    id: 'craft-cangkul',
+    outputId: 'cangkul',
+    outputName: 'Cangkul Pertanian',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'pertanian',
+    requiredTech: 'api',
+    requirements: { kayu: 2, batu: 2, bijih_besi: 1 },
+    xp: 95,
+    description: 'Cangkul kokoh untuk menggemburkan tanah dan memulai pertanian.',
+    scienceFact: 'Gagang kayu meredam getaran, batu mengasah bilah, dan bijih besi memberi ketahanan gali.',
+  },
+  {
+    id: 'fire-bata',
+    outputId: 'bata',
+    outputName: 'Bata Bakar',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'pertanian',
+    requiredTech: 'pertanian',
+    requirements: { tanah_liat: 3, arang: 1 },
+    xp: 45,
+    description: 'Batu bata merah keras untuk membangun rumah permanen dan tungku peleburan.',
+    scienceFact: 'Pembakaran mengikat partikel silikat tanah liat secara permanen (vitrifikasi ringan).',
+  },
+  {
+    id: 'cook-nasi',
+    outputId: 'nasi_hangat',
+    outputName: 'Nasi Energi',
+    outputAmount: 2,
+    category: 'konsumsi',
+    era: 'pertanian',
+    requiredTech: 'pertanian',
+    requirements: { padi: 2, kayu: 1 },
+    xp: 38,
+    description: 'Pangan utama hasil panen sendiri (+60 HP & +50 Stamina).',
+    scienceFact: 'Gelatinisasi pati beras dengan panas air membuat energi karbohidrat cepat diserap.',
+  },
+  // Era Metalurgi
+  {
+    id: 'smelt-besi',
+    outputId: 'besi_tempa',
+    outputName: 'Batangan Besi',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { bijih_besi: 2, batu_bara: 1 },
+    xp: 68,
+    description: 'Melebur bijih besi bersama batu bara menjadi batangan besi siap tempa.',
+    scienceFact: 'Karbon mereduksi oksida besi (Fe2O3) menjadi logam besi murni di suhu tinggi.',
+  },
+  {
+    id: 'smelt-tembaga',
+    outputId: 'tembaga_murni',
+    outputName: 'Kawat Tembaga',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { bijih_tembaga: 2, arang: 1 },
+    xp: 68,
+    description: 'Logam konduktor untuk kelistrikan, lilitan dinamo, dan komponen.',
+    scienceFact: 'Tembaga melebur pada 1.085°C dan sangat lentur ditarik menjadi kawat halus.',
+  },
+  {
+    id: 'craft-beliung-besi',
+    outputId: 'beliung_besi',
+    outputName: 'Beliung Tempa Besi',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { besi_tempa: 2, kayu: 2, kulit: 1 },
+    xp: 120,
+    description: 'Mempercepat penambangan mineral keras seperti kuarsa dan emas.',
+    scienceFact: 'Besi tempa berujung runcing memusatkan tekanan pada retakan kristal batuan.',
+  },
+  {
+    id: 'mint-koin-emas',
+    outputId: 'koin_mint',
+    outputName: 'Cetak 120 Koin Emas',
+    outputAmount: 1,
+    category: 'olahan',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { bijih_emas: 1, batu_bara: 1 },
+    xp: 80,
+    coinsReward: 120,
+    description: 'Memurnikan bijih emas aluvial menjadi 120 koin perdagangan antar-pemain.',
+    scienceFact: 'Emas tidak berkarat dan mudah dicetak presisi sehingga menjadi standar alat tukar.',
+  },
+  // Era Industri
+  {
+    id: 'smelt-baja',
+    outputId: 'baja',
+    outputName: 'Pelat Baja',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'industri',
+    requiredTech: 'mesin-uap',
+    requirements: { besi_tempa: 2, batu_bara: 2 },
+    xp: 95,
+    description: 'Paduan besi-karbon berkekuatan tarik tinggi untuk mesin dan pelindung.',
+    scienceFact: 'Kadar karbon 0,2%–1,5% mengunci dislokasi atom besi sehingga logam jauh lebih keras.',
+  },
+  {
+    id: 'craft-mesin-kecil',
+    outputId: 'mesin_kecil',
+    outputName: 'Roda Gigi & Piston',
+    outputAmount: 1,
+    category: 'komponen',
+    era: 'industri',
+    requiredTech: 'mesin-uap',
+    requirements: { baja: 2, tembaga_murni: 1 },
+    xp: 130,
+    description: 'Komponen mekanis inti untuk bor uap dan kendaraan bermesin.',
+    scienceFact: 'Roda gigi mengalikan torsi sekaligus memindahkan daya putar dengan presisi.',
+  },
+  {
+    id: 'craft-bor-uap',
+    outputId: 'bor_uap',
+    outputName: 'Bor Mekanis Uap',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'industri',
+    requiredTech: 'mesin-uap',
+    requirements: { baja: 2, mesin_kecil: 1, batu_bara: 2 },
+    xp: 185,
+    description: 'Alat tambang industri yang meningkatkan hasil panen mineral secara drastis.',
+    scienceFact: 'Ekspansi uap memberi torsi kontinu sehingga penambangan 3x lebih efisien.',
+  },
+  // Era Listrik & Digital & Mutakhir
+  {
+    id: 'smelt-kaca-silikon',
+    outputId: 'kaca_silikon',
+    outputName: 'Kaca & Wafer Silikon',
+    outputAmount: 2,
+    category: 'olahan',
+    era: 'listrik',
+    requiredTech: 'metalurgi',
+    requirements: { pasir_silika: 3, batu_bara: 2 },
+    xp: 110,
+    description: 'Melebur pasir silika murni menjadi lembaran kaca dan bahan semikonduktor.',
+    scienceFact: 'Silika murni dilebur di atas 1.600°C lalu didinginkan terkontrol menjadi kristal silikon.',
+  },
+  {
+    id: 'craft-baterai',
+    outputId: 'baterai',
+    outputName: 'Sel Baterai',
+    outputAmount: 1,
+    category: 'komponen',
+    era: 'listrik',
+    requiredTech: 'listrik',
+    requirements: { tembaga_murni: 2, besi_tempa: 1, batu_bara: 2 },
+    xp: 145,
+    description: 'Penyimpan energi listrik portabel untuk peralatan modern & mobil listrik.',
+    scienceFact: 'Reaksi redoks antara anoda dan katoda memindahkan elektron melalui sirkuit luar.',
+  },
+  {
+    id: 'craft-chip',
+    outputId: 'chip',
+    outputName: 'Prosesor Silikon',
+    outputAmount: 1,
+    category: 'komponen',
+    era: 'digital',
+    requiredTech: 'komputer',
+    requirements: { kaca_silikon: 2, tembaga_murni: 2, kuarsa: 1, bijih_emas: 1 },
+    xp: 260,
+    description: 'Otak elektronik untuk komputer, sensor, robot asisten, dan teknologi AI.',
+    scienceFact: 'Fotolitografi mencetak miliaran transistor mikroskopis di atas wafer silikon murni.',
+  },
+  {
+    id: 'craft-panel-surya',
+    outputId: 'panel_surya',
+    outputName: 'Panel Surya',
+    outputAmount: 1,
+    category: 'komponen',
+    era: 'mutakhir',
+    requiredTech: 'ai',
+    requirements: { kaca_silikon: 2, tembaga_murni: 2, baterai: 1 },
+    xp: 290,
+    description: 'Menghasilkan listrik bersih langsung dari cahaya matahari.',
+    scienceFact: 'Foton cahaya membebaskan elektron pada sambungan p-n silikon (efek fotovoltaik).',
+  },
+  {
+    id: 'craft-pemindai-kuantum',
+    outputId: 'pemindai_kuantum',
+    outputName: 'Ekstraktor Laser Surya',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'mutakhir',
+    requiredTech: 'ai',
+    requirements: { chip: 2, panel_surya: 1, kuarsa: 2 },
+    xp: 420,
+    description: 'Alat ekstraksi puncak teknologi ramah lingkungan dengan efisiensi maksimal.',
+    scienceFact: 'Kristal kuarsa memfokuskan koherensi cahaya laser berdaya panel surya.',
+  },
+];
+
+export interface DiscoveryExperiment {
   id: string;
   name: string;
-  type: 'rumah' | 'hotel';
-  cost: number;
-  rentCost?: number;
-  description: string;
-  icon: LucideIcon;
+  ingredients: [string, string, string];
+  rewardItem: string;
+  rewardAmount: number;
+  xp: number;
+  scienceInsight: string;
 }
 
-export interface Vehicle {
-  id: string;
-  name: string;
-  cost: number;
-  speed: number;
-  description: string;
-  icon: LucideIcon;
-}
+export const DISCOVERY_EXPERIMENTS: DiscoveryExperiment[] = [
+  {
+    id: 'exp-obor',
+    name: 'Eksperimen Cahaya Pertama',
+    ingredients: ['kayu', 'batu', 'serat'],
+    rewardItem: 'obor',
+    rewardAmount: 2,
+    xp: 75,
+    scienceInsight: 'Percikan kuarsa batu rijang menyalakan serat kering pada batang kayu bergetah!',
+  },
+  {
+    id: 'exp-cangkul',
+    name: 'Rekayasa Cangkul Nusantara',
+    ingredients: ['kayu', 'batu', 'bijih_besi'],
+    rewardItem: 'cangkul',
+    rewardAmount: 1,
+    xp: 120,
+    scienceInsight: 'Menggabungkan gagang kayu ergonomis, batu asah, dan bilah bijih besi melahirkan cangkul!',
+  },
+  {
+    id: 'exp-baja',
+    name: 'Paduan Baja Karbon',
+    ingredients: ['bijih_besi', 'batu_bara', 'tanah_liat'],
+    rewardItem: 'besi_tempa',
+    rewardAmount: 3,
+    xp: 140,
+    scienceInsight: 'Dinding tanah liat menahan panas pembakaran batu bara untuk mereduksi bijih besi!',
+  },
+  {
+    id: 'exp-silikon',
+    name: 'Pemurnian Silika Modern',
+    ingredients: ['pasir_silika', 'batu_bara', 'kuarsa'],
+    rewardItem: 'kaca_silikon',
+    rewardAmount: 2,
+    xp: 190,
+    scienceInsight: 'Reduksi karbon terhadap pasir silika & kuarsa menghasilkan silikon tingkat elektronik!',
+  },
+  {
+    id: 'exp-surya',
+    name: 'Konversi Energi Surya',
+    ingredients: ['kaca_silikon', 'tembaga_murni', 'baterai'],
+    rewardItem: 'panel_surya',
+    rewardAmount: 1,
+    xp: 280,
+    scienceInsight: 'Wafer silikon + konduktor tembaga + penyimpan baterai membentuk sistem energi hijau!',
+  },
+];
 
 export interface Weapon {
   id: string;
@@ -81,399 +908,324 @@ export interface Armor {
   requirements: Record<string, number>;
 }
 
-export interface PlayerProfile {
-  id: string;
-  name: string;
-  level: number;
-  xp: number;
-  coins: number;
-  unlockedTechs: string[];
-  inventory: Record<string, number>;
-  ownedProperties: string[];
-  rentedHotel: string | null;
-  ownedVehicles: string[];
-  activeVehicle: string | null;
-  completedJobs: number;
-  health: number;
-  maxHealth: number;
-  equippedWeapon: string;
-  equippedArmor: string;
-  farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;
-  createdAt: string;
-  lastSavedAt: string;
-}
-
-export const TECHNOLOGIES: Technology[] = [
-  {
-    id: 'batu',
-    name: 'Peralatan Batu',
-    era: 'tradisional',
-    cost: 0,
-    xp: 0,
-    description: 'Kapak sederhana dan alat serpih untuk bertahan hidup.',
-    benefit: 'Membuka pekerjaan pengumpulan sumber daya.',
-    icon: Hammer,
-  },
-  {
-    id: 'api',
-    name: 'Pengendalian Api',
-    era: 'tradisional',
-    cost: 80,
-    xp: 80,
-    description: 'Memasak, menerangi malam, dan menjaga diri dari cuaca.',
-    benefit: '+10% hasil pekerjaan.',
-    icon: Flame,
-    required: 'batu',
-  },
-  {
-    id: 'pertanian',
-    name: 'Pertanian',
-    era: 'pertanian',
-    cost: 220,
-    xp: 170,
-    description: 'Menanam pangan dan membangun pemukiman tetap.',
-    benefit: 'Membuka pekerjaan pertanian.',
-    icon: Sparkles,
-    required: 'api',
-  },
-  {
-    id: 'mesin-uap',
-    name: 'Mesin Uap',
-    era: 'industri',
-    cost: 520,
-    xp: 320,
-    description: 'Tenaga mekanis untuk pabrik, kereta, dan produksi massal.',
-    benefit: '+20% hasil pekerjaan.',
-    icon: TrainFront,
-    required: 'pertanian',
-  },
-  {
-    id: 'listrik',
-    name: 'Listrik',
-    era: 'listrik',
-    cost: 1100,
-    xp: 560,
-    description: 'Energi serbaguna yang mengubah rumah dan industri.',
-    benefit: 'Membuka gadget dan kendaraan modern.',
-    icon: Zap,
-    required: 'mesin-uap',
-  },
-  {
-    id: 'komputer',
-    name: 'Komputer',
-    era: 'digital',
-    cost: 2300,
-    xp: 900,
-    description: 'Mengolah data dan menciptakan dunia kerja digital.',
-    benefit: 'Membuka pekerjaan teknologi.',
-    icon: Laptop,
-    required: 'listrik',
-  },
-  {
-    id: 'internet',
-    name: 'Internet',
-    era: 'digital',
-    cost: 4300,
-    xp: 1400,
-    description: 'Menghubungkan manusia, informasi, dan layanan global.',
-    benefit: '+35% hasil pekerjaan.',
-    icon: Wifi,
-    required: 'komputer',
-  },
-  {
-    id: 'ai',
-    name: 'Kecerdasan Buatan',
-    era: 'modern',
-    cost: 8500,
-    xp: 2600,
-    description: 'Menciptakan sistem yang belajar dan mempercepat inovasi.',
-    benefit: 'Membuka era teknologi mutakhir.',
-    icon: BrainCircuit,
-    required: 'internet',
-  },
-];
-
-export const SHOP_ITEMS: ShopItem[] = [
-  {
-    id: 'bibit',
-    name: 'Bibit Padi',
-    category: 'bahan',
-    cost: 18,
-    description: 'Benih untuk menanam pangan di plot pertanian.',
-    icon: Sparkles,
-  },
-  {
-    id: 'kapak',
-    name: 'Kapak Batu',
-    category: 'alat',
-    cost: 35,
-    description: 'Alat awal untuk mengumpulkan kayu dan batu.',
-    icon: Hammer,
-  },
-  {
-    id: 'obor',
-    name: 'Obor',
-    category: 'alat',
-    cost: 65,
-    description: 'Penerangan untuk menjelajah saat malam.',
-    icon: Flame,
-  },
-  {
-    id: 'perkakas',
-    name: 'Perkakas Mesin',
-    category: 'alat',
-    cost: 240,
-    description: 'Meningkatkan efisiensi pekerjaan industri.',
-    icon: Wrench,
-  },
-  {
-    id: 'mesin_kecil',
-    name: 'Komponen Mesin',
-    category: 'gadget',
-    cost: 280,
-    description: 'Rangkaian mekanis untuk senjata bertekanan uap.',
-    icon: Wrench,
-  },
-  {
-    id: 'baterai',
-    name: 'Baterai Portabel',
-    category: 'gadget',
-    cost: 480,
-    description: 'Sumber energi untuk perangkat modern.',
-    icon: Lightbulb,
-  },
-  {
-    id: 'chip',
-    name: 'Chip Komputer',
-    category: 'gadget',
-    cost: 920,
-    description: 'Komponen penting untuk membangun perangkat digital.',
-    icon: Cpu,
-  },
-  {
-    id: 'robot',
-    name: 'Robot Asisten',
-    category: 'gadget',
-    cost: 1800,
-    description: 'Asisten otomatis yang membantu aktivitas harian.',
-    icon: Bot,
-  },
-];
-
 export const WEAPONS: Weapon[] = [
   {
+    id: 'tangan-kosong',
+    name: 'Tangan Kosong',
+    damage: 5,
+    era: 'kegelapan',
+    description: 'Pertahanan paling dasar sebelum menemukan cara menempa batu dan kayu.',
+    requirements: {},
+  },
+  {
     id: 'tongkat-batu',
-    name: 'Tongkat Batu',
-    damage: 10,
-    era: 'tradisional',
-    description: 'Senjata sederhana untuk menjaga jarak dari hewan liar.',
-    requirements: { kayu: 2, batu: 1 },
+    name: 'Tombak Batu Rijang',
+    damage: 14,
+    era: 'batu',
+    description: 'Batang kayu keras bermata batu tajam yang diikat kuat dengan serat tumbuhan.',
+    requirements: { kayu: 2, batu: 2, serat: 1 },
   },
   {
     id: 'pedang-tajam',
-    name: 'Pedang Tajam',
-    damage: 24,
-    era: 'pertanian',
-    description: 'Bilah baja yang dibuat dari bijih yang ditempa dengan hati-hati.',
-    requirements: { bijih_besi: 4, kayu: 2, batu: 1 },
+    name: 'Parang Besi Tempa',
+    damage: 28,
+    era: 'logam',
+    description: 'Bilah besi tempa seimbang yang ditempa dari bijih besi dan panas arang.',
+    requirements: { besi_tempa: 2, kayu: 2, batu: 1 },
   },
   {
     id: 'senapan-uap',
-    name: 'Senapan Uap',
-    damage: 42,
+    name: 'Laras Tekanan Uap',
+    damage: 46,
     era: 'industri',
-    description: 'Senjata mekanis bertekanan untuk menghadapi ancaman besar.',
-    requirements: { bijih_besi: 8, mesin_kecil: 2, batu_bara: 3 },
+    description: 'Pelontar proyektil baja bertekanan uap tinggi untuk menghadapi predator buas.',
+    requirements: { baja: 2, mesin_kecil: 1, batu_bara: 2 },
   },
   {
     id: 'blaster-plasma',
-    name: 'Blaster Plasma',
-    damage: 68,
+    name: 'Pemancar Busur Listrik',
+    damage: 72,
     era: 'listrik',
-    description: 'Energi terkontrol yang mampu menembus pelindung berat.',
-    requirements: { baterai: 3, chip: 2, bijih_besi: 5 },
+    description: 'Pelepasan muatan kapasitor tinggi melalui koil tembaga dan baterai.',
+    requirements: { baterai: 2, tembaga_murni: 2, baja: 1 },
   },
   {
     id: 'senjata-laser',
-    name: 'Senjata Laser',
-    damage: 96,
-    era: 'digital',
-    description: 'Laser presisi dengan pemrosesan energi dan pendinginan aktif.',
-    requirements: { chip: 5, baterai: 4, kristal: 2 },
+    name: 'Fokus Laser Kuarsa',
+    damage: 105,
+    era: 'mutakhir',
+    description: 'Berkas foton koheren melalui kristal kuarsa yang dikendalikan prosesor silikon.',
+    requirements: { chip: 2, panel_surya: 1, kuarsa: 2 },
   },
 ];
 
 export const ARMORS: Armor[] = [
   {
+    id: 'kain-lusuh',
+    name: 'Selimut Serat Awal',
+    defense: 1,
+    era: 'kegelapan',
+    description: 'Pakaian sederhana yang melindungi tubuh dari angin malam.',
+    requirements: {},
+  },
+  {
     id: 'pakaian-rami',
-    name: 'Pakaian Rami',
-    defense: 4,
-    era: 'tradisional',
-    description: 'Pakaian sederhana yang melindungi dari luka ringan.',
-    requirements: { serat: 4 },
+    name: 'Tenun Rami & Serat',
+    defense: 5,
+    era: 'batu',
+    description: 'Anyaman serat tumbuhan rapat yang nyaman untuk menjelajah hutan.',
+    requirements: { serat: 4, kayu: 1 },
   },
   {
     id: 'jubah-kulit',
-    name: 'Jubah Kulit',
-    defense: 10,
+    name: 'Mantel Kulit Samak',
+    defense: 12,
     era: 'pertanian',
-    description: 'Kulit hewan yang dijahit menjadi pelindung fleksibel.',
+    description: 'Kulit hewan buruan yang dijahit berlapis guna meredam cakaran hewan liar.',
     requirements: { kulit: 3, serat: 2 },
   },
   {
     id: 'zirah-baja',
-    name: 'Zirah Baja',
-    defense: 22,
+    name: 'Zirah Pelat Baja',
+    defense: 26,
     era: 'industri',
-    description: 'Pelat logam yang menahan serangan dan benturan berat.',
-    requirements: { bijih_besi: 6, batu_bara: 2 },
+    description: 'Pelindung dada dan bahu dari pelat baja hasil peleburan besi dan karbon.',
+    requirements: { baja: 3, kulit: 2 },
   },
   {
     id: 'armor-plasma',
-    name: 'Armor Plasma',
-    defense: 38,
+    name: 'Jaket Konduktif Listrik',
+    defense: 42,
     era: 'listrik',
-    description: 'Lapisan energi aktif yang meredam dampak berbahaya.',
-    requirements: { baterai: 3, bijih_besi: 4, chip: 1 },
+    description: 'Serat sintetis diperkuat lilitan tembaga dan baterai peredam benturan.',
+    requirements: { baterai: 2, tembaga_murni: 2, baja: 1 },
   },
   {
     id: 'exo-armor',
-    name: 'Exo-Armor',
-    defense: 58,
-    era: 'digital',
-    description: 'Rangka eksoskeleton dengan sensor dan perlindungan adaptif.',
-    requirements: { chip: 6, baterai: 5, kristal: 3 },
+    name: 'Exo-Armor Ekologi',
+    defense: 66,
+    era: 'mutakhir',
+    description: 'Rangka eksoskeleton ringan bertenaga surya dengan kontrol keseimbangan aktif.',
+    requirements: { chip: 2, panel_surya: 1, baterai: 2 },
   },
 ];
 
-export const PROPERTIES: Property[] = [
+export interface HomeBlueprint {
+  id: string;
+  tier: number;
+  name: string;
+  era: TechEra;
+  description: string;
+  storageBonus: number;
+  restBonus: number;
+  requirements: Record<string, number>;
+  icon: LucideIcon;
+}
+
+export const HOME_BLUEPRINTS: HomeBlueprint[] = [
   {
-    id: 'pondok',
-    name: 'Pondok Awal',
-    type: 'rumah',
-    cost: 500,
-    description: 'Tempat berteduh sederhana untuk memulai kehidupan.',
+    id: 'kemah-daun',
+    tier: 1,
+    name: 'Kemah Ranting & Daun',
+    era: 'batu',
+    description: 'Tempat bernaung pertama dari kayu, batu pengganjal, dan ikatan serat.',
+    storageBonus: 100,
+    restBonus: 25,
+    requirements: { kayu: 6, serat: 5, batu: 3 },
     icon: Home,
+  },
+  {
+    id: 'pondok-kayu',
+    tier: 2,
+    name: 'Pondok Kayu & Bata',
+    era: 'pertanian',
+    description: 'Rumah pemukiman tetap dengan tungku hangat dan gudang penyimpanan kering.',
+    storageBonus: 250,
+    restBonus: 50,
+    requirements: { kayu: 10, bata: 6, tanah_liat: 4 },
+    icon: Home,
+  },
+  {
+    id: 'bengkel-batu',
+    tier: 3,
+    name: 'Rumah Bengkel Metalurgi',
+    era: 'industri',
+    description: 'Bangunan batu dan baja dengan cerobong bengkel tempa pribadi.',
+    storageBonus: 500,
+    restBonus: 75,
+    requirements: { bata: 10, besi_tempa: 6, baja: 4, kaca_silikon: 2 },
+    icon: Hammer,
   },
   {
     id: 'rumah-modern',
-    name: 'Rumah Modern',
-    type: 'rumah',
-    cost: 3200,
-    description: 'Hunian nyaman dengan listrik dan peralatan modern.',
-    icon: Home,
+    tier: 4,
+    name: 'Rumah Modern Berlistrik',
+    era: 'listrik',
+    description: 'Hunian kaca dan baja dengan pencahayaan listrik serta sistem penyimpanan besar.',
+    storageBonus: 900,
+    restBonus: 100,
+    requirements: { baja: 6, kaca_silikon: 6, tembaga_murni: 5, baterai: 3 },
+    icon: Lightbulb,
   },
   {
     id: 'villa-smart',
-    name: 'Villa Smart Home',
-    type: 'rumah',
-    cost: 7800,
-    description: 'Rumah masa depan dengan sistem otomatis dan energi hijau.',
-    icon: Sparkles,
-  },
-  {
-    id: 'hotel-kota',
-    name: 'Hotel Kota',
-    type: 'hotel',
-    cost: 0,
-    rentCost: 180,
-    description: 'Menginap satu malam di pusat kota.',
-    icon: Hotel,
-  },
-  {
-    id: 'hotel-lux',
-    name: 'Hotel Luxury',
-    type: 'hotel',
-    cost: 0,
-    rentCost: 650,
-    description: 'Menginap dengan fasilitas premium dan akses cepat.',
-    icon: Hotel,
+    tier: 5,
+    name: 'Villa Ekologi Pintar',
+    era: 'mutakhir',
+    description: 'Arsitektur mandiri energi surya dengan rumah kaca hidroponik dan otomasi cerdas.',
+    storageBonus: 1800,
+    restBonus: 100,
+    requirements: { panel_surya: 3, chip: 3, baterai: 3, kaca_silikon: 5 },
+    icon: Sun,
   },
 ];
 
-export const VEHICLES: Vehicle[] = [
+export interface VehicleBlueprint {
+  id: string;
+  name: string;
+  era: TechEra;
+  speedMultiplier: number;
+  speedKmh: number;
+  description: string;
+  requirements: Record<string, number>;
+  icon: LucideIcon;
+}
+
+export const VEHICLE_BLUEPRINTS: VehicleBlueprint[] = [
   {
     id: 'sepeda',
-    name: 'Sepeda',
-    cost: 260,
-    speed: 20,
-    description: 'Transportasi sederhana untuk perjalanan dekat.',
+    name: 'Sepeda Mekanik Besi',
+    era: 'pertanian',
+    speedMultiplier: 1.55,
+    speedKmh: 24,
+    description: 'Rangka kayu-besi dengan roda mekanis yang menggandakan kecepatan jelajah.',
+    requirements: { besi_tempa: 2, kayu: 4, kulit: 2 },
     icon: Bike,
+  },
+  {
+    id: 'kereta',
+    name: 'Lokomotif Uap Mini',
+    era: 'industri',
+    speedMultiplier: 2.0,
+    speedKmh: 65,
+    description: 'Kendaraan beroda baja bertenaga ketel uap untuk mengangkut hasil tambang.',
+    requirements: { baja: 4, mesin_kecil: 2, batu_bara: 4 },
+    icon: TrainFront,
   },
   {
     id: 'mobil',
     name: 'Mobil Elektrik',
-    cost: 2100,
-    speed: 85,
-    description: 'Mobil bertenaga listrik untuk perjalanan kota.',
+    era: 'listrik',
+    speedMultiplier: 2.45,
+    speedKmh: 110,
+    description: 'Kendaraan senyap nol asap knalpot dengan motor tembaga dan baterai.',
+    requirements: { baja: 4, baterai: 3, tembaga_murni: 4, kaca_silikon: 2 },
     icon: Car,
   },
   {
-    id: 'kereta',
-    name: 'Kereta Cepat',
-    cost: 4600,
-    speed: 180,
-    description: 'Akses transportasi antarkota dengan cepat.',
-    icon: TrainFront,
-  },
-  {
     id: 'pesawat',
-    name: 'Pesawat Pribadi',
-    cost: 12000,
-    speed: 850,
-    description: 'Menjelajah dunia tanpa batas dan dalam waktu singkat.',
+    name: 'Pesawat Layang Surya',
+    era: 'mutakhir',
+    speedMultiplier: 3.1,
+    speedKmh: 340,
+    description: 'Wahana aerodinamis bertenaga panel surya dan kontrol chip otonom.',
+    requirements: { panel_surya: 2, chip: 3, baterai: 3, baja: 3 },
     icon: Plane,
   },
 ];
 
-export const ERA_LABELS: Record<TechEra, string> = {
-  tradisional: 'Era Tradisional',
-  pertanian: 'Era Pertanian',
-  industri: 'Revolusi Industri',
-  listrik: 'Era Listrik',
-  digital: 'Era Digital',
-  modern: 'Era Mutakhir',
+export interface PlayerProfile {
+  id: string;
+  name: string;
+  accountSecret?: string;
+  level: number;
+  xp: number;
+  coins: number;
+  unlockedTechs: string[];
+  inventory: Record<string, number>;
+  vault: Record<string, number>;
+  discoveredExperiments: string[];
+  homeTier: number;
+  homePos: { x: number; z: number } | null;
+  ownedVehicles: string[];
+  activeVehicle: string | null;
+  completedDiscoveries: number;
+  health: number;
+  maxHealth: number;
+  stamina: number;
+  maxStamina: number;
+  equippedWeapon: string;
+  equippedArmor: string;
+  equippedTool: string;
+  torchLit: boolean;
+  farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;
+  createdAt: string;
+  lastSavedAt: string;
+}
+
+export function getPlayerEra(unlockedTechs: string[]): TechEra {
+  if (unlockedTechs.includes('ai')) return 'mutakhir';
+  if (unlockedTechs.includes('komputer') || unlockedTechs.includes('internet')) return 'digital';
+  if (unlockedTechs.includes('listrik')) return 'listrik';
+  if (unlockedTechs.includes('mesin-uap')) return 'industri';
+  if (unlockedTechs.includes('metalurgi')) return 'logam';
+  if (unlockedTechs.includes('pertanian')) return 'pertanian';
+  if (unlockedTechs.includes('api')) return 'batu';
+  return 'kegelapan';
+}
+
+export function getToolHarvestBonus(toolId: string): number {
+  switch (toolId) {
+    case 'pemindai_kuantum':
+      return 4;
+    case 'bor_uap':
+      return 3;
+    case 'beliung_besi':
+      return 2;
+    case 'kapak_batu':
+      return 2;
+    case 'cangkul':
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+export const TOOL_ORDER = [
+  'tangan',
+  'obor',
+  'kapak_batu',
+  'cangkul',
+  'beliung_besi',
+  'bor_uap',
+  'pemindai_kuantum',
+];
+
+export const TOOL_ICONS: Record<string, LucideIcon> = {
+  tangan: Compass,
+  obor: Flame,
+  kapak_batu: Axe,
+  cangkul: Sprout,
+  beliung_besi: Pickaxe,
+  bor_uap: Wrench,
+  pemindai_kuantum: Atom,
 };
 
-export const WORLD_JOBS = [
-  {
-    id: 'kumpulkan',
-    title: 'Mengumpulkan Sumber Daya',
-    description: 'Cari kayu, batu, dan bahan dasar.',
-    reward: 28,
-    xp: 18,
-    icon: Hammer,
-  },
-  {
-    id: 'bertani',
-    title: 'Bertani',
-    description: 'Tanam dan panen bahan pangan.',
-    reward: 58,
-    xp: 32,
-    icon: Sparkles,
-  },
-  {
-    id: 'pabrik',
-    title: 'Bekerja di Pabrik',
-    description: 'Produksi barang menggunakan mesin.',
-    reward: 105,
-    xp: 55,
-    icon: Wrench,
-  },
-  {
-    id: 'digital',
-    title: 'Pekerjaan Digital',
-    description: 'Bangun layanan dan produk teknologi.',
-    reward: 220,
-    xp: 110,
-    icon: RadioTower,
-  },
-  {
-    id: 'ai',
-    title: 'Riset AI',
-    description: 'Latih sistem cerdas untuk memecahkan masalah.',
-    reward: 480,
-    xp: 220,
-    icon: Bot,
-  },
-];
+export const CATEGORY_ICONS: Record<ItemCategory, LucideIcon> = {
+  alam: Sprout,
+  olahan: Flame,
+  alat: Hammer,
+  senjata: Swords,
+  pakaian: Shield,
+  komponen: BatteryCharging,
+  konsumsi: Bot,
+};
+
+export const VEHICLE_ICONS = {
+  sepeda: Bike,
+  kereta: TrainFront,
+  mobil: Car,
+  pesawat: Plane,
+  laptop: Laptop,
+  rocket: Rocket,
+};

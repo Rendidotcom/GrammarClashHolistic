@@ -12,6 +12,15 @@ import {
   prepareQuestionWithShuffledOptions,
   shuffleArray,
 } from './src/data/questions.ts';
+import {
+  ARMORS,
+  ERA_ORDER,
+  ITEMS,
+  TECHNOLOGIES,
+  TOOL_ORDER,
+  VEHICLE_BLUEPRINTS,
+  WEAPONS,
+} from './src/gameData.ts';
 import type { QuestionItem } from './src/types/game.ts';
 import {
   claimParcel,
@@ -26,6 +35,17 @@ import {
 } from './src/server/database.ts';
 
 dotenv.config();
+
+const VALID_ITEM_IDS = new Set<string>([
+  ...Object.keys(ITEMS),
+  ...WEAPONS.map((w) => w.id),
+  ...ARMORS.map((a) => a.id),
+]);
+const VALID_ERA_SET = new Set<string>(ERA_ORDER);
+const VALID_WEAPON_SET = new Set<string>(WEAPONS.map((w) => w.id));
+const VALID_ARMOR_SET = new Set<string>(ARMORS.map((a) => a.id));
+const VALID_TOOL_SET = new Set<string>(TOOL_ORDER);
+const VALID_VEHICLE_SET = new Set<string>(VEHICLE_BLUEPRINTS.map((v) => v.id));
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -117,6 +137,16 @@ interface OnlinePlayer {
   status: 'idle' | 'dueling';
   wins: number;
   matches: number;
+  era: string;
+  level: number;
+  equippedWeapon: string;
+  equippedArmor: string;
+  equippedTool: string;
+  activeVehicle: string | null;
+  homeTier: number;
+  homePos: { x: number; z: number } | null;
+  torchLit: boolean;
+  resourceScore: number;
   roomId: string | null;
   ws: WebSocket;
 }
@@ -137,6 +167,17 @@ interface TradeOffer {
   price: number;
 }
 
+interface MarketListing {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerEra: string;
+  item: string;
+  quantity: number;
+  pricePerUnit: number;
+  createdAt: string;
+}
+
 interface Parcel {
   id: string;
   fromName: string;
@@ -150,6 +191,8 @@ interface PlazaChatMessage {
   id: string;
   senderId: string;
   senderName: string;
+  senderEra?: string;
+  channel: 'dunia' | 'bursa' | 'area';
   text: string;
   timestamp: string;
 }
@@ -189,15 +232,51 @@ interface ServerDuelRoom {
 }
 
 const players = new Map<string, OnlinePlayer>();
+const accountSecretHashes = new Map<string, string>();
 const economies = new Map<string, EconomyState>();
+const syncRateWindow = new Map<string, { windowStart: number; gained: number }>();
+const adminAuthAttempts = new Map<string, { count: number; resetAt: number }>();
+const pendingEarnings = new Map<string, number>();
 const tradeOffers = new Map<string, TradeOffer>();
+const marketListings = new Map<string, MarketListing>();
 const parcels = new Map<string, Parcel[]>();
 const pendingChallenges = new Map<string, PendingChallenge>();
 const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
-const WORLD_ZONE = 'hutan-fajar';
-const WORLD_CAPACITY = 10;
+const WORLD_ZONE = 'bumi-nusantara';
+const WORLD_CAPACITY = 40;
 let quickMatchWaiterId: string | null = null;
+
+function hashSecret(secret: string): string {
+  return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+function getClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || 'unknown';
+}
+
+function checkAdminRateLimit(req: express.Request): boolean {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const entry = adminAuthAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    adminAuthAttempts.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 8) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function clearAdminRateLimit(req: express.Request): void {
+  adminAuthAttempts.delete(getClientIp(req));
+}
 
 function sendWs(ws: WebSocket | undefined, payload: unknown): void {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -206,11 +285,14 @@ function sendWs(ws: WebSocket | undefined, payload: unknown): void {
 
 function sanitizeInventory(value: unknown): Record<string, number> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key, count]) => /^[a-z0-9_-]{1,32}$/i.test(key) && Number.isFinite(Number(count)))
-      .map(([key, count]) => [key, Math.max(0, Math.floor(Number(count)))]),
-  );
+  const entries: Array<[string, number]> = [];
+  for (const [key, count] of Object.entries(value)) {
+    if (!VALID_ITEM_IDS.has(key)) continue;
+    const num = Math.floor(Number(count));
+    if (!Number.isFinite(num) || num <= 0) continue;
+    entries.push([key, Math.min(50000, num)]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function sendEconomyState(player: OnlinePlayer): void {
@@ -233,7 +315,23 @@ function serializePlayers() {
     status: p.status,
     wins: p.wins,
     matches: p.matches,
+    era: p.era,
+    level: p.level,
+    equippedWeapon: p.equippedWeapon,
+    equippedArmor: p.equippedArmor,
+    equippedTool: p.equippedTool,
+    activeVehicle: p.activeVehicle,
+    homeTier: p.homeTier,
+    homePos: p.homePos,
+    torchLit: p.torchLit,
+    resourceScore: p.resourceScore,
   }));
+}
+
+function serializeMarket() {
+  return Array.from(marketListings.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
 }
 
 function getZonePlayerCount(): number {
@@ -244,8 +342,19 @@ function broadcastLobbyState(): void {
   const payload = {
     type: 'lobby:state',
     players: serializePlayers(),
-    chatHistory: chatHistory.slice(-25),
+    chatHistory: chatHistory.slice(-40),
+    marketListings: serializeMarket(),
     quickMatchWaiting: Boolean(quickMatchWaiterId && players.has(quickMatchWaiterId)),
+  };
+  for (const p of players.values()) {
+    sendWs(p.ws, payload);
+  }
+}
+
+function broadcastMarketState(): void {
+  const payload = {
+    type: 'market:state',
+    listings: serializeMarket(),
   };
   for (const p of players.values()) {
     sendWs(p.ws, payload);
@@ -498,7 +607,10 @@ async function startServer() {
   await initializeDatabase();
   if (databaseEnabled) {
     const storedChat = await loadChatHistory();
-    chatHistory.push(...storedChat);
+    chatHistory.push(...storedChat.map((item) => ({
+      ...item,
+      channel: item.channel || 'dunia',
+    })));
   }
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -526,6 +638,12 @@ async function startServer() {
   });
 
   app.post('/api/admin/claim', (req, res) => {
+    if (!checkAdminRateLimit(req)) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan. Tunggu beberapa menit sebelum mencoba lagi.',
+      });
+      return;
+    }
     const envCode = getEnvAdminCode();
     if (envCode.length > 0 || claimedAdminCredential !== null) {
       res.status(409).json({
@@ -544,12 +662,19 @@ async function startServer() {
     const salt = crypto.randomBytes(16).toString('hex');
     const hash = crypto.scryptSync(rawCode, salt, 64).toString('hex');
     claimedAdminCredential = { salt, hash };
+    clearAdminRateLimit(req);
 
     const token = issueAdminToken();
     res.status(201).json({ token, authenticated: true });
   });
 
   app.post('/api/admin/login', (req, res) => {
+    if (!checkAdminRateLimit(req)) {
+      res.status(429).json({
+        error: 'Terlalu banyak percobaan kode masuk. Tunggu beberapa menit.',
+      });
+      return;
+    }
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
     if (!rawCode) {
       res.status(400).json({ error: 'Kode masuk tidak boleh kosong.' });
@@ -574,6 +699,7 @@ async function startServer() {
       return;
     }
 
+    clearAdminRateLimit(req);
     const token = issueAdminToken();
     res.json({ token, authenticated: true });
   });
@@ -594,7 +720,7 @@ async function startServer() {
       res.status(401).json({ error: 'Hanya Admin terverifikasi yang dapat memperbarui bank soal arena.' });
       return;
     }
-    const rawList = Array.isArray(req.body?.questions) ? req.body.questions : [];
+    const rawList = Array.isArray(req.body?.questions) ? req.body.questions.slice(0, 500) : [];
     const validated: QuestionItem[] = [];
     for (const item of rawList) {
       if (
@@ -603,22 +729,23 @@ async function startServer() {
         Array.isArray(item.options) &&
         item.options.length === 4 &&
         typeof item.correct === 'number' &&
+        Number.isInteger(item.correct) &&
         item.correct >= 0 &&
         item.correct <= 3
       ) {
         validated.push({
-          id: String(item.id || `srv_${validated.length + 1}`),
-          deck: String(item.deck || 'custom'),
-          topic: String(item.topic || 'ENGLISH GRADE SEVEN'),
-          prompt: item.prompt.trim(),
+          id: String(item.id || `srv_${validated.length + 1}`).slice(0, 48),
+          deck: String(item.deck || 'custom').slice(0, 32),
+          topic: String(item.topic || 'ENGLISH GRADE SEVEN').slice(0, 80),
+          prompt: item.prompt.trim().slice(0, 500),
           options: [
-            String(item.options[0]),
-            String(item.options[1]),
-            String(item.options[2]),
-            String(item.options[3]),
+            String(item.options[0]).slice(0, 240),
+            String(item.options[1]).slice(0, 240),
+            String(item.options[2]).slice(0, 240),
+            String(item.options[3]).slice(0, 240),
           ],
           correct: item.correct,
-          rationale: String(item.rationale || 'Jawaban sesuai kaidah tata bahasa.'),
+          rationale: String(item.rationale || 'Jawaban sesuai kaidah tata bahasa.').slice(0, 500),
           source: 'drive',
         });
       }
@@ -647,13 +774,26 @@ async function startServer() {
   }
 
   const httpServer = http.createServer(app);
-  const wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+  const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 16 * 1024 });
 
   wss.on('connection', (ws) => {
     const socketId = `plr_${crypto.randomBytes(4).toString('hex')}`;
     let currentPlayer: OnlinePlayer | null = null;
+    let msgWindowStart = Date.now();
+    let msgWindowCount = 0;
+    let lastChatAt = 0;
 
     ws.on('message', (raw) => {
+      const nowMs = Date.now();
+      if (nowMs - msgWindowStart > 1000) {
+        msgWindowStart = nowMs;
+        msgWindowCount = 0;
+      }
+      msgWindowCount += 1;
+      if (msgWindowCount > 25) {
+        return;
+      }
+
       void (async () => {
       let msg: Record<string, unknown>;
       try {
@@ -667,22 +807,64 @@ async function startServer() {
       if (type === 'lobby:join') {
         const personalId = String(msg.personalId || '').trim().slice(0, 40);
         const playerName = String(msg.playerName || personalId).trim().slice(0, 50);
-        if (!personalId) return;
+        const accountSecret = typeof msg.accountSecret === 'string' ? msg.accountSecret.trim() : '';
+        if (!personalId || accountSecret.length < 16) {
+          sendWs(ws, { type: 'economy:notice', text: 'Sesi akun tidak valid. Muat ulang halaman.' });
+          ws.close(1008, 'Missing account secret');
+          return;
+        }
+
+        const secretHash = hashSecret(accountSecret);
+        const registeredHash = accountSecretHashes.get(personalId);
+        if (registeredHash && registeredHash !== secretHash) {
+          sendWs(ws, {
+            type: 'economy:notice',
+            text: 'ID akun ini dilindungi sesi pemilik asli.',
+          });
+          ws.close(1008, 'Account ownership mismatch');
+          return;
+        }
+        accountSecretHashes.set(personalId, secretHash);
+
+        // Clean up any stale previous socket for the same legitimate owner
+        for (const [oldSocketId, existing] of players.entries()) {
+          if (existing.personalId === personalId && oldSocketId !== socketId) {
+            players.delete(oldSocketId);
+            try {
+              existing.ws.close(1000, 'Replaced by newer session');
+            } catch {
+              // ignore
+            }
+          }
+        }
 
         if (getZonePlayerCount() >= WORLD_CAPACITY) {
           sendWs(ws, {
             type: 'lobby:zone_full',
             zone: WORLD_ZONE,
             capacity: WORLD_CAPACITY,
-            text: 'Hutan Fajar penuh. Coba lagi ketika ada slot.',
+            text: 'Dunia Bumi Nusantara sedang penuh. Coba beberapa saat lagi.',
           });
           ws.close(1013, 'Zone capacity reached');
           return;
         }
 
-        // Place avatar cleanly in the Cyber-Dojo Arena Plaza
-        const spawnX = 18 + Math.floor(Math.random() * 64);
-        const spawnY = 24 + Math.floor(Math.random() * 54);
+        const spawnX = Math.round((Math.random() - 0.5) * 14);
+        const spawnY = Math.round((Math.random() - 0.5) * 14);
+        const rawHomePos = msg.homePos as { x?: unknown; z?: unknown } | null | undefined;
+        const homePos =
+          rawHomePos && Number.isFinite(Number(rawHomePos.x)) && Number.isFinite(Number(rawHomePos.z))
+            ? {
+                x: Math.max(-72, Math.min(72, Number(rawHomePos.x))),
+                z: Math.max(-72, Math.min(72, Number(rawHomePos.z))),
+              }
+            : null;
+
+        const rawEra = String(msg.era || 'kegelapan').slice(0, 24);
+        const rawWeapon = String(msg.equippedWeapon || 'tangan-kosong').slice(0, 32);
+        const rawArmor = String(msg.equippedArmor || 'kain-lusuh').slice(0, 32);
+        const rawTool = String(msg.equippedTool || 'tangan').slice(0, 32);
+        const rawVehicle = msg.activeVehicle ? String(msg.activeVehicle).slice(0, 32) : null;
 
         currentPlayer = {
           socketId,
@@ -691,18 +873,38 @@ async function startServer() {
           x: spawnX,
           y: spawnY,
           status: 'idle',
-          wins: Number(msg.wins) || 0,
-          matches: Number(msg.matches) || 0,
+          wins: Math.max(0, Math.min(99999, Math.floor(Number(msg.wins) || 0))),
+          matches: Math.max(0, Math.min(99999, Math.floor(Number(msg.matches) || 0))),
+          era: VALID_ERA_SET.has(rawEra) ? rawEra : 'kegelapan',
+          level: Math.max(1, Math.min(999, Math.floor(Number(msg.level) || 1))),
+          equippedWeapon: VALID_WEAPON_SET.has(rawWeapon) ? rawWeapon : 'tangan-kosong',
+          equippedArmor: VALID_ARMOR_SET.has(rawArmor) ? rawArmor : 'kain-lusuh',
+          equippedTool: VALID_TOOL_SET.has(rawTool) ? rawTool : 'tangan',
+          activeVehicle: rawVehicle && VALID_VEHICLE_SET.has(rawVehicle) ? rawVehicle : null,
+          homeTier: Math.max(0, Math.min(5, Math.floor(Number(msg.homeTier) || 0))),
+          homePos,
+          torchLit: Boolean(msg.torchLit),
+          resourceScore: Math.max(0, Math.min(10000000, Math.floor(Number(msg.resourceScore) || 0))),
           roomId: null,
           ws,
         };
         players.set(socketId, currentPlayer);
-        const clientEconomy = {
-          coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
-          inventory: sanitizeInventory(msg.inventory),
+
+        // Server-authoritative economy: NEVER trust client-claimed coins on join.
+        const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+        const initialInventory = sanitizeInventory(msg.inventory);
+        const cappedInitialInventory = Object.fromEntries(
+          Object.entries(initialInventory).map(([k, v]) => [k, Math.min(40, v)]),
+        );
+        const economy: EconomyState = storedEconomy || {
+          coins: 0,
+          inventory: cappedInitialInventory,
         };
-        const storedEconomy = await loadEconomy(personalId);
-        const economy = storedEconomy || clientEconomy;
+        const pendingCoins = pendingEarnings.get(personalId) || 0;
+        if (pendingCoins > 0) {
+          economy.coins += pendingCoins;
+          pendingEarnings.delete(personalId);
+        }
         economies.set(personalId, economy);
         if (databaseEnabled) {
           await upsertEconomy(personalId, playerName, economy);
@@ -715,7 +917,10 @@ async function startServer() {
           current: getZonePlayerCount(),
         });
         sendEconomyState(currentPlayer);
-        const storedParcels = await loadPendingParcels(personalId);
+        if (pendingCoins > 0) {
+          sendEconomyNotice(currentPlayer, `Penjualan bursa saat offline masuk: +${pendingCoins} koin.`);
+        }
+        const storedParcels = parcels.get(personalId) || (await loadPendingParcels(personalId));
         parcels.set(personalId, storedParcels);
         for (const parcel of storedParcels) {
           sendWs(ws, { type: 'post:mail', parcel });
@@ -731,42 +936,253 @@ async function startServer() {
         const x = Number(msg.x);
         const y = Number(msg.y);
         if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-        currentPlayer.x = Math.max(8, Math.min(92, Math.round(x)));
-        currentPlayer.y = Math.max(14, Math.min(86, Math.round(y)));
+        currentPlayer.x = Math.max(-75, Math.min(75, Number(x.toFixed(2))));
+        currentPlayer.y = Math.max(-75, Math.min(75, Number(y.toFixed(2))));
+        broadcastLobbyState();
+        return;
+      }
+
+      if (type === 'player:profile_update') {
+        if (typeof msg.era === 'string' && VALID_ERA_SET.has(msg.era)) {
+          currentPlayer.era = msg.era;
+        }
+        if (Number.isFinite(Number(msg.level))) {
+          currentPlayer.level = Math.max(1, Math.min(999, Math.floor(Number(msg.level))));
+        }
+        if (typeof msg.equippedWeapon === 'string' && VALID_WEAPON_SET.has(msg.equippedWeapon)) {
+          currentPlayer.equippedWeapon = msg.equippedWeapon;
+        }
+        if (typeof msg.equippedArmor === 'string' && VALID_ARMOR_SET.has(msg.equippedArmor)) {
+          currentPlayer.equippedArmor = msg.equippedArmor;
+        }
+        if (typeof msg.equippedTool === 'string' && VALID_TOOL_SET.has(msg.equippedTool)) {
+          currentPlayer.equippedTool = msg.equippedTool;
+        }
+        currentPlayer.activeVehicle =
+          msg.activeVehicle && VALID_VEHICLE_SET.has(String(msg.activeVehicle))
+            ? String(msg.activeVehicle)
+            : null;
+        if (Number.isFinite(Number(msg.homeTier))) {
+          currentPlayer.homeTier = Math.max(0, Math.min(5, Math.floor(Number(msg.homeTier))));
+        }
+        const rawHomePos = msg.homePos as { x?: unknown; z?: unknown } | null | undefined;
+        if (rawHomePos && Number.isFinite(Number(rawHomePos.x)) && Number.isFinite(Number(rawHomePos.z))) {
+          currentPlayer.homePos = {
+            x: Math.max(-72, Math.min(72, Number(rawHomePos.x))),
+            z: Math.max(-72, Math.min(72, Number(rawHomePos.z))),
+          };
+        }
+        if (typeof msg.torchLit === 'boolean') currentPlayer.torchLit = msg.torchLit;
+        if (Number.isFinite(Number(msg.resourceScore))) {
+          currentPlayer.resourceScore = Math.max(0, Math.min(10000000, Math.floor(Number(msg.resourceScore))));
+        }
         broadcastLobbyState();
         return;
       }
 
       if (type === 'economy:sync') {
-        const economy = {
-          coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
-          inventory: sanitizeInventory(msg.inventory),
-        };
-        economies.set(currentPlayer.personalId, economy);
+        // Coins are strictly server-authoritative and cannot be modified via economy:sync.
+        const currentEconomy = economies.get(currentPlayer.personalId);
+        if (!currentEconomy) return;
+        const incomingInv = sanitizeInventory(msg.inventory);
+        const now = Date.now();
+        let rate = syncRateWindow.get(currentPlayer.personalId);
+        if (!rate || now - rate.windowStart > 10000) {
+          rate = { windowStart: now, gained: 0 };
+        }
+
+        const nextInventory: Record<string, number> = {};
+        for (const itemId of VALID_ITEM_IDS) {
+          const prevQty = currentEconomy.inventory[itemId] || 0;
+          const nextQty = incomingInv[itemId] || 0;
+          if (nextQty <= 0) continue;
+          if (nextQty > prevQty) {
+            const delta = Math.min(8, nextQty - prevQty);
+            if (rate.gained + delta <= 40) {
+              nextInventory[itemId] = prevQty + delta;
+              rate.gained += delta;
+            } else {
+              nextInventory[itemId] = prevQty;
+            }
+          } else {
+            nextInventory[itemId] = nextQty;
+          }
+        }
+        syncRateWindow.set(currentPlayer.personalId, rate);
+        currentEconomy.inventory = nextInventory;
         if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, economy);
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
+        }
+        return;
+      }
+
+      if (type === 'economy:mint_coins') {
+        const currentEconomy = economies.get(currentPlayer.personalId);
+        if (!currentEconomy) return;
+        if ((currentEconomy.inventory.bijih_emas || 0) < 1 || (currentEconomy.inventory.batu_bara || 0) < 1) {
+          sendEconomyNotice(currentPlayer, 'Butuh 1 Bijih Emas dan 1 Batu Bara untuk mencetak koin.');
+          return;
+        }
+        currentEconomy.inventory.bijih_emas -= 1;
+        if (currentEconomy.inventory.bijih_emas <= 0) delete currentEconomy.inventory.bijih_emas;
+        currentEconomy.inventory.batu_bara -= 1;
+        if (currentEconomy.inventory.batu_bara <= 0) delete currentEconomy.inventory.batu_bara;
+        currentEconomy.coins += 120;
+        sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
+        }
+        return;
+      }
+
+      if (type === 'economy:spend_tech') {
+        const techId = String(msg.techId || '').slice(0, 32);
+        const tech = TECHNOLOGIES.find((t) => t.id === techId);
+        const currentEconomy = economies.get(currentPlayer.personalId);
+        if (!tech || !currentEconomy) return;
+        if (currentEconomy.coins < tech.cost) {
+          sendEconomyNotice(currentPlayer, `Koin tidak cukup untuk riset ${tech.name}.`);
+          sendEconomyState(currentPlayer);
+          return;
+        }
+        currentEconomy.coins -= tech.cost;
+        sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         }
         return;
       }
 
       if (type === 'chat:send') {
-        const text = String(msg.text || '').trim().slice(0, 140);
+        if (Date.now() - lastChatAt < 400) return;
+        lastChatAt = Date.now();
+        const text = String(msg.text || '').trim().slice(0, 160);
+        const rawChannel = String(msg.channel || 'dunia');
+        const channel: 'dunia' | 'bursa' | 'area' =
+          rawChannel === 'bursa' ? 'bursa' : rawChannel === 'area' ? 'area' : 'dunia';
         if (!text) return;
         const chatMsg: PlazaChatMessage = {
           id: `msg_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
           senderId: currentPlayer.personalId,
           senderName: currentPlayer.playerName,
+          senderEra: currentPlayer.era,
+          channel,
           text,
           timestamp: new Date().toISOString(),
         };
         chatHistory.push(chatMsg);
-        if (chatHistory.length > 40) chatHistory.shift();
+        if (chatHistory.length > 60) chatHistory.shift();
         if (databaseEnabled) {
           await saveChatMessage(chatMsg);
         }
         for (const p of players.values()) {
+          if (channel === 'area') {
+            const dist = Math.hypot(p.x - currentPlayer.x, p.y - currentPlayer.y);
+            if (dist > 28) continue;
+          }
           sendWs(p.ws, { type: 'chat:message', message: chatMsg });
         }
+        return;
+      }
+
+      if (type === 'market:list') {
+        const item = String(msg.item || '').trim().toLowerCase().slice(0, 32);
+        const quantity = Math.floor(Number(msg.quantity));
+        const pricePerUnit = Math.floor(Number(msg.pricePerUnit));
+        const sellerEconomy = economies.get(currentPlayer.personalId);
+        if (!sellerEconomy || !/^[a-z0-9_-]+$/.test(item) || quantity < 1 || quantity > 999 || pricePerUnit < 1 || pricePerUnit > 1000000) {
+          sendEconomyNotice(currentPlayer, 'Data penawaran bursa tidak valid.');
+          return;
+        }
+        if ((sellerEconomy.inventory[item] || 0) < quantity) {
+          sendEconomyNotice(currentPlayer, 'Stok di inventaris tidak cukup untuk dijual di bursa.');
+          return;
+        }
+        sellerEconomy.inventory[item] -= quantity;
+        if (sellerEconomy.inventory[item] <= 0) delete sellerEconomy.inventory[item];
+        const listing: MarketListing = {
+          id: `mkt_${crypto.randomBytes(5).toString('hex')}`,
+          sellerId: currentPlayer.personalId,
+          sellerName: currentPlayer.playerName,
+          sellerEra: currentPlayer.era,
+          item,
+          quantity,
+          pricePerUnit,
+          createdAt: new Date().toISOString(),
+        };
+        marketListings.set(listing.id, listing);
+        sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
+        }
+        broadcastMarketState();
+        sendEconomyNotice(currentPlayer, `Terdaftar di Bursa Pemain: ${quantity}x ${item} (@${pricePerUnit} koin).`);
+        return;
+      }
+
+      if (type === 'market:buy') {
+        const listingId = String(msg.listingId || '');
+        const buyQty = Math.floor(Number(msg.quantity) || 1);
+        const listing = marketListings.get(listingId);
+        const buyerEconomy = economies.get(currentPlayer.personalId);
+        if (!listing || !buyerEconomy) {
+          sendEconomyNotice(currentPlayer, 'Barang di bursa sudah terjual atau tidak ditemukan.');
+          return;
+        }
+        if (listing.sellerId === currentPlayer.personalId) {
+          sendEconomyNotice(currentPlayer, 'Gunakan Batal Jual untuk menarik barang milikmu sendiri.');
+          return;
+        }
+        const actualQty = Math.min(listing.quantity, Math.max(1, buyQty));
+        const totalCost = actualQty * listing.pricePerUnit;
+        if (buyerEconomy.coins < totalCost) {
+          sendEconomyNotice(currentPlayer, `Koin tidak cukup (butuh ${totalCost} koin).`);
+          return;
+        }
+        buyerEconomy.coins -= totalCost;
+        buyerEconomy.inventory[listing.item] = (buyerEconomy.inventory[listing.item] || 0) + actualQty;
+        listing.quantity -= actualQty;
+        if (listing.quantity <= 0) {
+          marketListings.delete(listingId);
+        }
+        sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy);
+        }
+
+        const sellerOnline = Array.from(players.values()).find((p) => p.personalId === listing.sellerId);
+        const sellerEconomy = economies.get(listing.sellerId);
+        if (sellerOnline && sellerEconomy) {
+          sellerEconomy.coins += totalCost;
+          sendEconomyState(sellerOnline);
+          sendEconomyNotice(sellerOnline, `${currentPlayer.playerName} membeli ${actualQty}x ${listing.item} (+${totalCost} koin)!`);
+          if (databaseEnabled) {
+            await upsertEconomy(sellerOnline.personalId, sellerOnline.playerName, sellerEconomy);
+          }
+        } else {
+          pendingEarnings.set(listing.sellerId, (pendingEarnings.get(listing.sellerId) || 0) + totalCost);
+        }
+        broadcastMarketState();
+        sendEconomyNotice(currentPlayer, `Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
+        return;
+      }
+
+      if (type === 'market:cancel') {
+        const listingId = String(msg.listingId || '');
+        const listing = marketListings.get(listingId);
+        const sellerEconomy = economies.get(currentPlayer.personalId);
+        if (!listing || listing.sellerId !== currentPlayer.personalId || !sellerEconomy) {
+          sendEconomyNotice(currentPlayer, 'Listing tidak ditemukan.');
+          return;
+        }
+        marketListings.delete(listingId);
+        sellerEconomy.inventory[listing.item] = (sellerEconomy.inventory[listing.item] || 0) + listing.quantity;
+        sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
+        }
+        broadcastMarketState();
+        sendEconomyNotice(currentPlayer, `Listing ${listing.item} dikembalikan ke inventaris.`);
         return;
       }
 
@@ -778,7 +1194,7 @@ async function startServer() {
         const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
         const senderEconomy = economies.get(currentPlayer.personalId);
         if (!target || target.socketId === socketId || !senderEconomy) {
-          sendEconomyNotice(currentPlayer, 'Pemain tujuan tidak tersedia.');
+          sendEconomyNotice(currentPlayer, 'Pemain tujuan tidak sedang aktif.');
           return;
         }
         if (!/^[a-z0-9_-]+$/.test(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
@@ -801,7 +1217,7 @@ async function startServer() {
         };
         tradeOffers.set(offer.id, offer);
         sendWs(target.ws, { type: 'trade:offer', offer });
-        sendEconomyNotice(currentPlayer, `Penawaran dikirim kepada ${target.playerName}.`);
+        sendEconomyNotice(currentPlayer, `Tawaran dikirim langsung kepada ${target.playerName}.`);
         return;
       }
 
@@ -826,6 +1242,9 @@ async function startServer() {
           return;
         }
         sellerEconomy.inventory[offer.item] -= offer.quantity;
+        if (sellerEconomy.inventory[offer.item] <= 0) {
+          delete sellerEconomy.inventory[offer.item];
+        }
         sellerEconomy.coins += offer.price;
         buyerEconomy.coins -= offer.price;
         buyerEconomy.inventory[offer.item] = (buyerEconomy.inventory[offer.item] || 0) + offer.quantity;
@@ -840,6 +1259,18 @@ async function startServer() {
         sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
         sendEconomyNotice(seller, `${currentPlayer.playerName} menerima perdagangan ${offer.item}.`);
         sendEconomyNotice(currentPlayer, `Perdagangan berhasil: ${offer.quantity} ${offer.item}.`);
+        return;
+      }
+
+      if (type === 'trade:decline') {
+        const offerId = String(msg.offerId || '');
+        const offer = tradeOffers.get(offerId);
+        if (offer && offer.toPersonalId === currentPlayer.personalId) {
+          tradeOffers.delete(offerId);
+          sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
+          const seller = players.get(offer.fromSocketId);
+          if (seller) sendEconomyNotice(seller, `${currentPlayer.playerName} menolak tawaran perdagangan.`);
+        }
         return;
       }
 
@@ -893,9 +1324,10 @@ async function startServer() {
           return;
         }
         const [inMemoryParcel] = targetParcels.splice(parcelIndex, 1);
-        const parcel = databaseEnabled
+        const claimedDbParcel = databaseEnabled
           ? await claimParcel(currentPlayer.personalId, parcelId)
-          : inMemoryParcel;
+          : null;
+        const parcel = claimedDbParcel || (!databaseEnabled ? inMemoryParcel : null);
         if (!parcel) {
           sendEconomyNotice(currentPlayer, 'Paket tidak ditemukan.');
           return;

@@ -1,7 +1,25 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  createBroadleafTree,
+  createGrassTexture,
+  createPalmTree,
+  createPineTree,
+  createPlayerAvatar,
+  createPlayerHouse,
+  createResourceNodeModel,
+  createWildAnimal,
+  groundHeightAt,
+  isInRiver,
+  RESOURCE_NAMES,
+  riverCenterZ,
+  type AvatarAppearance,
+  type ResourceType,
+} from './worldModels';
+import { ERA_COLORS, ERA_LABELS, type TechEra } from '../gameData';
 
-export type ResourceType = 'kayu' | 'batu' | 'serat' | 'bijih_besi' | 'batu_bara' | 'kristal';
+export type { ResourceType } from './worldModels';
 export type FarmStage = 'empty' | 'planted' | 'watered' | 'ready';
 
 export interface WorldPlayer {
@@ -11,6 +29,16 @@ export interface WorldPlayer {
   x: number;
   y: number;
   status: 'idle' | 'dueling';
+  era?: string;
+  level?: number;
+  equippedWeapon?: string;
+  equippedArmor?: string;
+  equippedTool?: string;
+  activeVehicle?: string | null;
+  homeTier?: number;
+  homePos?: { x: number; z: number } | null;
+  torchLit?: boolean;
+  resourceScore?: number;
 }
 
 export interface FarmPlotState {
@@ -18,18 +46,41 @@ export interface FarmPlotState {
   stage: FarmStage;
 }
 
+export interface WorldHudSnapshot {
+  playerX: number;
+  playerZ: number;
+  biomeName: string;
+  nearestLabel: string | null;
+  nearbyNodes: Array<{ x: number; z: number; type: ResourceType }>;
+}
+
+export interface WorldSceneHandle {
+  gatherNearest: () => void;
+  attackNearest: () => void;
+  moveToHome: (homePos: { x: number; z: number }) => void;
+}
+
 interface WorldSceneProps {
-  collectedResources: number;
-  remotePlayers: WorldPlayer[];
   currentPlayerId: string;
+  currentPlayerName: string;
+  currentEra: TechEra;
+  hasFireTech: boolean;
+  localAppearance: AvatarAppearance;
+  localHomeTier: number;
+  localHomePos: { x: number; z: number } | null;
+  speedMultiplier: number;
+  remotePlayers: WorldPlayer[];
   farmPlots: FarmPlotState[];
   weaponDamage: number;
   armorDefense: number;
-  onCollect: (type: ResourceType) => void;
+  timeMode: 'auto' | 'day' | 'dusk' | 'night';
+  onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
   onDamage: (damage: number) => void;
   onDefeat: (type: 'serigala' | 'babi_hutan') => void;
+  onSelectRemotePlayer?: (player: WorldPlayer) => void;
+  onHudUpdate?: (snapshot: WorldHudSnapshot) => void;
 }
 
 interface ResourceNode {
@@ -37,6 +88,8 @@ interface ResourceNode {
   type: ResourceType;
   position: THREE.Vector3;
   collected: boolean;
+  respawnAt: number;
+  group: THREE.Group;
 }
 
 interface WildAnimal {
@@ -50,434 +103,549 @@ interface WildAnimal {
   home: THREE.Vector3;
 }
 
-const RESOURCE_COLORS: Record<ResourceType, number> = {
-  kayu: 0x8d5b35,
-  batu: 0x82908b,
-  serat: 0x77c66b,
-  bijih_besi: 0xb6a38f,
-  batu_bara: 0x252729,
-  kristal: 0x6cdcff,
-};
-
-const RESOURCE_NAMES: Record<ResourceType, string> = {
-  kayu: 'Kayu',
-  batu: 'Batu',
-  serat: 'Serat',
-  bijih_besi: 'Bijih Besi',
-  batu_bara: 'Batu Bara',
-  kristal: 'Kristal',
-};
-
-function createHuman(color: number, name: string): THREE.Group {
-  const human = new THREE.Group();
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc58f65, roughness: 0.82 });
-  const shirt = new THREE.MeshStandardMaterial({ color, roughness: 0.72 });
-  const trousers = new THREE.MeshStandardMaterial({ color: 0x263b3b, roughness: 0.88 });
-  const hair = new THREE.MeshStandardMaterial({ color: 0x24170f, roughness: 1 });
-
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.72, 8, 12), shirt);
-  torso.position.y = 1.35;
-  torso.castShadow = true;
-  human.add(torso);
-
-  const tunicEdge = new THREE.Mesh(
-    new THREE.TorusGeometry(0.37, 0.035, 8, 20),
-    new THREE.MeshStandardMaterial({ color: 0x0f4d3d, roughness: 0.8 }),
-  );
-  tunicEdge.position.y = 1.05;
-  tunicEdge.rotation.x = Math.PI / 2;
-  human.add(tunicEdge);
-
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 12), skin);
-  neck.position.y = 1.92;
-  neck.castShadow = true;
-  human.add(neck);
-
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.31, 20, 16), skin);
-  head.position.y = 2.24;
-  head.scale.set(0.88, 1.08, 0.92);
-  head.castShadow = true;
-  human.add(head);
-
-  const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.32, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), hair);
-  hairCap.position.y = 2.39;
-  hairCap.scale.set(0.91, 0.72, 0.95);
-  hairCap.castShadow = true;
-  human.add(hairCap);
-
-  for (const side of [-1, 1]) {
-    const sideHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.22, 4, 8), hair);
-    sideHair.position.set(side * 0.28, 2.27, 0.02);
-    sideHair.rotation.z = side * 0.18;
-    human.add(sideHair);
-  }
-
-  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x191b19 });
-  for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), eyeMaterial);
-    eye.position.set(side * 0.105, 2.27, 0.285);
-    human.add(eye);
-  }
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 8), skin);
-  nose.position.set(0, 2.19, 0.32);
-  nose.rotation.x = Math.PI / 2;
-  human.add(nose);
-
-  const limbGeometry = new THREE.CapsuleGeometry(0.105, 0.58, 5, 10);
-  const armLeft = new THREE.Mesh(limbGeometry, skin);
-  const armRight = new THREE.Mesh(limbGeometry, skin);
-  armLeft.position.set(-0.47, 1.38, 0);
-  armRight.position.set(0.47, 1.38, 0);
-  armLeft.rotation.z = 0.12;
-  armRight.rotation.z = -0.12;
-  armLeft.castShadow = true;
-  armRight.castShadow = true;
-  human.add(armLeft, armRight);
-
-  const legGeometry = new THREE.CapsuleGeometry(0.14, 0.68, 5, 10);
-  const legLeft = new THREE.Mesh(legGeometry, trousers);
-  const legRight = new THREE.Mesh(legGeometry, trousers);
-  legLeft.position.set(-0.19, 0.56, 0);
-  legRight.position.set(0.19, 0.56, 0);
-  legLeft.castShadow = true;
-  legRight.castShadow = true;
-  human.add(legLeft, legRight);
-
-  const belt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.39, 0.39, 0.12, 16),
-    new THREE.MeshStandardMaterial({ color: 0x6d4b2b, roughness: 0.9 }),
-  );
-  belt.position.y = 1.04;
-  human.add(belt);
-
-  const pouch = new THREE.Mesh(
-    new THREE.BoxGeometry(0.22, 0.25, 0.12),
-    new THREE.MeshStandardMaterial({ color: 0x9b6a35, roughness: 0.95 }),
-  );
-  pouch.position.set(0.38, 1.02, 0.2);
-  human.add(pouch);
-
-  const shoeGeometry = new THREE.BoxGeometry(0.25, 0.16, 0.43);
-  const shoeMaterial = new THREE.MeshStandardMaterial({ color: 0x161b1a, roughness: 0.9 });
-  const shoeLeft = new THREE.Mesh(shoeGeometry, shoeMaterial);
-  const shoeRight = new THREE.Mesh(shoeGeometry, shoeMaterial);
-  shoeLeft.position.set(-0.19, 0.1, 0.08);
-  shoeRight.position.set(0.19, 0.1, 0.08);
-  shoeLeft.castShadow = true;
-  shoeRight.castShadow = true;
-  human.add(shoeLeft, shoeRight);
-
-  const handGeometry = new THREE.SphereGeometry(0.13, 12, 10);
-  for (const x of [-0.47, 0.47]) {
-    const hand = new THREE.Mesh(handGeometry, skin);
-    hand.position.set(x, 0.99, 0);
-    hand.castShadow = true;
-    human.add(hand);
-  }
-
-  human.userData = { armLeft, armRight, legLeft, legRight, name };
-  human.scale.setScalar(0.94);
-  return human;
+interface FloatingTag {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  sublabel?: string;
+  color?: string;
 }
 
-function createPlant(seed: number): THREE.Group {
-  const plant = new THREE.Group();
-  const stemMaterial = new THREE.MeshStandardMaterial({ color: 0x3f7d42, roughness: 0.92 });
-  const leafMaterial = new THREE.MeshStandardMaterial({ color: seed > 0.5 ? 0x64a856 : 0x4c9148, roughness: 0.9 });
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.72, 6), stemMaterial);
-  stem.position.y = 0.36;
-  stem.castShadow = true;
-  plant.add(stem);
-  for (let i = 0; i < 4; i += 1) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), leafMaterial);
-    leaf.position.set((i % 2 ? 1 : -1) * 0.13, 0.28 + i * 0.11, (i < 2 ? 1 : -1) * 0.08);
-    leaf.scale.set(1.45, 0.42, 0.72);
-    leaf.rotation.z = (i % 2 ? -1 : 1) * 0.48;
-    leaf.castShadow = true;
-    plant.add(leaf);
-  }
-  return plant;
+interface FloatingPopup {
+  id: string;
+  worldPos: THREE.Vector3;
+  text: string;
+  color: string;
+  createdAt: number;
 }
 
-function createTree(seed: number): THREE.Group {
-  const tree = new THREE.Group();
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18 + seed * 0.03, 0.32 + seed * 0.04, 2.4, 10),
-    new THREE.MeshStandardMaterial({ color: 0x4a3425, roughness: 1 }),
-  );
-  trunk.position.y = 1.2;
-  trunk.castShadow = true;
-  tree.add(trunk);
+// Pre-allocated math helpers (zero GC inside animation loop)
+const _vec3A = new THREE.Vector3();
+const _vec3B = new THREE.Vector3();
+const _vec3C = new THREE.Vector3();
+const _colorA = new THREE.Color();
+const _colorB = new THREE.Color();
+const _dummy = new THREE.Object3D();
 
-  const leafMaterial = new THREE.MeshStandardMaterial({ color: seed > 0.5 ? 0x2f6a42 : 0x21583a, roughness: 0.95 });
-  for (let i = 0; i < 3; i += 1) {
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.05 + seed * 0.22, 1), leafMaterial);
-    crown.position.set((i - 1) * 0.45, 2.45 + (i % 2) * 0.45, (i % 2 ? 0.28 : -0.15));
-    crown.scale.set(1.1, 0.85, 1);
-    crown.castShadow = true;
-    tree.add(crown);
-  }
-  return tree;
+function detectBiome(x: number, z: number): string {
+  const rz = riverCenterZ(x);
+  if (Math.abs(z - rz) < 7.5) return 'Tepian Sungai Jernih';
+  if (Math.hypot(x, z) < 18) return 'Lembah Pemukiman';
+  if (x > 16 && z < -8) return 'Pegunungan Mineral';
+  if (x < -14 || z > 24) return 'Hutan Tropis Nusantara';
+  return 'Padang Rumput Bumi';
 }
 
-function createWildAnimal(type: 'serigala' | 'babi_hutan'): THREE.Group {
-    const animal = new THREE.Group();
-    const fur = new THREE.MeshStandardMaterial({
-      color: type === 'serigala' ? 0x6d7169 : 0x4f3729,
-      roughness: 0.96,
-    });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x29251f, roughness: 1 });
-    const body = new THREE.Mesh(
-      new THREE.CapsuleGeometry(type === 'serigala' ? 0.42 : 0.55, 0.85, 8, 12),
-      fur,
-    );
-    body.rotation.z = Math.PI / 2;
-    body.position.y = 0.68;
-    body.castShadow = true;
-    animal.add(body);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(type === 'serigala' ? 0.36 : 0.44, 16, 12), fur);
-    head.position.set(0.68, 0.78, 0);
-    head.scale.set(1.1, 0.82, 0.95);
-    head.castShadow = true;
-    animal.add(head);
-
-    const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xffb04a });
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMaterial);
-      eye.position.set(0.91, 0.86, side * 0.19);
-      animal.add(eye);
-    }
-
-    const legGeometry = new THREE.CylinderGeometry(0.08, 0.11, 0.55, 8);
-    const legs: THREE.Mesh[] = [];
-    for (const x of [-0.45, 0.42]) {
-      for (const z of [-0.28, 0.28]) {
-        const leg = new THREE.Mesh(legGeometry, dark);
-        leg.position.set(x, 0.28, z);
-        leg.castShadow = true;
-        animal.add(leg);
-        legs.push(leg);
-      }
-    }
-
-    if (type === 'serigala') {
-      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.75, 8), fur);
-      tail.position.set(-0.82, 0.75, 0);
-      tail.rotation.z = -Math.PI / 2.8;
-      tail.castShadow = true;
-      animal.add(tail);
-    } else {
-      const tuskGeometry = new THREE.ConeGeometry(0.07, 0.32, 8);
-      for (const side of [-1, 1]) {
-        const tusk = new THREE.Mesh(tuskGeometry, dark);
-        tusk.position.set(0.92, 0.56, side * 0.22);
-        tusk.rotation.z = -Math.PI / 2.5;
-        animal.add(tusk);
-      }
-    }
-
-  animal.userData = { type, legs };
-  return animal;
-}
-
-export function WorldScene({
-  collectedResources,
-  remotePlayers,
-  currentPlayerId,
-  farmPlots,
-  weaponDamage,
-  armorDefense,
-  onCollect,
-  onMove,
-  onFarmPlot,
-  onDamage,
-  onDefeat,
-}: WorldSceneProps) {
+export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function WorldScene(
+  {
+    currentPlayerId,
+    currentPlayerName,
+    currentEra,
+    hasFireTech,
+    localAppearance,
+    localHomeTier,
+    localHomePos,
+    speedMultiplier,
+    remotePlayers,
+    farmPlots,
+    weaponDamage,
+    armorDefense,
+    timeMode,
+    onCollect,
+    onMove,
+    onFarmPlot,
+    onDamage,
+    onDefeat,
+    onSelectRemotePlayer,
+    onHudUpdate,
+  },
+  ref,
+) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const collectedResourcesRef = useRef(collectedResources);
+  const [contextLost, setContextLost] = useState(false);
+  const [projectedTags, setProjectedTags] = useState<FloatingTag[]>([]);
+  const [projectedPopups, setProjectedPopups] = useState<Array<{ id: string; x: number; y: number; text: string; color: string; opacity: number }>>([]);
+
+  // Mutable refs so React UI updates never tear down WebGL
+  const eraRef = useRef(currentEra);
+  const hasFireRef = useRef(hasFireTech);
+  const appearanceRef = useRef(localAppearance);
+  const localHomeTierRef = useRef(localHomeTier);
+  const localHomePosRef = useRef(localHomePos);
+  const speedMultiplierRef = useRef(speedMultiplier);
   const remotePlayersRef = useRef(remotePlayers);
   const farmPlotsRef = useRef(farmPlots);
   const weaponDamageRef = useRef(weaponDamage);
   const armorDefenseRef = useRef(armorDefense);
+  const timeModeRef = useRef(timeMode);
   const onCollectRef = useRef(onCollect);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
   const onDamageRef = useRef(onDamage);
   const onDefeatRef = useRef(onDefeat);
+  const onSelectRemoteRef = useRef(onSelectRemotePlayer);
+  const onHudUpdateRef = useRef(onHudUpdate);
 
-  useEffect(() => { collectedResourcesRef.current = collectedResources; }, [collectedResources]);
+  useEffect(() => { eraRef.current = currentEra; }, [currentEra]);
+  useEffect(() => { hasFireRef.current = hasFireTech; }, [hasFireTech]);
+  useEffect(() => { appearanceRef.current = localAppearance; }, [localAppearance]);
+  useEffect(() => { localHomeTierRef.current = localHomeTier; }, [localHomeTier]);
+  useEffect(() => { localHomePosRef.current = localHomePos; }, [localHomePos]);
+  useEffect(() => { speedMultiplierRef.current = speedMultiplier; }, [speedMultiplier]);
   useEffect(() => { remotePlayersRef.current = remotePlayers; }, [remotePlayers]);
   useEffect(() => { farmPlotsRef.current = farmPlots; }, [farmPlots]);
   useEffect(() => { weaponDamageRef.current = weaponDamage; }, [weaponDamage]);
   useEffect(() => { armorDefenseRef.current = armorDefense; }, [armorDefense]);
+  useEffect(() => { timeModeRef.current = timeMode; }, [timeMode]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
   useEffect(() => { onDamageRef.current = onDamage; }, [onDamage]);
   useEffect(() => { onDefeatRef.current = onDefeat; }, [onDefeat]);
+  useEffect(() => { onSelectRemoteRef.current = onSelectRemotePlayer; }, [onSelectRemotePlayer]);
+  useEffect(() => { onHudUpdateRef.current = onHudUpdate; }, [onHudUpdate]);
+
+  const actionsRef = useRef<WorldSceneHandle>({
+    gatherNearest: () => {},
+    attackNearest: () => {},
+    moveToHome: () => {},
+  });
+
+  useImperativeHandle(ref, () => ({
+    gatherNearest: () => actionsRef.current.gatherNearest(),
+    attackNearest: () => actionsRef.current.attackNearest(),
+    moveToHome: (pos) => actionsRef.current.moveToHome(pos),
+  }));
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
 
+    const isSoftwareGl = (() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      if (!gl) return true;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+      const gpu = String(gl.getParameter(param));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    })();
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x07110f);
-    scene.fog = new THREE.FogExp2(0x07110f, 0.032);
+    scene.background = new THREE.Color(0x060a0e);
+    scene.fog = new THREE.FogExp2(0x060a0e, 0.04);
 
-    const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 100);
-    camera.position.set(9, 8, 11);
+    const camera = new THREE.PerspectiveCamera(48, 1, 0.2, 220);
+    camera.position.set(11, 11, 13);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
+    renderer.toneMappingExposure = 1.08;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
 
-    const hemisphere = new THREE.HemisphereLight(0x314c46, 0x07110f, 0.45);
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => {
+      setContextLost(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    // Mandatory studio environment map for metallic & glass PBR surfaces
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmremGenerator.dispose();
+
+    // 3-point outdoor Earth lighting rig
+    const hemisphere = new THREE.HemisphereLight(0x9bd2f5, 0x263f28, 0.7);
     scene.add(hemisphere);
-    const sun = new THREE.DirectionalLight(0xffd8a3, 0.25);
-    sun.position.set(-8, 14, 6);
-    sun.castShadow = true;
+
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.5);
+    sun.position.set(28, 42, 22);
+    sun.castShadow = !isSoftwareGl;
     sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.left = -18;
-    sun.shadow.camera.right = 18;
-    sun.shadow.camera.top = 18;
-    sun.shadow.camera.bottom = -18;
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 110;
+    sun.shadow.camera.left = -36;
+    sun.shadow.camera.right = 36;
+    sun.shadow.camera.top = 36;
+    sun.shadow.camera.bottom = -36;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.02;
     scene.add(sun);
 
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(24, 96),
-      new THREE.MeshStandardMaterial({ color: 0x183126, roughness: 0.95 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.35);
+    rimLight.position.set(-24, 18, -28);
+    scene.add(rimLight);
 
-    const path = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 3.1, 64),
-      new THREE.MeshStandardMaterial({ color: 0x5a4c39, roughness: 1 }),
-    );
-    path.rotation.x = -Math.PI / 2;
-    path.position.y = 0.015;
-    scene.add(path);
+    // Vast Earth Terrain (160x160 with vertex colors & procedural grass texture)
+    const grassTexture = createGrassTexture();
+    grassTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    const terrainObjects = new THREE.Group();
-    const rockMaterial = new THREE.MeshStandardMaterial({ color: 0x55645f, roughness: 0.96 });
-    for (let i = 0; i < 34; i += 1) {
-      const angle = (i / 34) * Math.PI * 2 + (i % 4) * 0.13;
-      const radius = 8 + (i % 7) * 2.1;
-      const x = Math.cos(angle) * radius;
-      const z = Math.sin(angle) * radius;
-      if (i % 3 === 0) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.55 + (i % 5) * 0.16, 1), rockMaterial);
-        rock.position.set(x, 0.5, z);
-        rock.scale.set(1.15, 0.68, 0.88);
-        rock.rotation.set(i * 0.17, i * 0.31, i * 0.11);
-        rock.castShadow = true;
-        terrainObjects.add(rock);
+    const terrainGeo = new THREE.PlaneGeometry(164, 164, 110, 110);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const posAttr = terrainGeo.attributes.position;
+    const colors = new Float32Array(posAttr.count * 3);
+
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const vx = posAttr.getX(i);
+      const vz = posAttr.getZ(i);
+      const vy = groundHeightAt(vx, vz);
+      posAttr.setY(i, vy);
+
+      const rz = riverCenterZ(vx);
+      const rDist = Math.abs(vz - rz);
+      if (rDist < 5.2) {
+        // Sandy/clay riverbank
+        _colorA.setHex(0xb8a378);
+      } else if (vy > 2.8) {
+        // Rocky highland granite
+        _colorA.setHex(0x6b706b);
+      } else if (vy > 1.2) {
+        // Forest olive green
+        _colorA.setHex(0x47733c);
       } else {
-        const tree = createTree((i % 8) / 8);
-        tree.position.set(x, 0, z);
-        tree.rotation.y = i * 0.73;
-        tree.scale.setScalar(0.85 + (i % 4) * 0.08);
-        terrainObjects.add(tree);
+        // Lush meadow green
+        _colorA.setHex(0x5b8f48);
+      }
+      colors[i * 3] = _colorA.r;
+      colors[i * 3 + 1] = _colorA.g;
+      colors[i * 3 + 2] = _colorA.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMesh = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({
+        map: grassTexture,
+        vertexColors: true,
+        roughness: 0.94,
+        metalness: 0.02,
+      }),
+    );
+    terrainMesh.receiveShadow = true;
+    scene.add(terrainMesh);
+
+    // Winding Clear Earth River + Bridge
+    const riverMat = new THREE.MeshPhysicalMaterial({
+      color: 0x26758f,
+      roughness: 0.14,
+      metalness: 0.1,
+      clearcoat: 0.85,
+      transparent: true,
+      opacity: 0.86,
+    });
+    const riverSegments: THREE.Mesh[] = [];
+    for (let rx = -76; rx <= 76; rx += 6) {
+      const rz = riverCenterZ(rx);
+      const nextZ = riverCenterZ(rx + 6);
+      const angle = Math.atan2(nextZ - rz, 6);
+      const waterSeg = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 8.2), riverMat);
+      waterSeg.rotation.x = -Math.PI / 2;
+      waterSeg.rotation.z = -angle;
+      waterSeg.position.set(rx + 3, -0.38, (rz + nextZ) * 0.5);
+      waterSeg.receiveShadow = true;
+      scene.add(waterSeg);
+      riverSegments.push(waterSeg);
+    }
+
+    // Wooden & Stone Bridge at x = 0 across river
+    const bridgeZ = riverCenterZ(0);
+    const bridgeGroup = new THREE.Group();
+    const plankMat = new THREE.MeshStandardMaterial({ color: 0x6f4b2b, roughness: 0.9 });
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.25, 11.4), plankMat);
+    bridgeDeck.position.set(0, 0.22, bridgeZ);
+    bridgeDeck.castShadow = true;
+    bridgeDeck.receiveShadow = true;
+    bridgeGroup.add(bridgeDeck);
+    for (const bx of [-2.0, 2.0]) {
+      for (let bz = -5; bz <= 5; bz += 2.5) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.35, 8), plankMat);
+        post.position.set(bx, 0.65, bridgeZ + bz);
+        post.castShadow = true;
+        bridgeGroup.add(post);
       }
     }
-    scene.add(terrainObjects);
+    scene.add(bridgeGroup);
 
-    const player = createHuman(0x25e0a1, currentPlayerId);
-    scene.add(player);
+    // Central Discovery Stone Ring (Zero-NPC natural gathering landmark)
+    const plazaRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.25, 48),
+      new THREE.MeshStandardMaterial({ color: 0x737b77, roughness: 0.92 }),
+    );
+    plazaRing.rotation.x = -Math.PI / 2;
+    plazaRing.position.set(0, groundHeightAt(0, 0) + 0.03, 0);
+    plazaRing.receiveShadow = true;
+    scene.add(plazaRing);
 
-    const animals: WildAnimal[] = [
-      { id: 'wolf-1', type: 'serigala', group: createWildAnimal('serigala'), health: 56, maxHealth: 56, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-8, 0, -7) },
-      { id: 'boar-1', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 74, maxHealth: 74, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(8, 0, 6) },
-      { id: 'wolf-2', type: 'serigala', group: createWildAnimal('serigala'), health: 56, maxHealth: 56, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(7, 0, -9) },
+    // Natural Earth Flora: Trees across biomes (avoiding river & settlement core)
+    const floraGroup = new THREE.Group();
+    const treePlacements: Array<{ x: number; z: number; kind: number }> = [];
+    for (let i = 0; i < 115; i += 1) {
+      const angle = i * 2.39996; // Golden angle distribution
+      const radius = 14 + Math.sqrt(i / 115) * 58;
+      const tx = Math.cos(angle) * radius;
+      const tz = Math.sin(angle) * radius;
+      if (isInRiver(tx, tz) || Math.hypot(tx, tz) < 13) continue;
+      if (Math.abs(tx) < 7 && Math.abs(tz - 2) < 9) continue; // Keep farm & bridge clear
+      treePlacements.push({ x: tx, z: tz, kind: i });
+    }
+
+    treePlacements.forEach(({ x, z, kind }) => {
+      const y = groundHeightAt(x, z);
+      let tree: THREE.Group;
+      if (y > 2.0 || Math.hypot(x, z) > 54) {
+        tree = createPineTree(kind);
+      } else if (Math.abs(z - riverCenterZ(x)) < 11) {
+        tree = createPalmTree(kind);
+      } else {
+        tree = createBroadleafTree(kind);
+      }
+      tree.position.set(x, y - 0.05, z);
+      tree.rotation.y = kind * 0.9;
+      tree.scale.setScalar(0.85 + (kind % 5) * 0.1);
+      floraGroup.add(tree);
+    });
+    scene.add(floraGroup);
+
+    // Instanced Wild Grass Tufts & Ferns (Performance: 1 draw call for hundreds of plants!)
+    const grassBladeGeo = new THREE.ConeGeometry(0.14, 0.72, 4);
+    grassBladeGeo.translate(0, 0.36, 0);
+    const grassBladeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+    const grassCount = 460;
+    const grassInstances = new THREE.InstancedMesh(grassBladeGeo, grassBladeMat, grassCount);
+    let placedGrass = 0;
+    for (let i = 0; i < 700 && placedGrass < grassCount; i += 1) {
+      const a = i * 1.91;
+      const r = 4 + ((i * 17) % 62);
+      const gx = Math.cos(a) * r;
+      const gz = Math.sin(a) * r;
+      if (isInRiver(gx, gz)) continue;
+      const gy = groundHeightAt(gx, gz);
+      if (gy > 3.2) continue;
+      _dummy.position.set(gx, gy, gz);
+      _dummy.rotation.set((i % 3 - 1) * 0.12, a, (i % 2 - 0.5) * 0.1);
+      _dummy.scale.setScalar(0.75 + (i % 5) * 0.18);
+      _dummy.updateMatrix();
+      grassInstances.setMatrixAt(placedGrass, _dummy.matrix);
+      _colorA.setHex(i % 4 === 0 ? 0x5da449 : i % 3 === 0 ? 0x45853d : 0x6ea84b);
+      grassInstances.setColorAt(placedGrass, _colorA);
+      placedGrass += 1;
+    }
+    grassInstances.count = placedGrass;
+    grassInstances.instanceMatrix.needsUpdate = true;
+    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
+    grassInstances.computeBoundingSphere();
+    scene.add(grassInstances);
+
+    // Natural Mountain Boulders
+    const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
+    const boulderMat = new THREE.MeshStandardMaterial({ color: 0x676f6c, roughness: 0.94 });
+    const boulderInstances = new THREE.InstancedMesh(boulderGeo, boulderMat, 36);
+    for (let i = 0; i < 36; i += 1) {
+      const a = i * 2.13;
+      const r = 24 + (i % 6) * 7.5;
+      const bx = Math.cos(a) * r;
+      const bz = Math.sin(a) * r;
+      const by = groundHeightAt(bx, bz);
+      _dummy.position.set(bx, by + 0.35, bz);
+      _dummy.rotation.set(i * 0.4, i * 0.7, i * 0.2);
+      _dummy.scale.set(1.1 + (i % 3) * 0.45, 0.75 + (i % 2) * 0.3, 0.95 + (i % 4) * 0.35);
+      _dummy.updateMatrix();
+      boulderInstances.setMatrixAt(i, _dummy.matrix);
+    }
+    boulderInstances.instanceMatrix.needsUpdate = true;
+    boulderInstances.computeBoundingSphere();
+    boulderInstances.castShadow = true;
+    boulderInstances.receiveShadow = true;
+    scene.add(boulderInstances);
+
+    // Local Player Avatar (dynamically rebuilt when gear/era/vehicle/torch changes)
+    let playerKey = '';
+    let playerGroup = createPlayerAvatar(appearanceRef.current);
+    playerGroup.position.set(0, groundHeightAt(0, 0), 0);
+    scene.add(playerGroup);
+
+    // Personal Torch / Awareness Light
+    const playerLight = new THREE.PointLight(0xff9f45, 3.2, 24, 1.6);
+    playerLight.position.set(0, 2.5, 0);
+    scene.add(playerLight);
+
+    // Click-to-Move Ground Ring Target Indicator
+    const moveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.62, 24),
+      new THREE.MeshBasicMaterial({ color: 0x25e0a1, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    );
+    moveRing.rotation.x = -Math.PI / 2;
+    moveRing.visible = false;
+    scene.add(moveRing);
+
+    // Resource Nodes scattered logically across Earth biomes
+    const nodeSpecs: Array<{ type: ResourceType; x: number; z: number }> = [
+      // Starter ring around origin (accessible in Era Kegelapan!)
+      { type: 'kayu', x: -5.5, z: -4.2 },
+      { type: 'kayu', x: 6.2, z: -3.5 },
+      { type: 'batu', x: 4.8, z: 4.2 },
+      { type: 'batu', x: -6.4, z: 3.4 },
+      { type: 'serat', x: -3.5, z: -7.5 },
+      { type: 'serat', x: 3.2, z: -8.2 },
+      // Forest Zone (West & South)
+      { type: 'kayu', x: -18, z: -6 },
+      { type: 'kayu', x: -24, z: 8 },
+      { type: 'kayu', x: -16, z: 28 },
+      { type: 'serat', x: -21, z: -15 },
+      { type: 'serat', x: -28, z: 3 },
+      { type: 'bibit', x: -12, z: 8 },
+      { type: 'bibit', x: -19, z: 32 },
+      { type: 'bibit', x: 14, z: 30 },
+      // Riverbank (Clay & Silica Sand)
+      { type: 'tanah_liat', x: -9, z: riverCenterZ(-9) - 5.2 },
+      { type: 'tanah_liat', x: 11, z: riverCenterZ(11) - 5.0 },
+      { type: 'tanah_liat', x: -20, z: riverCenterZ(-20) + 5.2 },
+      { type: 'pasir_silika', x: 18, z: riverCenterZ(18) + 5.2 },
+      { type: 'pasir_silika', x: -15, z: riverCenterZ(-15) - 5.2 },
+      { type: 'pasir_silika', x: 27, z: riverCenterZ(27) - 5.0 },
+      // Rocky Highlands & Mineral Veins (North & East)
+      { type: 'batu', x: 18, z: -12 },
+      { type: 'batu', x: 25, z: -22 },
+      { type: 'bijih_besi', x: 14, z: -14 },
+      { type: 'bijih_besi', x: 24, z: -16 },
+      { type: 'bijih_besi', x: 32, z: -24 },
+      { type: 'bijih_besi', x: -14, z: -24 },
+      { type: 'bijih_tembaga', x: 20, z: -28 },
+      { type: 'bijih_tembaga', x: 29, z: -10 },
+      { type: 'bijih_tembaga', x: -24, z: -22 },
+      { type: 'batu_bara', x: 26, z: -29 },
+      { type: 'batu_bara', x: 16, z: -26 },
+      { type: 'batu_bara', x: 35, z: -14 },
+      { type: 'kuarsa', x: 38, z: -28 },
+      { type: 'kuarsa', x: 34, z: -36 },
+      { type: 'bijih_emas', x: 42, z: -32 },
+      { type: 'bijih_emas', x: -32, z: -30 },
     ];
-    animals.forEach((animal) => {
-      animal.group.position.copy(animal.home);
-      animal.group.rotation.y = animal.home.x > 0 ? -Math.PI / 2 : Math.PI / 2;
-      scene.add(animal.group);
+
+    const resourceNodes: ResourceNode[] = nodeSpecs.map((spec, idx) => {
+      const group = createResourceNodeModel(spec.type);
+      const y = groundHeightAt(spec.x, spec.z);
+      group.position.set(spec.x, y, spec.z);
+      group.userData.nodeIndex = idx;
+      scene.add(group);
+      return {
+        id: `${spec.type}-${idx}`,
+        type: spec.type,
+        position: new THREE.Vector3(spec.x, y, spec.z),
+        collected: false,
+        respawnAt: 0,
+        group,
+      };
     });
 
-    const remoteGroups = new Map<string, THREE.Group>();
-    const resourceNodes: ResourceNode[] = [
-      { id: 'kayu-1', type: 'kayu', position: new THREE.Vector3(-5, 0, -4), collected: false },
-      { id: 'batu-1', type: 'batu', position: new THREE.Vector3(4, 0, -5), collected: false },
-      { id: 'serat-1', type: 'serat', position: new THREE.Vector3(-6, 0, 3), collected: false },
-      { id: 'kayu-2', type: 'kayu', position: new THREE.Vector3(6, 0, 2), collected: false },
-      { id: 'batu-2', type: 'batu', position: new THREE.Vector3(1, 0, 7), collected: false },
-      { id: 'serat-2', type: 'serat', position: new THREE.Vector3(-2, 0, -8), collected: false },
-      { id: 'bijih-1', type: 'bijih_besi', position: new THREE.Vector3(-10, 0, -2), collected: false },
-      { id: 'batu-bara-1', type: 'batu_bara', position: new THREE.Vector3(10, 0, -1), collected: false },
-      { id: 'kristal-1', type: 'kristal', position: new THREE.Vector3(9, 0, 10), collected: false },
-    ];
-
-    const resourceMeshes: THREE.Mesh[] = [];
-    const nodeByMesh = new Map<THREE.Mesh, ResourceNode>();
-    resourceNodes.forEach((node) => {
-      const geometry = node.type === 'kayu'
-        ? new THREE.CylinderGeometry(0.22, 0.32, 1.25, 8)
-        : node.type === 'batu'
-          ? new THREE.DodecahedronGeometry(0.55, 1)
-            : node.type === 'bijih_besi'
-              ? new THREE.DodecahedronGeometry(0.58, 1)
-              : node.type === 'batu_bara'
-                ? new THREE.DodecahedronGeometry(0.48, 0)
-                : new THREE.OctahedronGeometry(0.55, 1);
-      const mesh = new THREE.Mesh(
-        geometry,
-        new THREE.MeshStandardMaterial({ color: RESOURCE_COLORS[node.type], roughness: 0.85 }),
-      );
-      mesh.position.copy(node.position).add(new THREE.Vector3(0, 0.65, 0));
-      mesh.castShadow = true;
-      mesh.userData.resourceName = RESOURCE_NAMES[node.type];
-      scene.add(mesh);
-      resourceMeshes.push(mesh);
-      nodeByMesh.set(mesh, node);
-    });
-
+    // Farm Plots near settlement
     const farmPlotMeshes = new Map<string, THREE.Mesh>();
-    const farmPositions = [
-      new THREE.Vector3(-2.8, 0.03, 1.3),
-      new THREE.Vector3(-1.2, 0.03, 1.3),
-      new THREE.Vector3(0.4, 0.03, 1.3),
-      new THREE.Vector3(2.0, 0.03, 1.3),
+    const farmCoords = [
+      { x: -3.2, z: 5.5 },
+      { x: -1.1, z: 5.5 },
+      { x: 1.1, z: 5.5 },
+      { x: 3.2, z: 5.5 },
     ];
-    farmPlotsRef.current.forEach((plot, index) => {
+    farmPlotsRef.current.forEach((plot, idx) => {
+      const c = farmCoords[idx] || farmCoords[0];
+      const y = groundHeightAt(c.x, c.z);
       const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(1.25, 0.12, 1.25),
-        new THREE.MeshStandardMaterial({ color: 0x6f4b2d, roughness: 1 }),
+        new THREE.BoxGeometry(1.65, 0.18, 1.65),
+        new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.96 }),
       );
-      mesh.position.copy(farmPositions[index] || farmPositions[0]);
+      mesh.position.set(c.x, y + 0.06, c.z);
       mesh.receiveShadow = true;
       mesh.userData.plotId = plot.id;
-      mesh.userData.crops = Array.from({ length: 5 }, (_, cropIndex) => {
-        const crop = createPlant(cropIndex / 5);
-        crop.position.set(
-          mesh.position.x + ((cropIndex % 3) - 1) * 0.34,
-          0.08,
-          mesh.position.z + (cropIndex < 3 ? -0.28 : 0.28),
-        );
-        crop.visible = false;
-        scene.add(crop);
-        return crop;
-      });
+
+      const stalks: THREE.Mesh[] = [];
+      const stalkMat = new THREE.MeshStandardMaterial({ color: 0x5ea847, roughness: 0.85 });
+      for (let s = 0; s < 6; s += 1) {
+        const stalk = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.72, 5), stalkMat);
+        stalk.position.set(c.x + ((s % 3) - 1) * 0.42, y + 0.42, c.z + (s < 3 ? -0.35 : 0.35));
+        stalk.visible = false;
+        stalk.castShadow = true;
+        scene.add(stalk);
+        stalks.push(stalk);
+      }
+      mesh.userData.stalks = stalks;
       scene.add(mesh);
       farmPlotMeshes.set(plot.id, mesh);
     });
 
+    // Wildlife across forests & plains
+    const animals: WildAnimal[] = [
+      { id: 'wolf-1', type: 'serigala', group: createWildAnimal('serigala'), health: 58, maxHealth: 58, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-19, 0, -12) },
+      { id: 'boar-1', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 80, maxHealth: 80, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-22, 0, 26) },
+      { id: 'wolf-2', type: 'serigala', group: createWildAnimal('serigala'), health: 58, maxHealth: 58, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(24, 0, -18) },
+      { id: 'boar-2', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 80, maxHealth: 80, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(16, 0, 32) },
+    ];
+    animals.forEach((animal) => {
+      animal.home.y = groundHeightAt(animal.home.x, animal.home.z);
+      animal.group.position.copy(animal.home);
+      scene.add(animal.group);
+    });
+
+    // Remote Players & Player Houses maps
+    const remoteAvatars = new Map<string, { group: THREE.Group; key: string; target: THREE.Vector3 }>();
+    const houseMeshes = new Map<string, { group: THREE.Group; tier: number; x: number; z: number; ownerName: string }>();
+
+    const popups: FloatingPopup[] = [];
+    const spawnPopup = (pos: THREE.Vector3, text: string, color: string) => {
+      popups.push({
+        id: `${Date.now()}-${Math.random()}`,
+        worldPos: pos.clone().add(new THREE.Vector3(0, 2.5, 0)),
+        text,
+        color,
+        createdAt: performance.now(),
+      });
+    };
+
+    // Interaction & Camera Controls (Ragnarok-style orbit + zoom + click-to-move + WASD)
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const target = new THREE.Vector3();
+    const moveTarget = new THREE.Vector3();
     let pendingNode: ResourceNode | null = null;
     let pendingPlotId: string | null = null;
     let pendingAnimal: WildAnimal | null = null;
-    let isMoving = false;
+    let isClickMoving = false;
+    let swingTimer = 0;
     let lastMoveSent = 0;
+
+    let cameraYaw = 0.65;
+    let cameraPitch = 0.68;
+    let cameraDist = 15.5;
+    let isOrbiting = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    const keys: Record<string, boolean> = {};
+    const onKeyDown = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      keys[event.code] = true;
+      if (event.code === 'Space') {
+        event.preventDefault();
+        actionsRef.current.gatherNearest();
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      keys[event.code] = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     const setPointer = (event: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -486,58 +654,179 @@ export function WorldScene({
     };
 
     const handlePointerDown = (event: PointerEvent) => {
-      setPointer(event);
-      raycaster.setFromCamera(pointer, camera);
-      const resourceHit = raycaster.intersectObjects(resourceMeshes, false)[0];
-      if (resourceHit) {
-        const node = nodeByMesh.get(resourceHit.object as THREE.Mesh);
-        if (!node || node.collected) return;
-        pendingNode = node;
-        pendingPlotId = null;
-        pendingAnimal = null;
-        target.copy(node.position);
-        isMoving = true;
+      if (event.button === 2) {
+        isOrbiting = true;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
         return;
       }
+      setPointer(event);
+      raycaster.setFromCamera(pointer, camera);
 
+      // 1. Check Remote Players
+      const remoteEntries = Array.from(remoteAvatars.entries());
+      for (const [personalId, entry] of remoteEntries) {
+        if (raycaster.intersectObject(entry.group, true).length > 0) {
+          const found = remotePlayersRef.current.find((p) => p.personalId === personalId);
+          if (found) onSelectRemoteRef.current?.(found);
+          return;
+        }
+      }
+
+      // 2. Check Resource Nodes
+      const activeNodes = resourceNodes.filter((n) => !n.collected);
+      const nodeHit = raycaster.intersectObjects(activeNodes.map((n) => n.group), true)[0];
+      if (nodeHit) {
+        let obj: THREE.Object3D | null = nodeHit.object;
+        while (obj && obj.userData.nodeIndex === undefined) obj = obj.parent;
+        const node = obj ? resourceNodes[obj.userData.nodeIndex as number] : null;
+        if (node && !node.collected) {
+          pendingNode = node;
+          pendingPlotId = null;
+          pendingAnimal = null;
+          moveTarget.copy(node.position);
+          isClickMoving = true;
+          moveRing.position.set(node.position.x, node.position.y + 0.08, node.position.z);
+          moveRing.visible = true;
+          return;
+        }
+      }
+
+      // 3. Check Farm Plots
       const plotHit = raycaster.intersectObjects(Array.from(farmPlotMeshes.values()), false)[0];
       if (plotHit) {
         pendingNode = null;
         pendingPlotId = String(plotHit.object.userData.plotId);
         pendingAnimal = null;
-        target.copy(plotHit.object.position);
-        isMoving = true;
+        moveTarget.copy(plotHit.object.position);
+        isClickMoving = true;
+        moveRing.position.set(moveTarget.x, moveTarget.y + 0.14, moveTarget.z);
+        moveRing.visible = true;
         return;
       }
 
-      const groundHit = raycaster.intersectObject(ground, false)[0];
+      // 4. Check Wild Animals
+      const aliveAnimals = animals.filter((a) => a.health > 0);
+      const animalHit = raycaster.intersectObjects(aliveAnimals.map((a) => a.group), true)[0];
+      if (animalHit) {
+        const animal = aliveAnimals.find(
+          (a) => animalHit.object === a.group || animalHit.object.parent === a.group,
+        );
+        if (animal) {
+          pendingNode = null;
+          pendingPlotId = null;
+          pendingAnimal = animal;
+          moveTarget.copy(animal.group.position);
+          isClickMoving = true;
+          moveRing.position.set(moveTarget.x, moveTarget.y + 0.08, moveTarget.z);
+          moveRing.visible = true;
+          return;
+        }
+      }
+
+      // 5. Click Terrain to Walk
+      const groundHit = raycaster.intersectObject(terrainMesh, false)[0];
       if (groundHit) {
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
-        target.copy(groundHit.point);
-        target.y = 0;
-        isMoving = true;
-      }
-
-      const animalHit = raycaster.intersectObjects(animals.map((animal) => animal.group), true)[0];
-      if (animalHit) {
-        const animal = animals.find((item) => item.group === animalHit.object.parent || item.group === animalHit.object.parent?.parent);
-        if (!animal || animal.health <= 0) return;
-        pendingNode = null;
-        pendingPlotId = null;
-        pendingAnimal = animal;
-        target.copy(animal.group.position);
-        isMoving = true;
+        moveTarget.set(
+          THREE.MathUtils.clamp(groundHit.point.x, -70, 70),
+          groundHit.point.y,
+          THREE.MathUtils.clamp(groundHit.point.z, -70, 70),
+        );
+        isClickMoving = true;
+        moveRing.position.set(moveTarget.x, moveTarget.y + 0.08, moveTarget.z);
+        moveRing.visible = true;
       }
     };
 
+    const handlePointerMove = (event: PointerEvent) => {
+      if (!isOrbiting) return;
+      const dx = event.clientX - lastPointerX;
+      const dy = event.clientY - lastPointerY;
+      lastPointerX = event.clientX;
+      lastPointerY = event.clientY;
+      cameraYaw -= dx * 0.008;
+      cameraPitch = THREE.MathUtils.clamp(cameraPitch + dy * 0.006, 0.35, 1.18);
+    };
+
+    const handlePointerUp = () => {
+      isOrbiting = false;
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      cameraDist = THREE.MathUtils.clamp(cameraDist + event.deltaY * 0.012, 8.5, 28);
+    };
+
+    const handleContextMenu = (event: MouseEvent) => event.preventDefault();
+
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    renderer.domElement.addEventListener('wheel', handleWheel, { passive: false });
+    renderer.domElement.addEventListener('contextmenu', handleContextMenu);
+
+    // Expose hotbar actions to React HUD
+    actionsRef.current = {
+      gatherNearest: () => {
+        let bestNode: ResourceNode | null = null;
+        let bestDist = Infinity;
+        for (const node of resourceNodes) {
+          if (node.collected) continue;
+          const d = node.position.distanceTo(playerGroup.position);
+          if (d < bestDist) {
+            bestDist = d;
+            bestNode = node;
+          }
+        }
+        if (bestNode) {
+          pendingNode = bestNode;
+          pendingPlotId = null;
+          pendingAnimal = null;
+          moveTarget.copy(bestNode.position);
+          isClickMoving = true;
+          moveRing.position.set(bestNode.position.x, bestNode.position.y + 0.08, bestNode.position.z);
+          moveRing.visible = true;
+        }
+      },
+      attackNearest: () => {
+        let bestAnimal: WildAnimal | null = null;
+        let bestDist = Infinity;
+        for (const animal of animals) {
+          if (animal.health <= 0) continue;
+          const d = animal.group.position.distanceTo(playerGroup.position);
+          if (d < bestDist) {
+            bestDist = d;
+            bestAnimal = animal;
+          }
+        }
+        if (bestAnimal) {
+          pendingNode = null;
+          pendingPlotId = null;
+          pendingAnimal = bestAnimal;
+          moveTarget.copy(bestAnimal.group.position);
+          isClickMoving = true;
+        }
+      },
+      moveToHome: (homePos) => {
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        const hy = groundHeightAt(homePos.x, homePos.z);
+        playerGroup.position.set(homePos.x, hy, homePos.z + 3.2);
+        isClickMoving = false;
+        moveRing.visible = false;
+        onMoveRef.current(playerGroup.position.x, playerGroup.position.z);
+        spawnPopup(playerGroup.position, 'Pulang ke Rumah', '#25e0a1');
+      },
+    };
 
     const resize = () => {
       const width = mount.clientWidth;
-      const height = mount.clientHeight;
-      camera.aspect = width / Math.max(height, 1);
+      const height = Math.max(mount.clientHeight, 1);
+      camera.aspect = width / height;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
     };
@@ -545,38 +834,267 @@ export function WorldScene({
     resizeObserver.observe(mount);
     resize();
 
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+
     const clock = new THREE.Clock();
-    let animationFrame = 0;
+    let frameId = 0;
+    let lastOverlayPush = 0;
+    let disposed = false;
+
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) return;
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    };
+
+    const syncHouse = (ownerId: string, ownerName: string, tier: number, pos: { x: number; z: number } | null) => {
+      const existing = houseMeshes.get(ownerId);
+      if (!pos || tier <= 0) {
+        if (existing) {
+          scene.remove(existing.group);
+          houseMeshes.delete(ownerId);
+        }
+        return;
+      }
+      if (!existing || existing.tier !== tier || Math.abs(existing.x - pos.x) > 0.1 || Math.abs(existing.z - pos.z) > 0.1) {
+        if (existing) scene.remove(existing.group);
+        const mesh = createPlayerHouse(tier);
+        mesh.position.set(pos.x, groundHeightAt(pos.x, pos.z), pos.z);
+        scene.add(mesh);
+        houseMeshes.set(ownerId, { group: mesh, tier, x: pos.x, z: pos.z, ownerName });
+      }
+    };
+
     const animate = () => {
+      if (disposed) return;
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
-      const lightProgress = Math.min(1, collectedResourcesRef.current / 6);
-      const background = new THREE.Color(0x07110f).lerp(new THREE.Color(0x7ea99a), lightProgress * 0.55);
-      scene.background = background;
-      scene.fog?.color.copy(background);
-      hemisphere.intensity = 0.45 + lightProgress * 1.2;
-      sun.intensity = 0.25 + lightProgress * 1.35;
+      const nowMs = performance.now();
 
-      resourceMeshes.forEach((mesh, index) => {
-        const node = nodeByMesh.get(mesh);
-        if (!node || node.collected) return;
-        mesh.position.y = 0.65 + Math.sin(elapsed * 2 + index) * 0.12;
-        mesh.rotation.y += delta * 0.7;
+      // Rebuild local avatar if equipment/era/vehicle/torch changed
+      const ap = appearanceRef.current;
+      const nextKey = `${ap.era}|${ap.equippedWeapon}|${ap.equippedArmor}|${ap.equippedTool}|${ap.activeVehicle || ''}|${ap.torchLit}`;
+      if (nextKey !== playerKey) {
+        const savedPos = playerGroup.position.clone();
+        const savedRot = playerGroup.rotation.y;
+        scene.remove(playerGroup);
+        playerGroup = createPlayerAvatar(ap);
+        playerGroup.position.copy(savedPos);
+        playerGroup.rotation.y = savedRot;
+        scene.add(playerGroup);
+        playerKey = nextKey;
+      }
+
+      // Sync local & remote player houses in 3D
+      syncHouse(currentPlayerId, currentPlayerName, localHomeTierRef.current, localHomePosRef.current);
+
+      // Update Lighting based on Player's Era of Darkness vs Fire Discovery / TimeMode
+      const mode = timeModeRef.current;
+      const inDarkness = eraRef.current === 'kegelapan' && !hasFireRef.current && mode === 'auto';
+      const isNight = inDarkness || mode === 'night';
+      const isDusk = mode === 'dusk';
+
+      if (isNight) {
+        _colorA.setHex(0x05090e);
+        _colorB.setHex(0x162230);
+        hemisphere.color.setHex(0x283a4d);
+        hemisphere.groundColor.setHex(0x09110d);
+        hemisphere.intensity = ap.torchLit ? 0.45 : 0.24;
+        sun.color.setHex(0x7aa2d4);
+        sun.intensity = 0.22;
+        (scene.fog as THREE.FogExp2).density = ap.torchLit ? 0.028 : 0.048;
+      } else if (isDusk) {
+        _colorA.setHex(0x3b2c35);
+        hemisphere.color.setHex(0xfdba74);
+        hemisphere.groundColor.setHex(0x1f2d22);
+        hemisphere.intensity = 0.65;
+        sun.color.setHex(0xfb923c);
+        sun.intensity = 1.1;
+        (scene.fog as THREE.FogExp2).density = 0.015;
+      } else {
+        _colorA.setHex(0x8bc3df);
+        hemisphere.color.setHex(0xbae6fd);
+        hemisphere.groundColor.setHex(0x2f4d2d);
+        hemisphere.intensity = 0.85;
+        sun.color.setHex(0xfff4dc);
+        sun.intensity = 1.65;
+        (scene.fog as THREE.FogExp2).density = 0.0085;
+      }
+      scene.background = _colorA.clone();
+      scene.fog?.color.copy(_colorA);
+
+      playerLight.position.set(playerGroup.position.x, playerGroup.position.y + 2.4, playerGroup.position.z);
+      if (ap.torchLit) {
+        playerLight.intensity = 3.8 + Math.sin(elapsed * 14) * 0.45;
+        playerLight.distance = 26;
+        playerLight.color.setHex(0xff9f45);
+      } else if (isNight) {
+        playerLight.intensity = 1.15;
+        playerLight.distance = 11;
+        playerLight.color.setHex(0x88b4cc);
+      } else {
+        playerLight.intensity = 0;
+      }
+
+      // Camera rotation via Q/E
+      if (keys.KeyQ) cameraYaw += delta * 1.8;
+      if (keys.KeyE) cameraYaw -= delta * 1.8;
+
+      // WASD / Arrow movement
+      let moveX = 0;
+      let moveZ = 0;
+      const forwardX = -Math.sin(cameraYaw);
+      const forwardZ = -Math.cos(cameraYaw);
+      const rightX = Math.cos(cameraYaw);
+      const rightZ = -Math.sin(cameraYaw);
+
+      if (keys.KeyW || keys.ArrowUp) { moveX += forwardX; moveZ += forwardZ; }
+      if (keys.KeyS || keys.ArrowDown) { moveX -= forwardX; moveZ -= forwardZ; }
+      if (keys.KeyD || keys.ArrowRight) { moveX += rightX; moveZ += rightZ; }
+      if (keys.KeyA || keys.ArrowLeft) { moveX -= rightX; moveZ -= rightZ; }
+
+      const moveSpeed = 4.6 * speedMultiplierRef.current;
+      let playerIsMoving = false;
+
+      if (moveX !== 0 || moveZ !== 0) {
+        isClickMoving = false;
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        moveRing.visible = false;
+        const len = Math.hypot(moveX, moveZ);
+        const nx = THREE.MathUtils.clamp(playerGroup.position.x + (moveX / len) * moveSpeed * delta, -70, 70);
+        const nz = THREE.MathUtils.clamp(playerGroup.position.z + (moveZ / len) * moveSpeed * delta, -70, 70);
+        playerGroup.position.set(nx, groundHeightAt(nx, nz), nz);
+        playerGroup.rotation.y = Math.atan2(moveX, moveZ);
+        playerIsMoving = true;
+      } else if (isClickMoving) {
+        if (pendingAnimal && pendingAnimal.health > 0) {
+          moveTarget.copy(pendingAnimal.group.position);
+        }
+        const dx = moveTarget.x - playerGroup.position.x;
+        const dz = moveTarget.z - playerGroup.position.z;
+        const dist = Math.hypot(dx, dz);
+        const arriveRadius = pendingAnimal || pendingNode || pendingPlotId ? 1.85 : 0.28;
+
+        if (dist > arriveRadius) {
+          const step = Math.min(dist, moveSpeed * delta);
+          const nx = playerGroup.position.x + (dx / dist) * step;
+          const nz = playerGroup.position.z + (dz / dist) * step;
+          playerGroup.position.set(nx, groundHeightAt(nx, nz), nz);
+          playerGroup.rotation.y = Math.atan2(dx, dz);
+          playerIsMoving = true;
+        } else {
+          isClickMoving = false;
+          moveRing.visible = false;
+          if (pendingNode && !pendingNode.collected) {
+            pendingNode.collected = true;
+            pendingNode.respawnAt = elapsed + 18;
+            pendingNode.group.visible = false;
+            swingTimer = 0.35;
+            spawnPopup(pendingNode.position, `+ ${RESOURCE_NAMES[pendingNode.type]}`, '#34d399');
+            onCollectRef.current(pendingNode.type, { x: pendingNode.position.x, z: pendingNode.position.z });
+            pendingNode = null;
+          }
+          if (pendingPlotId) {
+            swingTimer = 0.3;
+            onFarmPlotRef.current(pendingPlotId);
+            pendingPlotId = null;
+          }
+          if (pendingAnimal && pendingAnimal.health > 0) {
+            swingTimer = 0.35;
+            const dmg = weaponDamageRef.current;
+            pendingAnimal.health -= dmg;
+            spawnPopup(pendingAnimal.group.position, `-${dmg}`, '#f87171');
+            if (pendingAnimal.health <= 0) {
+              pendingAnimal.group.visible = false;
+              pendingAnimal.respawnAt = elapsed + 20;
+              spawnPopup(pendingAnimal.group.position, 'Buruan Didapat!', '#fbbf24');
+              onDefeatRef.current(pendingAnimal.type);
+            } else {
+              _vec3A.copy(pendingAnimal.group.position).sub(playerGroup.position).setY(0).normalize();
+              pendingAnimal.group.position.addScaledVector(_vec3A, 0.55);
+            }
+            pendingAnimal = null;
+          }
+        }
+      }
+
+      // Animate walking & tool swing
+      const u = playerGroup.userData;
+      if (playerIsMoving) {
+        const walk = Math.sin(elapsed * 11);
+        if (u.legLeft) u.legLeft.rotation.x = walk * 0.52;
+        if (u.legRight) u.legRight.rotation.x = -walk * 0.52;
+        if (u.armLeft) u.armLeft.rotation.x = ap.torchLit ? -0.45 : -walk * 0.35;
+        if (u.armRight && swingTimer <= 0) u.armRight.rotation.x = walk * 0.35;
+        if (elapsed - lastMoveSent > 0.14) {
+          onMoveRef.current(playerGroup.position.x, playerGroup.position.z);
+          lastMoveSent = elapsed;
+        }
+      } else {
+        if (u.legLeft) u.legLeft.rotation.x *= 0.8;
+        if (u.legRight) u.legRight.rotation.x *= 0.8;
+        if (u.armLeft) u.armLeft.rotation.x = ap.torchLit ? -0.45 : u.armLeft.rotation.x * 0.8;
+        if (u.armRight && swingTimer <= 0) u.armRight.rotation.x *= 0.8;
+      }
+
+      if (swingTimer > 0) {
+        swingTimer -= delta;
+        if (u.armRight) {
+          u.armRight.rotation.x = -Math.sin((swingTimer / 0.35) * Math.PI) * 1.45;
+        }
+      }
+
+      if (moveRing.visible) {
+        const pulse = 1 + Math.sin(elapsed * 6) * 0.12;
+        moveRing.scale.setScalar(pulse);
+      }
+
+      // Respawn resources & gentle highlight hover
+      resourceNodes.forEach((node) => {
+        if (node.collected && node.respawnAt && elapsed >= node.respawnAt) {
+          node.collected = false;
+          node.respawnAt = 0;
+          node.group.visible = true;
+        }
       });
 
+      // Update farm plots
       farmPlotMeshes.forEach((mesh) => {
         const plot = farmPlotsRef.current.find((item) => item.id === mesh.userData.plotId);
-        const material = mesh.material as THREE.MeshStandardMaterial;
-        material.color.set(plot?.stage === 'ready' ? 0x77aa48 : plot?.stage === 'watered' ? 0x4f6541 : plot?.stage === 'planted' ? 0x5d4b31 : 0x6f4b2d);
-        mesh.scale.y = plot?.stage === 'ready' ? 1.3 : 1;
-        const crops = mesh.userData.crops as THREE.Group[];
-        crops.forEach((crop, index) => {
-          crop.visible = Boolean(plot && plot.stage !== 'empty');
-          crop.scale.setScalar(plot?.stage === 'ready' ? 1.25 : plot?.stage === 'watered' ? 0.9 : 0.55);
-          crop.rotation.y = elapsed * 0.08 + index * 0.37;
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        mat.color.setHex(
+          plot?.stage === 'ready'
+            ? 0x6f9e3d
+            : plot?.stage === 'watered'
+              ? 0x425638
+              : plot?.stage === 'planted'
+                ? 0x5c462b
+                : 0x67462b,
+        );
+        const stalks = mesh.userData.stalks as THREE.Mesh[];
+        stalks.forEach((stalk, idx) => {
+          stalk.visible = Boolean(plot && plot.stage !== 'empty');
+          stalk.scale.setScalar(plot?.stage === 'ready' ? 1.35 : plot?.stage === 'watered' ? 0.9 : 0.48);
+          stalk.rotation.z = Math.sin(elapsed * 2 + idx) * 0.06;
         });
       });
 
+      // Wildlife AI
       animals.forEach((animal) => {
         if (animal.health <= 0) {
           if (animal.respawnAt && elapsed >= animal.respawnAt) {
@@ -587,132 +1105,280 @@ export function WorldScene({
           }
           return;
         }
-        const distanceToPlayer = animal.group.position.distanceTo(player.position);
-        if (distanceToPlayer < 7) {
-          const direction = player.position.clone().sub(animal.group.position);
-          direction.y = 0;
-          if (distanceToPlayer > 1.35) {
-            direction.normalize();
-            animal.group.position.addScaledVector(direction, delta * (animal.type === 'serigala' ? 1.45 : 1.05));
-            animal.group.rotation.y = Math.atan2(direction.x, direction.z);
-            animal.group.userData.legs.forEach((leg: THREE.Mesh, index: number) => {
-              leg.rotation.x = Math.sin(elapsed * 7 + index * Math.PI) * 0.42;
+        const dPlayer = animal.group.position.distanceTo(playerGroup.position);
+        if (dPlayer < 7.5) {
+          _vec3A.copy(playerGroup.position).sub(animal.group.position).setY(0);
+          if (dPlayer > 1.5) {
+            _vec3A.normalize();
+            const nx = animal.group.position.x + _vec3A.x * delta * (animal.type === 'serigala' ? 1.8 : 1.3);
+            const nz = animal.group.position.z + _vec3A.z * delta * (animal.type === 'serigala' ? 1.8 : 1.3);
+            animal.group.position.set(nx, groundHeightAt(nx, nz), nz);
+            animal.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z) - Math.PI / 2;
+            animal.group.userData.legs.forEach((leg: THREE.Mesh, idx: number) => {
+              leg.rotation.x = Math.sin(elapsed * 8 + idx * Math.PI) * 0.45;
             });
-          } else if (elapsed - animal.lastAttackAt > 1.25) {
+          } else if (elapsed - animal.lastAttackAt > 1.4) {
             animal.lastAttackAt = elapsed;
-            const incomingDamage = Math.max(4, Math.round((animal.type === 'serigala' ? 15 : 21) - armorDefenseRef.current * 0.22));
-            onDamageRef.current(incomingDamage);
+            const dmg = Math.max(3, Math.round((animal.type === 'serigala' ? 14 : 20) - armorDefenseRef.current * 0.25));
+            spawnPopup(playerGroup.position, `-${dmg} HP`, '#ef4444');
+            onDamageRef.current(dmg);
           }
         } else {
-          const direction = animal.home.clone().sub(animal.group.position);
-          if (direction.length() > 0.3) {
-            direction.normalize();
-            animal.group.position.addScaledVector(direction, delta * 0.35);
+          _vec3A.copy(animal.home).sub(animal.group.position).setY(0);
+          if (_vec3A.length() > 0.5) {
+            _vec3A.normalize();
+            const nx = animal.group.position.x + _vec3A.x * delta * 0.6;
+            const nz = animal.group.position.z + _vec3A.z * delta * 0.6;
+            animal.group.position.set(nx, groundHeightAt(nx, nz), nz);
+            animal.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z) - Math.PI / 2;
           }
-          animal.group.userData.legs.forEach((leg: THREE.Mesh) => { leg.rotation.x *= 0.84; });
+          animal.group.userData.legs.forEach((leg: THREE.Mesh) => { leg.rotation.x *= 0.85; });
         }
       });
 
-      const activeRemoteIds = new Set(remotePlayersRef.current.map((item) => item.personalId));
-      remoteGroups.forEach((group, id) => {
-        if (!activeRemoteIds.has(id)) {
-          scene.remove(group);
-          remoteGroups.delete(id);
-        }
-      });
+      // Remote Multiplayer Players (Era, Gear, Vehicle, House all visible!)
+      const activeRemoteIds = new Set<string>();
       remotePlayersRef.current.forEach((remote) => {
         if (remote.personalId === currentPlayerId) return;
-        let group = remoteGroups.get(remote.personalId);
-        if (!group) {
-          group = createHuman(0x55d7ff, remote.playerName);
+        activeRemoteIds.add(remote.personalId);
+
+        const rKey = `${remote.era || 'kegelapan'}|${remote.equippedWeapon || ''}|${remote.equippedArmor || ''}|${remote.equippedTool || ''}|${remote.activeVehicle || ''}|${Boolean(remote.torchLit)}`;
+        let entry = remoteAvatars.get(remote.personalId);
+        if (!entry || entry.key !== rKey) {
+          const prevPos = entry
+            ? entry.group.position.clone()
+            : new THREE.Vector3(remote.x, groundHeightAt(remote.x, remote.y), remote.y);
+          if (entry) scene.remove(entry.group);
+          const group = createPlayerAvatar({
+            era: remote.era || 'kegelapan',
+            equippedWeapon: remote.equippedWeapon || 'tangan-kosong',
+            equippedArmor: remote.equippedArmor || 'kain-lusuh',
+            equippedTool: remote.equippedTool || 'tangan',
+            activeVehicle: remote.activeVehicle || null,
+            torchLit: Boolean(remote.torchLit),
+          });
+          group.position.copy(prevPos);
           scene.add(group);
-          remoteGroups.set(remote.personalId, group);
+          entry = { group, key: rKey, target: new THREE.Vector3(remote.x, groundHeightAt(remote.x, remote.y), remote.y) };
+          remoteAvatars.set(remote.personalId, entry);
         }
-        const targetPosition = new THREE.Vector3((remote.x - 50) / 4, 0, (remote.y - 50) / 4);
-        group.position.lerp(targetPosition, 0.18);
-        const moving = group.position.distanceTo(targetPosition) > 0.08;
-        const data = group.userData;
-        if (moving) {
-          data.legLeft.rotation.x = Math.sin(elapsed * 8) * 0.5;
-          data.legRight.rotation.x = -Math.sin(elapsed * 8) * 0.5;
+
+        entry.target.set(remote.x, groundHeightAt(remote.x, remote.y), remote.y);
+        _vec3A.copy(entry.target).sub(entry.group.position);
+        const dist = Math.hypot(_vec3A.x, _vec3A.z);
+        if (dist > 0.08) {
+          entry.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z);
+          entry.group.userData.legLeft.rotation.x = Math.sin(elapsed * 9) * 0.48;
+          entry.group.userData.legRight.rotation.x = -Math.sin(elapsed * 9) * 0.48;
+        } else {
+          entry.group.userData.legLeft.rotation.x *= 0.8;
+          entry.group.userData.legRight.rotation.x *= 0.8;
+        }
+        entry.group.position.lerp(entry.target, 1 - Math.exp(-8 * delta));
+
+        syncHouse(
+          remote.personalId,
+          remote.playerName,
+          remote.homeTier || 0,
+          remote.homePos || null,
+        );
+      });
+
+      remoteAvatars.forEach((entry, pid) => {
+        if (!activeRemoteIds.has(pid)) {
+          scene.remove(entry.group);
+          remoteAvatars.delete(pid);
+          const h = houseMeshes.get(pid);
+          if (h) {
+            scene.remove(h.group);
+            houseMeshes.delete(pid);
+          }
         }
       });
 
-      if (isMoving) {
-        const direction = target.clone().sub(player.position);
-        direction.y = 0;
-        const distance = direction.length();
-        if (distance > 0.22) {
-          direction.normalize();
-          player.position.addScaledVector(direction, delta * 3.2);
-          player.rotation.y = Math.atan2(direction.x, direction.z);
-          const walk = Math.sin(elapsed * 10);
-          player.userData.legLeft.rotation.x = walk * 0.48;
-          player.userData.legRight.rotation.x = -walk * 0.48;
-          player.userData.armLeft.rotation.x = -walk * 0.32;
-          player.userData.armRight.rotation.x = walk * 0.32;
-          if (elapsed - lastMoveSent > 0.12) {
-            onMoveRef.current(50 + player.position.x * 4, 50 + player.position.z * 4);
-            lastMoveSent = elapsed;
+      // Smooth exponential camera follow (Ragnarok-style angled third-person)
+      const camOffsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+      const camOffsetY = Math.sin(cameraPitch) * cameraDist + 1.4;
+      const camOffsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+      _vec3B.set(
+        playerGroup.position.x + camOffsetX,
+        playerGroup.position.y + camOffsetY,
+        playerGroup.position.z + camOffsetZ,
+      );
+      const dampAlpha = 1 - Math.exp(-9 * delta);
+      camera.position.lerp(_vec3B, dampAlpha);
+      camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.35, playerGroup.position.z);
+
+      renderer.render(scene, camera);
+
+      // Update projected HTML tags & HUD snapshot at ~12fps to keep React lightweight
+      if (nowMs - lastOverlayPush > 85) {
+        lastOverlayPush = nowMs;
+        const w = mount.clientWidth;
+        const h = mount.clientHeight;
+        const nextTags: FloatingTag[] = [];
+
+        const projectToTag = (
+          id: string,
+          worldPos: THREE.Vector3,
+          yOffset: number,
+          label: string,
+          sublabel?: string,
+          color?: string,
+        ) => {
+          _vec3C.set(worldPos.x, worldPos.y + yOffset, worldPos.z).project(camera);
+          if (_vec3C.z > 1) return;
+          const sx = ((_vec3C.x + 1) / 2) * w;
+          const sy = ((-_vec3C.y + 1) / 2) * h;
+          if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) return;
+          nextTags.push({ id, x: sx, y: sy, label, sublabel, color });
+        };
+
+        // Remote player overhead nameplates showing their Era & Level
+        remotePlayersRef.current.forEach((remote) => {
+          if (remote.personalId === currentPlayerId) return;
+          const entry = remoteAvatars.get(remote.personalId);
+          if (!entry) return;
+          const rEra = (remote.era as TechEra) || 'kegelapan';
+          projectToTag(
+            `plr-${remote.personalId}`,
+            entry.group.position,
+            2.95,
+            `${remote.playerName} · Lv.${remote.level || 1}`,
+            ERA_LABELS[rEra] || 'Era Kegelapan',
+            ERA_COLORS[rEra] || '#94a3b8',
+          );
+        });
+
+        // Houses nameplates
+        houseMeshes.forEach((house, ownerId) => {
+          if (house.group.position.distanceTo(playerGroup.position) < 28) {
+            projectToTag(
+              `house-${ownerId}`,
+              house.group.position,
+              3.9,
+              `Rumah ${house.ownerName}`,
+              `Tingkat ${house.tier}`,
+              '#e2e8f0',
+            );
           }
-        } else {
-          isMoving = false;
-          player.userData.legLeft.rotation.x = 0;
-          player.userData.legRight.rotation.x = 0;
-          player.userData.armLeft.rotation.x = 0;
-          player.userData.armRight.rotation.x = 0;
-          if (pendingNode && !pendingNode.collected) {
-            pendingNode.collected = true;
-            const mesh = resourceMeshes.find((item) => nodeByMesh.get(item) === pendingNode);
-            if (mesh) mesh.visible = false;
-            onCollectRef.current(pendingNode.type);
-            pendingNode = null;
-          }
-          if (pendingPlotId) {
-            onFarmPlotRef.current(pendingPlotId);
-            pendingPlotId = null;
-          }
-          if (pendingAnimal && pendingAnimal.health > 0) {
-            pendingAnimal.health -= weaponDamageRef.current;
-            if (pendingAnimal.health <= 0) {
-              pendingAnimal.group.visible = false;
-              pendingAnimal.respawnAt = elapsed + 18;
-              onDefeatRef.current(pendingAnimal.type);
-            } else {
-              pendingAnimal.group.position.add(new THREE.Vector3(0.35, 0, 0.2));
-            }
-            pendingAnimal = null;
+        });
+
+        // Nearest resource label
+        let nearestLabel: string | null = null;
+        let nearestDist = 5.5;
+        const nearbyNodes: Array<{ x: number; z: number; type: ResourceType }> = [];
+        for (const node of resourceNodes) {
+          if (node.collected) continue;
+          const d = node.position.distanceTo(playerGroup.position);
+          if (d < 36) nearbyNodes.push({ x: node.position.x, z: node.position.z, type: node.type });
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestLabel = RESOURCE_NAMES[node.type];
           }
         }
+
+        setProjectedTags(nextTags);
+
+        // Floating combat / gather popups
+        const nextPopups: Array<{ id: string; x: number; y: number; text: string; color: string; opacity: number }> = [];
+        for (let i = popups.length - 1; i >= 0; i -= 1) {
+          const p = popups[i];
+          const age = (nowMs - p.createdAt) / 1000;
+          if (age > 1.35) {
+            popups.splice(i, 1);
+            continue;
+          }
+          _vec3C.set(p.worldPos.x, p.worldPos.y + age * 1.4, p.worldPos.z).project(camera);
+          if (_vec3C.z <= 1) {
+            nextPopups.push({
+              id: p.id,
+              x: ((_vec3C.x + 1) / 2) * w,
+              y: ((-_vec3C.y + 1) / 2) * h,
+              text: p.text,
+              color: p.color,
+              opacity: Math.max(0, 1 - age / 1.35),
+            });
+          }
+        }
+        setProjectedPopups(nextPopups);
+
+        onHudUpdateRef.current?.({
+          playerX: Math.round(playerGroup.position.x),
+          playerZ: Math.round(playerGroup.position.z),
+          biomeName: detectBiome(playerGroup.position.x, playerGroup.position.z),
+          nearestLabel,
+          nearbyNodes,
+        });
       }
 
-      const cameraTarget = player.position.clone().add(new THREE.Vector3(9, 8, 11));
-      camera.position.lerp(cameraTarget, 0.045);
-      camera.lookAt(player.position.x, 1, player.position.z);
-      renderer.render(scene, camera);
-      animationFrame = window.requestAnimationFrame(animate);
+      if (isSoftwareGl) afterDraw(animate);
+      else frameId = window.requestAnimationFrame(animate);
     };
     animate();
 
     return () => {
-      window.cancelAnimationFrame(animationFrame);
+      disposed = true;
+      window.cancelAnimationFrame(frameId);
+      window.clearTimeout(frameId);
       resizeObserver.disconnect();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
+      renderer.domElement.removeEventListener('wheel', handleWheel);
+      renderer.domElement.removeEventListener('contextmenu', handleContextMenu);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       renderer.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
-          if (Array.isArray(object.material)) object.material.forEach((material) => material.dispose());
+          if (Array.isArray(object.material)) object.material.forEach((m) => m.dispose());
           else object.material.dispose();
         }
       });
-      mount.removeChild(renderer.domElement);
+      grassTexture.dispose();
+      if (mount.contains(renderer.domElement)) mount.removeChild(renderer.domElement);
     };
-  }, [currentPlayerId]);
+  }, [currentPlayerId, currentPlayerName]);
 
   return (
-    <div className="world-scene" ref={mountRef}>
-      <div className="world-instruction">Klik/tap untuk berjalan • Tap sumber daya, plot, atau hewan buas untuk berinteraksi</div>
+    <div className="world-viewport">
+      <div className="world-canvas-mount" ref={mountRef} />
+      {contextLost && (
+        <div className="webgl-fallback">
+          <span>Memulihkan tampilan 3D dunia Bumi Nusantara...</span>
+        </div>
+      )}
+
+      {/* Projected Overhead Nameplates & House Signs */}
+      <div className="world-tags-layer" aria-hidden="true">
+        {projectedTags.map((tag) => (
+          <div
+            key={tag.id}
+            className="world-tag"
+            style={{ transform: `translate(${tag.x}px, ${tag.y}px) translate(-50%, -100%)` }}
+          >
+            <strong>{tag.label}</strong>
+            {tag.sublabel && <span style={{ color: tag.color }}>{tag.sublabel}</span>}
+          </div>
+        ))}
+        {projectedPopups.map((p) => (
+          <div
+            key={p.id}
+            className="world-popup"
+            style={{
+              transform: `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`,
+              color: p.color,
+              opacity: p.opacity,
+            }}
+          >
+            {p.text}
+          </div>
+        ))}
+      </div>
     </div>
   );
-}
+});

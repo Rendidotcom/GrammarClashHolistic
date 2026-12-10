@@ -1,53 +1,74 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Shield,
   Backpack,
-  BatteryCharging,
-  Building2,
   Check,
-  ChevronRight,
-  CircleUserRound,
+  ChevronDown,
   Coins,
   Compass,
-  Gamepad2,
+  Eye,
+  EyeOff,
+  Flame,
   Hammer,
+  Heart,
   Home,
   LogOut,
-  Map,
   Menu,
-  MousePointer2,
+  MessageSquare,
+  Moon,
+  Package,
+  Pickaxe,
   Rocket,
-  ShoppingBag,
+  Send,
   Sparkles,
-  Star,
+  Store,
+  Sun,
+  Sunset,
+  Swords,
+  Trophy,
+  Users,
   Volume2,
   VolumeX,
-  Trophy,
-  Trees,
+  Warehouse,
   X,
   Zap,
 } from 'lucide-react';
 import {
-  ERA_LABELS,
   ARMORS,
-  PROPERTIES,
-  SHOP_ITEMS,
+  CRAFTING_RECIPES,
+  DISCOVERY_EXPERIMENTS,
+  ERA_COLORS,
+  ERA_LABELS,
+  ERA_ORDER,
+  ERA_TITLES,
+  getPlayerEra,
+  getToolHarvestBonus,
+  HOME_BLUEPRINTS,
+  ITEMS,
   TECHNOLOGIES,
-  VEHICLES,
+  TOOL_ORDER,
+  VEHICLE_BLUEPRINTS,
   WEAPONS,
-  WORLD_JOBS,
+  type CraftingRecipe,
   type PlayerProfile,
-  type TechEra,
+  type Technology,
 } from '../gameData';
-import { WorldScene, type ResourceType } from './WorldScene';
-import { useWorldSocial } from '../hooks/useWorldSocial';
+import {
+  WorldScene,
+  type ResourceType,
+  type WorldHudSnapshot,
+  type WorldPlayer,
+  type WorldSceneHandle,
+} from './WorldScene';
+import { useWorldSocial, type ChatChannel } from '../hooks/useWorldSocial';
 import { useGameAudio } from '../hooks/useGameAudio';
+import { RESOURCE_NAMES, riverCenterZ } from './worldModels';
 
-const STORAGE_KEY = 'techonline_profiles_v1';
-const ACTIVE_KEY = 'techonline_active_profile_v1';
+const STORAGE_KEY = 'techonline_earth_profiles_v2';
+const ACTIVE_KEY = 'techonline_earth_active_v2';
 
-type TabKey = 'dunia' | 'teknologi' | 'inventaris' | 'peralatan' | 'properti' | 'transportasi' | 'komunitas';
+type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'bursa' | 'rumah';
+type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian';
 
 function createFarmPlots(): PlayerProfile['farmPlots'] {
   return [
@@ -58,25 +79,40 @@ function createFarmPlots(): PlayerProfile['farmPlots'] {
   ];
 }
 
+function generateAccountSecret(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  }
+  return `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+}
+
+// Start strictly from ZERO in Darkness (Era Kegelapan)
 function createProfile(id: string, name: string): PlayerProfile {
   const now = new Date().toISOString();
   return {
     id,
     name,
+    accountSecret: generateAccountSecret(),
     level: 1,
     xp: 0,
-    coins: 120,
-    unlockedTechs: ['batu'],
-    inventory: { 'tongkat-batu': 1, 'pakaian-rami': 1 },
-    ownedProperties: [],
-    rentedHotel: null,
+    coins: 0,
+    unlockedTechs: [],
+    inventory: {},
+    vault: {},
+    discoveredExperiments: [],
+    homeTier: 0,
+    homePos: null,
     ownedVehicles: [],
     activeVehicle: null,
-    completedJobs: 0,
+    completedDiscoveries: 0,
     health: 100,
     maxHealth: 100,
-    equippedWeapon: 'tongkat-batu',
-    equippedArmor: 'pakaian-rami',
+    stamina: 100,
+    maxStamina: 100,
+    equippedWeapon: 'tangan-kosong',
+    equippedArmor: 'kain-lusuh',
+    equippedTool: 'tangan',
+    torchLit: false,
     farmPlots: createFarmPlots(),
     createdAt: now,
     lastSavedAt: now,
@@ -87,17 +123,20 @@ function loadProfiles(): Record<string, PlayerProfile> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, PlayerProfile>;
+    const parsed = JSON.parse(raw) as Record<string, Partial<PlayerProfile>>;
     return Object.fromEntries(
-      Object.entries(parsed).map(([id, savedProfile]) => [
+      Object.entries(parsed).map(([id, saved]) => [
         id,
         {
-          ...savedProfile,
-          farmPlots: savedProfile.farmPlots || createFarmPlots(),
-          health: savedProfile.health ?? 100,
-          maxHealth: savedProfile.maxHealth ?? 100,
-          equippedWeapon: savedProfile.equippedWeapon || 'tongkat-batu',
-          equippedArmor: savedProfile.equippedArmor || 'pakaian-rami',
+          ...createProfile(id, saved.name || id),
+          ...saved,
+          accountSecret: saved.accountSecret || generateAccountSecret(),
+          farmPlots: saved.farmPlots || createFarmPlots(),
+          inventory: saved.inventory || {},
+          vault: saved.vault || {},
+          unlockedTechs: saved.unlockedTechs || [],
+          discoveredExperiments: saved.discoveredExperiments || [],
+          ownedVehicles: saved.ownedVehicles || [],
         },
       ]),
     );
@@ -107,23 +146,33 @@ function loadProfiles(): Record<string, PlayerProfile> {
 }
 
 function levelFromXp(xp: number): number {
-  return Math.floor(Math.sqrt(xp / 180)) + 1;
+  return Math.floor(Math.sqrt(xp / 160)) + 1;
 }
 
 function xpForLevel(level: number): number {
-  return (level - 1) ** 2 * 180;
+  return (level - 1) ** 2 * 160;
 }
 
 function formatCoins(value: number): string {
   return new Intl.NumberFormat('id-ID').format(value);
 }
 
+function itemLabel(id: string): string {
+  return ITEMS[id]?.name || WEAPONS.find((w) => w.id === id)?.name || ARMORS.find((a) => a.id === id)?.name || id.replace(/_/g, ' ');
+}
+
+function computeResourceScore(profile: PlayerProfile): number {
+  const sumBucket = (bucket: Record<string, number>) =>
+    Object.entries(bucket).reduce((acc, [id, qty]) => acc + (ITEMS[id]?.baseValue || 15) * qty, 0);
+  return sumBucket(profile.inventory) + sumBucket(profile.vault) + profile.coins + profile.homeTier * 400 + profile.unlockedTechs.length * 180;
+}
+
 function AppLogo() {
   return (
-    <div className="app-logo" aria-label="TechOnline">
-      <span className="logo-mark"><Zap size={19} fill="currentColor" /></span>
-      <span>TECH<span>ONLINE</span></span>
-    </div>
+    <span className="brand-wordmark">
+      <Zap size={18} />
+      <span>TechOnline</span>
+    </span>
   );
 }
 
@@ -134,7 +183,7 @@ function LoginScreen({
 }) {
   const [accountId, setAccountId] = useState('');
   const [playerName, setPlayerName] = useState('');
-  const [mode, setMode] = useState<'login' | 'create'>('login');
+  const [mode, setMode] = useState<'create' | 'login'>('create');
   const [error, setError] = useState('');
 
   const submit = (event: FormEvent) => {
@@ -146,7 +195,7 @@ function LoginScreen({
       return;
     }
     if (mode === 'create' && name.length < 2) {
-      setError('Masukkan nama karakter.');
+      setError('Masukkan nama karakter minimal 2 karakter.');
       return;
     }
     setError('');
@@ -159,43 +208,50 @@ function LoginScreen({
         <section className="login-brand">
           <AppLogo />
           <div className="login-copy">
-            <span className="eyebrow"><Sparkles size={15} /> MMORPG TECHNOLOGY JOURNEY</span>
-            <h1>Bangun Dunia dari<br /><em>Teknologi Pertama.</em></h1>
+            <span className="eyebrow">Simulasi Peradaban Dunia Nyata · Tanpa NPC</span>
+            <h1>Mulai dari Kegelapan,<br /><em>Bangun Peradaban Bumi.</em></h1>
             <p>
-              Mulai tanpa apa pun. Temukan api, bangun peradaban, kuasai teknologi digital,
-              dan raih masa depan yang kamu ciptakan sendiri.
+              Masuk tanpa koin dan tanpa peralatan. Kumpulkan kayu, batu, dan bijih bumi,
+              temukan api hingga teknologi surya melalui pembelajaran nyata, tempa perlengkapanmu,
+              dirikan rumah, dan berdagang langsung bersama pemain lain.
             </p>
           </div>
-          <div className="era-trail" aria-label="Perjalanan teknologi">
-            <span>BATU</span><ChevronRight /><span>API</span><ChevronRight /><span>LISTRIK</span>
-            <ChevronRight /><span>AI</span>
+          <div className="era-trail" aria-label="Tahapan peradaban">
+            <span>Kegelapan</span>
+            <span>·</span>
+            <span>Batu & Api</span>
+            <span>·</span>
+            <span>Agraria & Logam</span>
+            <span>·</span>
+            <span>Industri & Listrik</span>
+            <span>·</span>
+            <span>Digital & Ekologi</span>
           </div>
         </section>
 
         <section className="login-card">
           <div className="login-card-head">
-            <span className="mini-label">MASUK KE SERVER INDONESIA</span>
-            <h2>{mode === 'login' ? 'Lanjutkan Perjalanan' : 'Ciptakan Karakter'}</h2>
+            <h2>{mode === 'create' ? 'Lahir di Dunia Baru' : 'Lanjutkan Perjalanan'}</h2>
             <p>
-              {mode === 'login'
-                ? 'Gunakan ID akun yang telah tersimpan di perangkat ini.'
-                : 'Buat identitas baru dan mulailah dari era tradisional.'}
+              {mode === 'create'
+                ? 'Setiap perintis memulai dari nol di Era Kegelapan dengan tas kosong.'
+                : 'Masukkan ID akun yang pernah tersimpan di perangkat ini.'}
             </p>
           </div>
 
           <div className="mode-switch">
-            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
-              Masuk
+            <button type="button" className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>
+              Karakter Baru
             </button>
-            <button className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>
-              Buat Akun
+            <button type="button" className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
+              Masuk Akun
             </button>
           </div>
 
           <form onSubmit={submit}>
-            <label htmlFor="account-id">ID AKUN</label>
+            <label htmlFor="account-id">ID Perintis</label>
             <div className="input-wrap">
-              <CircleUserRound size={18} />
+              <Users size={17} />
               <input
                 id="account-id"
                 value={accountId}
@@ -208,14 +264,14 @@ function LoginScreen({
 
             {mode === 'create' && (
               <>
-                <label htmlFor="player-name">NAMA KARAKTER</label>
+                <label htmlFor="player-name">Nama Karakter</label>
                 <div className="input-wrap">
-                  <Gamepad2 size={18} />
+                  <Sparkles size={17} />
                   <input
                     id="player-name"
                     value={playerName}
                     onChange={(event) => setPlayerName(event.target.value)}
-                    placeholder="Nama pemain"
+                    placeholder="Nama yang tampil di dunia"
                     maxLength={24}
                     autoComplete="nickname"
                   />
@@ -226,18 +282,12 @@ function LoginScreen({
             {error && <p className="form-error">{error}</p>}
 
             <button type="submit" className="primary-button">
-              {mode === 'login' ? 'Masuk Dunia' : 'Mulai Petualangan'}
+              {mode === 'create' ? 'Masuk ke Era Kegelapan' : 'Masuk Dunia'}
               <ArrowRight size={18} />
             </button>
           </form>
-
-          <p className="storage-note">
-            <BatteryCharging size={15} />
-            Progres akun tersimpan aman di perangkat ini.
-          </p>
         </section>
       </div>
-      <div className="login-footer">TECHONLINE • BUILD YOUR FUTURE</div>
     </main>
   );
 }
@@ -248,7 +298,37 @@ export function TechOnlineGame() {
   const [activeTab, setActiveTab] = useState<TabKey>('dunia');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState('');
+
+  // HUD & World controls
+  const worldRef = useRef<WorldSceneHandle>(null);
+  const [hudHidden, setHudHidden] = useState(false);
+  const [chatOpen, setChatOpen] = useState(true);
+  const [chatChannel, setChatChannel] = useState<ChatChannel>('dunia');
   const [chatInput, setChatInput] = useState('');
+  const [timeMode, setTimeMode] = useState<'auto' | 'day' | 'dusk' | 'night'>('auto');
+  const [selectedRemote, setSelectedRemote] = useState<WorldPlayer | null>(null);
+  const [worldHud, setWorldHud] = useState<WorldHudSnapshot>({
+    playerX: 0,
+    playerZ: 0,
+    biomeName: 'Lembah Pemukiman',
+    nearestLabel: null,
+    nearbyNodes: [],
+  });
+
+  // Crafting & Discovery Lab state
+  const [craftFilter, setCraftFilter] = useState<CraftFilter>('semua');
+  const [labSlots, setLabSlots] = useState<[string, string, string]>(['', '', '']);
+  const [vaultAmount, setVaultAmount] = useState(1);
+
+  // Quiz Modal for Real-World Tech Discovery
+  const [activeQuizTech, setActiveQuizTech] = useState<Technology | null>(null);
+  const [quizChoice, setQuizChoice] = useState<number | null>(null);
+  const [quizFeedback, setQuizFeedback] = useState<string>('');
+
+  // Marketplace & Trade state
+  const [marketSellItem, setMarketSellItem] = useState('kayu');
+  const [marketSellQty, setMarketSellQty] = useState(1);
+  const [marketSellPrice, setMarketSellPrice] = useState(15);
   const [tradeTarget, setTradeTarget] = useState('');
   const [tradeItem, setTradeItem] = useState('kayu');
   const [tradeQuantity, setTradeQuantity] = useState(1);
@@ -258,10 +338,33 @@ export function TechOnlineGame() {
   const [postQuantity, setPostQuantity] = useState(1);
   const [postMessage, setPostMessage] = useState('');
 
+  const currentEra = useMemo(
+    () => (profile ? getPlayerEra(profile.unlockedTechs) : 'kegelapan'),
+    [profile],
+  );
+
+  const visualProfile = useMemo(
+    () => ({
+      era: currentEra,
+      level: profile?.level || 1,
+      equippedWeapon: profile?.equippedWeapon || 'tangan-kosong',
+      equippedArmor: profile?.equippedArmor || 'kain-lusuh',
+      equippedTool: profile?.equippedTool || 'tangan',
+      activeVehicle: profile?.activeVehicle || null,
+      homeTier: profile?.homeTier || 0,
+      homePos: profile?.homePos || null,
+      torchLit: Boolean(profile?.torchLit),
+      resourceScore: profile ? computeResourceScore(profile) : 0,
+    }),
+    [profile, currentEra],
+  );
+
   const social = useWorldSocial(
     profile?.id || '',
     profile?.name || '',
+    profile?.accountSecret || '',
     { coins: profile?.coins || 0, inventory: profile?.inventory || {} },
+    visualProfile,
   );
   const audio = useGameAudio();
 
@@ -282,7 +385,7 @@ export function TechOnlineGame() {
 
   useEffect(() => {
     if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(''), 2600);
+    const timeout = window.setTimeout(() => setToast(''), 3000);
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
@@ -292,11 +395,15 @@ export function TechOnlineGame() {
 
   useEffect(() => {
     if (!profile || !social.economyUpdate) return;
-    setProfile((current) => current ? {
-      ...current,
-      coins: social.economyUpdate?.coins ?? current.coins,
-      inventory: social.economyUpdate?.inventory ?? current.inventory,
-    } : current);
+    setProfile((current) =>
+      current
+        ? {
+            ...current,
+            coins: social.economyUpdate?.coins ?? current.coins,
+            inventory: social.economyUpdate?.inventory ?? current.inventory,
+          }
+        : current,
+    );
   }, [social.economyUpdate]);
 
   useEffect(() => {
@@ -322,18 +429,18 @@ export function TechOnlineGame() {
     return () => window.clearTimeout(timeout);
   }, [profile?.farmPlots]);
 
-  const updateProfile = (update: (current: PlayerProfile) => PlayerProfile) => {
-    setProfile((current) => (current ? update(current) : current));
+  const updateProfile = (updater: (current: PlayerProfile) => PlayerProfile) => {
+    setProfile((current) => (current ? updater(current) : current));
   };
 
   const enterAccount = (id: string, name: string, isNew: boolean) => {
     const existing = profiles[id];
     if (!isNew && !existing) {
-      setToast('Akun tidak ditemukan. Buat akun baru terlebih dahulu.');
+      setToast('Akun tidak ditemukan di perangkat ini. Buat karakter baru terlebih dahulu.');
       return;
     }
     if (isNew && existing) {
-      setToast('ID akun sudah digunakan.');
+      setToast('ID akun sudah digunakan. Pilih ID lain atau masuk ke akun tersebut.');
       return;
     }
     const next = existing || createProfile(id, name);
@@ -347,50 +454,55 @@ export function TechOnlineGame() {
     setProfile(null);
   };
 
-  const currentEra = useMemo<TechEra>(() => {
-    if (!profile) return 'tradisional';
-    const ids = profile.unlockedTechs;
-    if (ids.includes('ai')) return 'modern';
-    if (ids.includes('internet')) return 'digital';
-    if (ids.includes('listrik')) return 'listrik';
-    if (ids.includes('mesin-uap')) return 'industri';
-    if (ids.includes('pertanian')) return 'pertanian';
-    return 'tradisional';
-  }, [profile]);
+  const activeWeapon = useMemo(
+    () => WEAPONS.find((w) => w.id === profile?.equippedWeapon) || WEAPONS[0],
+    [profile?.equippedWeapon],
+  );
+  const activeArmor = useMemo(
+    () => ARMORS.find((a) => a.id === profile?.equippedArmor) || ARMORS[0],
+    [profile?.equippedArmor],
+  );
+  const activeVehicleObj = useMemo(
+    () => VEHICLE_BLUEPRINTS.find((v) => v.id === profile?.activeVehicle) || null,
+    [profile?.activeVehicle],
+  );
+  const homeCapacity = useMemo(() => {
+    const bp = HOME_BLUEPRINTS.find((h) => h.tier === (profile?.homeTier || 0));
+    return bp ? bp.storageBonus : 40;
+  }, [profile?.homeTier]);
+
+  const vaultTotalCount = useMemo(
+    () => Object.values(profile?.vault || {}).reduce((acc, n) => acc + n, 0),
+    [profile?.vault],
+  );
 
   const levelProgress = useMemo(() => {
     if (!profile) return 0;
-    const nextLevelXp = xpForLevel(profile.level + 1);
-    const currentLevelXp = xpForLevel(profile.level);
-    return Math.min(100, Math.round(((profile.xp - currentLevelXp) / (nextLevelXp - currentLevelXp)) * 100));
+    const nextXp = xpForLevel(profile.level + 1);
+    const curXp = xpForLevel(profile.level);
+    return Math.min(100, Math.round(((profile.xp - curXp) / Math.max(1, nextXp - curXp)) * 100));
   }, [profile]);
 
-  const addReward = (coins: number, xp: number, message: string) => {
-    updateProfile((current) => {
-      const nextXp = current.xp + xp;
-      return {
-        ...current,
-        coins: current.coins + coins,
-        xp: nextXp,
-        level: levelFromXp(nextXp),
-        completedJobs: current.completedJobs + 1,
-      };
-    });
-    setToast(message);
-  };
-
+  // Gathering Earth Resources with Tool Bonus
   const collectResource = (type: ResourceType) => {
-    const resourceXp = type === 'kristal' ? 28 : type === 'bijih_besi' || type === 'batu_bara' ? 18 : type === 'batu' ? 12 : 10;
+    if (!profile) return;
+    const bonus = getToolHarvestBonus(profile.equippedTool);
+    const amount = bonus;
+    const xpGain =
+      (type === 'kuarsa' || type === 'bijih_emas' ? 32 : type === 'bijih_besi' || type === 'bijih_tembaga' || type === 'batu_bara' ? 20 : 12) +
+      (bonus - 1) * 4;
+
     updateProfile((current) => {
-      const nextXp = current.xp + resourceXp;
+      const nextXp = current.xp + xpGain;
       return {
         ...current,
-        inventory: { ...current.inventory, [type]: (current.inventory[type] || 0) + 1 },
+        inventory: { ...current.inventory, [type]: (current.inventory[type] || 0) + amount },
         xp: nextXp,
         level: levelFromXp(nextXp),
+        stamina: Math.max(5, current.stamina - 2),
       };
     });
-    setToast(`${type.replace('_', ' ')} dikumpulkan +${resourceXp} XP.`);
+    setToast(`+${amount} ${RESOURCE_NAMES[type]} (+${xpGain} XP)`);
   };
 
   const interactWithFarmPlot = (plotId: string) => {
@@ -400,20 +512,17 @@ export function TechOnlineGame() {
 
     if (plot.stage === 'empty') {
       if ((profile.inventory.cangkul || 0) < 1 || (profile.inventory.bibit || 0) < 1) {
-        setToast('Butuh cangkul dan 1 bibit padi.');
+        setToast('Butuh Cangkul Pertanian (Kayu + Batu + Bijih Besi) dan 1 Bibit Padi Liar.');
         return;
       }
       updateProfile((current) => ({
         ...current,
-        inventory: {
-          ...current.inventory,
-          bibit: (current.inventory.bibit || 0) - 1,
-        },
+        inventory: { ...current.inventory, bibit: (current.inventory.bibit || 0) - 1 },
         farmPlots: current.farmPlots.map((item) =>
           item.id === plotId ? { ...item, stage: 'planted' as const } : item,
         ),
       }));
-      setToast('Bibit ditanam. Kunjungi plot lagi untuk menyiram.');
+      setToast('Bibit padi ditanam! Klik plot sekali lagi untuk menyiram.');
       return;
     }
 
@@ -422,17 +531,17 @@ export function TechOnlineGame() {
         ...current,
         farmPlots: current.farmPlots.map((item) =>
           item.id === plotId
-            ? { ...item, stage: 'watered' as const, readyAt: new Date(Date.now() + 12000).toISOString() }
+            ? { ...item, stage: 'watered' as const, readyAt: new Date(Date.now() + 10000).toISOString() }
             : item,
         ),
       }));
-      setToast('Tanaman disiram. Tunggu 12 detik hingga siap panen.');
+      setToast('Lahan disiram. Padi tumbuh dan siap dipanen dalam 10 detik.');
       return;
     }
 
     if (plot.stage === 'watered') {
       if (!plot.readyAt || new Date(plot.readyAt).getTime() > Date.now()) {
-        setToast('Tanaman masih tumbuh. Kembali lagi sebentar.');
+        setToast('Padi sedang berfotosintesis. Tunggu sebentar lagi.');
         return;
       }
       updateProfile((current) => ({
@@ -445,87 +554,18 @@ export function TechOnlineGame() {
     }
 
     updateProfile((current) => {
-      const nextXp = current.xp + 45;
+      const nextXp = current.xp + 55;
       return {
         ...current,
         xp: nextXp,
         level: levelFromXp(nextXp),
-        inventory: { ...current.inventory, padi: (current.inventory.padi || 0) + 3 },
+        inventory: { ...current.inventory, padi: (current.inventory.padi || 0) + 4, bibit: (current.inventory.bibit || 0) + 1 },
         farmPlots: current.farmPlots.map((item) =>
           item.id === plotId ? { id: plotId, stage: 'empty' as const } : item,
         ),
       };
     });
-    setToast('Panen berhasil: +3 padi dan 45 XP.');
-  };
-
-  const craftFarmingTool = () => {
-    if (!profile) return;
-    const requirements = { kayu: 3, batu: 2, serat: 1 };
-    const hasMaterials = Object.entries(requirements).every(
-      ([item, amount]) => (profile.inventory[item] || 0) >= amount,
-    );
-    if (!hasMaterials) {
-      setToast('Bahan belum cukup: 3 kayu, 2 batu, dan 1 serat.');
-      return;
-    }
-    if ((profile.inventory['cangkul'] || 0) > 0) {
-      setToast('Cangkul pertanian sudah dimiliki.');
-      return;
-    }
-    updateProfile((current) => {
-      const inventory = { ...current.inventory };
-      Object.entries(requirements).forEach(([item, amount]) => {
-        inventory[item] = (inventory[item] || 0) - amount;
-      });
-      inventory.cangkul = 1;
-      const nextXp = current.xp + 90;
-      return {
-        ...current,
-        inventory,
-        xp: nextXp,
-        level: levelFromXp(nextXp),
-      };
-    });
-    setToast('Cangkul pertanian berhasil ditempa!');
-  };
-
-  const craftEquipment = (item: (typeof WEAPONS)[number] | (typeof ARMORS)[number]) => {
-    if (!profile) return;
-    if ((profile.inventory[item.id] || 0) > 0) {
-      setToast(`${item.name} sudah dimiliki.`);
-      return;
-    }
-    const missing = Object.entries(item.requirements).find(
-      ([material, amount]) => (profile.inventory[material] || 0) < amount,
-    );
-    if (missing) {
-      setToast(`Bahan belum cukup: ${missing[0].replace('_', ' ')} ${missing[1]}.`);
-      return;
-    }
-    updateProfile((current) => {
-      const inventory = { ...current.inventory };
-      Object.entries(item.requirements).forEach(([material, amount]) => {
-        inventory[material] = (inventory[material] || 0) - amount;
-      });
-      inventory[item.id] = 1;
-      return { ...current, inventory };
-    });
-    setToast(`${item.name} berhasil dibuat.`);
-  };
-
-  const equipItem = (item: (typeof WEAPONS)[number] | (typeof ARMORS)[number]) => {
-    if (!profile || (profile.inventory[item.id] || 0) < 1) {
-      setToast('Buat atau temukan perlengkapan ini terlebih dahulu.');
-      return;
-    }
-    const isWeapon = WEAPONS.some((weapon) => weapon.id === item.id);
-    updateProfile((current) => ({
-      ...current,
-      equippedWeapon: isWeapon ? item.id : current.equippedWeapon,
-      equippedArmor: isWeapon ? current.equippedArmor : item.id,
-    }));
-    setToast(`${item.name} dipasang.`);
+    setToast('Panen berhasil: +4 Gabah Padi, +1 Bibit, dan +55 XP!');
   };
 
   const takeDamage = (damage: number) => {
@@ -534,664 +574,1594 @@ export function TechOnlineGame() {
       const nextHealth = Math.max(0, current.health - damage);
       if (nextHealth === 0) {
         window.setTimeout(() => {
-          setProfile((latest) => latest ? { ...latest, health: latest.maxHealth } : latest);
-          setToast('Kamu pingsan dan kembali ke titik aman.');
-        }, 800);
+          setProfile((latest) => (latest ? { ...latest, health: latest.maxHealth, stamina: latest.maxStamina } : latest));
+          setToast('Kamu pingsan dan pulih kembali di titik aman.');
+        }, 700);
       }
       return { ...current, health: nextHealth };
     });
-    setToast(`Serangan hewan liar: -${damage} HP.`);
   };
 
   const defeatWildAnimal = (type: 'serigala' | 'babi_hutan') => {
     audio.playCombatSound();
-    const loot = type === 'serigala'
-      ? { kulit: 2, daging: 1 }
-      : { kulit: 3, daging: 2, taring: 1 };
+    const xpGain = type === 'serigala' ? 42 : 60;
     updateProfile((current) => {
-      const nextXp = current.xp + (type === 'serigala' ? 35 : 52);
+      const nextXp = current.xp + xpGain;
       return {
         ...current,
         xp: nextXp,
         level: levelFromXp(nextXp),
         inventory: {
           ...current.inventory,
-          kulit: (current.inventory.kulit || 0) + loot.kulit,
-          daging: (current.inventory.daging || 0) + loot.daging,
-          ...(loot.taring ? { taring: (current.inventory.taring || 0) + loot.taring } : {}),
+          kulit: (current.inventory.kulit || 0) + (type === 'serigala' ? 2 : 3),
+          daging: (current.inventory.daging || 0) + (type === 'serigala' ? 1 : 2),
         },
       };
     });
-    setToast(`${type === 'serigala' ? 'Serigala' : 'Babi hutan'} dikalahkan. Bahan diperoleh.`);
+    setToast(`${type === 'serigala' ? 'Serigala' : 'Babi Hutan'} ditaklukkan! Kulit & Daging diperoleh.`);
   };
 
-  const buyTechnology = (technology: (typeof TECHNOLOGIES)[number]) => {
+  const craftRecipe = (recipe: CraftingRecipe) => {
     if (!profile) return;
-    if (profile.unlockedTechs.includes(technology.id)) {
-      setToast('Teknologi ini sudah dimiliki.');
+    if (recipe.requiredTech && !profile.unlockedTechs.includes(recipe.requiredTech)) {
+      const tech = TECHNOLOGIES.find((t) => t.id === recipe.requiredTech);
+      setToast(`Pelajari teknologi "${tech?.name || recipe.requiredTech}" terlebih dahulu.`);
       return;
     }
-    if (technology.required && !profile.unlockedTechs.includes(technology.required)) {
-      setToast('Temukan teknologi sebelumnya terlebih dahulu.');
+    const missing = Object.entries(recipe.requirements).find(
+      ([mat, qty]) => (profile.inventory[mat] || 0) < qty,
+    );
+    if (missing) {
+      setToast(`Bahan kurang: ${itemLabel(missing[0])} (butuh ${missing[1]}).`);
       return;
     }
-    if (profile.coins < technology.cost) {
-      setToast('Koin tidak cukup untuk meneliti teknologi ini.');
-      return;
-    }
-    updateProfile((current) => ({
-      ...current,
-      coins: current.coins - technology.cost,
-      xp: current.xp + technology.xp,
-      level: levelFromXp(current.xp + technology.xp),
-      unlockedTechs: [...current.unlockedTechs, technology.id],
-    }));
-    setToast(`${technology.name} berhasil ditemukan!`);
-  };
 
-  const buyItem = (item: (typeof SHOP_ITEMS)[number]) => {
-    if (!profile) return;
-    if (profile.coins < item.cost) {
-      setToast('Koin tidak cukup.');
-      return;
-    }
-    updateProfile((current) => ({
-      ...current,
-      coins: current.coins - item.cost,
-      inventory: { ...current.inventory, [item.id]: (current.inventory[item.id] || 0) + 1 },
-    }));
-    setToast(`${item.name} masuk ke inventaris.`);
-  };
-
-  const buyProperty = (property: (typeof PROPERTIES)[number]) => {
-    if (!profile) return;
-    if (property.type === 'hotel') {
-      if (profile.coins < (property.rentCost || 0)) {
-        setToast('Koin tidak cukup untuk menginap.');
+    if (recipe.coinsReward) {
+      if (!social.connected) {
+        setToast('Hubungkan ke server multiplayer terlebih dahulu untuk mencetak koin emas.');
         return;
       }
-      updateProfile((current) => ({
+      social.mintCoins();
+      updateProfile((current) => {
+        const nextXp = current.xp + recipe.xp;
+        return {
+          ...current,
+          xp: nextXp,
+          level: levelFromXp(nextXp),
+        };
+      });
+      setToast(`${recipe.outputName} berhasil dicetak (+${recipe.xp} XP)!`);
+      return;
+    }
+
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const [mat, qty] of Object.entries(recipe.requirements)) {
+        inv[mat] = (inv[mat] || 0) - qty;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      inv[recipe.outputId] = (inv[recipe.outputId] || 0) + recipe.outputAmount;
+      const nextXp = current.xp + recipe.xp;
+      const autoEquipTool =
+        recipe.category === 'alat' && TOOL_ORDER.indexOf(recipe.outputId) > TOOL_ORDER.indexOf(current.equippedTool)
+          ? recipe.outputId
+          : current.equippedTool;
+      return {
         ...current,
-        coins: current.coins - (property.rentCost || 0),
-        rentedHotel: property.id,
-      }));
-      setToast(`Menginap di ${property.name} berhasil.`);
-      return;
-    }
-    if (profile.ownedProperties.includes(property.id)) {
-      setToast('Properti ini sudah dimiliki.');
-      return;
-    }
-    if (profile.coins < property.cost) {
-      setToast('Koin tidak cukup untuk membeli properti.');
-      return;
-    }
-    updateProfile((current) => ({
-      ...current,
-      coins: current.coins - property.cost,
-      ownedProperties: [...current.ownedProperties, property.id],
-    }));
-    setToast(`${property.name} kini menjadi milikmu.`);
+        inventory: inv,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        equippedTool: autoEquipTool,
+        torchLit: recipe.outputId === 'obor' ? true : current.torchLit,
+      };
+    });
+    setToast(`${recipe.outputAmount}x ${recipe.outputName} berhasil ditempa!`);
   };
 
-  const buyVehicle = (vehicle: (typeof VEHICLES)[number]) => {
+  const craftGear = (item: (typeof WEAPONS)[number] | (typeof ARMORS)[number], kind: 'weapon' | 'armor') => {
     if (!profile) return;
-    if (profile.ownedVehicles.includes(vehicle.id)) {
-      updateProfile((current) => ({ ...current, activeVehicle: vehicle.id }));
-      setToast(`${vehicle.name} dipilih sebagai kendaraan aktif.`);
+    const missing = Object.entries(item.requirements).find(([mat, qty]) => (profile.inventory[mat] || 0) < qty);
+    if (missing) {
+      setToast(`Bahan belum cukup: ${itemLabel(missing[0])} (${missing[1]}).`);
       return;
     }
-    if (profile.coins < vehicle.cost) {
-      setToast('Koin tidak cukup untuk membeli kendaraan.');
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const [mat, qty] of Object.entries(item.requirements)) {
+        inv[mat] = (inv[mat] || 0) - qty;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      inv[item.id] = (inv[item.id] || 0) + 1;
+      const nextXp = current.xp + 75;
+      return {
+        ...current,
+        inventory: inv,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        equippedWeapon: kind === 'weapon' ? item.id : current.equippedWeapon,
+        equippedArmor: kind === 'armor' ? item.id : current.equippedArmor,
+      };
+    });
+    setToast(`${item.name} berhasil ditempa dan langsung dikenakan!`);
+  };
+
+  const equipGear = (id: string, kind: 'weapon' | 'armor' | 'tool') => {
+    if (!profile) return;
+    if (id !== 'tangan-kosong' && id !== 'kain-lusuh' && id !== 'tangan' && (profile.inventory[id] || 0) < 1) {
+      setToast('Kamu belum memiliki perlengkapan ini.');
       return;
     }
     updateProfile((current) => ({
       ...current,
-      coins: current.coins - vehicle.cost,
-      ownedVehicles: [...current.ownedVehicles, vehicle.id],
-      activeVehicle: vehicle.id,
+      equippedWeapon: kind === 'weapon' ? id : current.equippedWeapon,
+      equippedArmor: kind === 'armor' ? id : current.equippedArmor,
+      equippedTool: kind === 'tool' ? id : current.equippedTool,
     }));
-    setToast(`${vehicle.name} berhasil dibeli.`);
+    setToast(`${itemLabel(id)} terpasang pada karakter.`);
   };
+
+  const runDiscoveryExperiment = () => {
+    if (!profile) return;
+    const chosen = labSlots.filter(Boolean);
+    if (chosen.length < 3) {
+      setToast('Pilih 3 bahan berbeda di Meja Penemuan.');
+      return;
+    }
+    const sortedInput = [...chosen].sort().join('+');
+    const match = DISCOVERY_EXPERIMENTS.find(
+      (exp) => [...exp.ingredients].sort().join('+') === sortedInput,
+    );
+    if (!match) {
+      setToast('Kombinasi belum menghasilkan benda baru. Coba kajian bahan alam & mineral lain.');
+      return;
+    }
+    const missing = match.ingredients.find((mat) => (profile.inventory[mat] || 0) < 1);
+    if (missing) {
+      setToast(`Stok ${itemLabel(missing)} tidak mencukupi di tas.`);
+      return;
+    }
+    const firstTime = !profile.discoveredExperiments.includes(match.id);
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const mat of match.ingredients) {
+        inv[mat] = (inv[mat] || 0) - 1;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      inv[match.rewardItem] = (inv[match.rewardItem] || 0) + match.rewardAmount;
+      const bonusXp = firstTime ? match.xp : Math.round(match.xp * 0.4);
+      const nextXp = current.xp + bonusXp;
+      return {
+        ...current,
+        inventory: inv,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        completedDiscoveries: current.completedDiscoveries + 1,
+        discoveredExperiments: firstTime
+          ? [...current.discoveredExperiments, match.id]
+          : current.discoveredExperiments,
+        torchLit: match.rewardItem === 'obor' ? true : current.torchLit,
+      };
+    });
+    setLabSlots(['', '', '']);
+    setToast(`Penemuan Berhasil: ${match.rewardAmount}x ${itemLabel(match.rewardItem)}! ${match.scienceInsight}`);
+  };
+
+  const moveItemToVault = (itemId: string, toVault: boolean) => {
+    if (!profile) return;
+    const qty = Math.max(1, vaultAmount);
+    if (toVault) {
+      const avail = profile.inventory[itemId] || 0;
+      const actual = Math.min(avail, qty);
+      if (actual <= 0) return;
+      if (vaultTotalCount + actual > homeCapacity) {
+        setToast(`Kapasitas gudang penuh (${homeCapacity}). Bangun atau tingkatkan rumahmu!`);
+        return;
+      }
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        inv[itemId] = (inv[itemId] || 0) - actual;
+        if (inv[itemId] <= 0) delete inv[itemId];
+        return {
+          ...current,
+          inventory: inv,
+          vault: { ...current.vault, [itemId]: (current.vault[itemId] || 0) + actual },
+        };
+      });
+    } else {
+      const avail = profile.vault[itemId] || 0;
+      const actual = Math.min(avail, qty);
+      if (actual <= 0) return;
+      updateProfile((current) => {
+        const v = { ...current.vault };
+        v[itemId] = (v[itemId] || 0) - actual;
+        if (v[itemId] <= 0) delete v[itemId];
+        return {
+          ...current,
+          vault: v,
+          inventory: { ...current.inventory, [itemId]: (current.inventory[itemId] || 0) + actual },
+        };
+      });
+    }
+  };
+
+  const startTechDiscovery = (tech: Technology) => {
+    if (!profile) return;
+    if (profile.unlockedTechs.includes(tech.id)) {
+      setToast('Teknologi ini sudah dikuasai.');
+      return;
+    }
+    if (tech.required && !profile.unlockedTechs.includes(tech.required)) {
+      setToast('Selesaikan teknologi sebelumnya terlebih dahulu.');
+      return;
+    }
+    if (profile.coins < tech.cost) {
+      setToast(`Butuh ${formatCoins(tech.cost)} koin riset. Berdaganglah di Bursa atau cetak koin emas!`);
+      return;
+    }
+    if (tech.materialRequirement) {
+      const missing = Object.entries(tech.materialRequirement).find(
+        ([mat, amt]) => (profile.inventory[mat] || 0) < amt,
+      );
+      if (missing) {
+        setToast(`Bahan riset kurang: ${itemLabel(missing[0])} (butuh ${missing[1]}).`);
+        return;
+      }
+    }
+    setActiveQuizTech(tech);
+    setQuizChoice(null);
+    setQuizFeedback('');
+  };
+
+  const confirmTechQuiz = () => {
+    if (!profile || !activeQuizTech || quizChoice === null) return;
+    if (quizChoice !== activeQuizTech.quizPrompt.correct) {
+      setQuizFeedback(`Kurang tepat. ${activeQuizTech.quizPrompt.explanation}`);
+      return;
+    }
+    const tech = activeQuizTech;
+    if (tech.cost > 0) {
+      if (!social.connected) {
+        setToast('Hubungkan ke server multiplayer untuk melakukan riset berbayar koin.');
+        return;
+      }
+      social.spendTechCoins(tech.id);
+    }
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      if (tech.materialRequirement) {
+        for (const [mat, amt] of Object.entries(tech.materialRequirement)) {
+          inv[mat] = (inv[mat] || 0) - amt;
+          if (inv[mat] <= 0) delete inv[mat];
+        }
+      }
+      const nextXp = current.xp + tech.xp;
+      return {
+        ...current,
+        coins: Math.max(0, current.coins - tech.cost),
+        inventory: inv,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        unlockedTechs: [...current.unlockedTechs, tech.id],
+        torchLit: tech.id === 'api' ? true : current.torchLit,
+      };
+    });
+    setActiveQuizTech(null);
+    setToast(`Terobosan ${tech.name} berhasil! Kamu memasuki ${ERA_LABELS[tech.era]}.`);
+  };
+
+  const buildOrUpgradeHome = (bp: (typeof HOME_BLUEPRINTS)[number]) => {
+    if (!profile) return;
+    if (profile.homeTier >= bp.tier) {
+      setToast('Rumah tingkat ini sudah berdiri di pemukimanmu.');
+      return;
+    }
+    const missing = Object.entries(bp.requirements).find(([mat, qty]) => (profile.inventory[mat] || 0) < qty);
+    if (missing) {
+      setToast(`Material bangunan kurang: ${itemLabel(missing[0])} (${missing[1]}).`);
+      return;
+    }
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const [mat, qty] of Object.entries(bp.requirements)) {
+        inv[mat] = (inv[mat] || 0) - qty;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      // Deterministic settlement plot around clearing so online players don't overlap houses
+      let hash = 0;
+      for (let i = 0; i < current.id.length; i += 1) hash = (hash * 31 + current.id.charCodeAt(i)) % 360;
+      const angle = (hash * Math.PI) / 180;
+      const pos = current.homePos || {
+        x: Math.round(Math.cos(angle) * 11),
+        z: Math.round(Math.sin(angle) * 11),
+      };
+      const nextXp = current.xp + bp.tier * 110;
+      return {
+        ...current,
+        inventory: inv,
+        homeTier: bp.tier,
+        homePos: pos,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+      };
+    });
+    setToast(`${bp.name} berhasil dibangun dan terlihat oleh seluruh pemain di dunia 3D!`);
+  };
+
+  const craftOrToggleVehicle = (v: (typeof VEHICLE_BLUEPRINTS)[number]) => {
+    if (!profile) return;
+    if (profile.ownedVehicles.includes(v.id)) {
+      const nextActive = profile.activeVehicle === v.id ? null : v.id;
+      updateProfile((current) => ({ ...current, activeVehicle: nextActive }));
+      setToast(nextActive ? `Mengendarai ${v.name} (${v.speedKmh} km/j).` : `Turun dari ${v.name}.`);
+      return;
+    }
+    const missing = Object.entries(v.requirements).find(([mat, qty]) => (profile.inventory[mat] || 0) < qty);
+    if (missing) {
+      setToast(`Komponen kendaraan kurang: ${itemLabel(missing[0])} (${missing[1]}).`);
+      return;
+    }
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const [mat, qty] of Object.entries(v.requirements)) {
+        inv[mat] = (inv[mat] || 0) - qty;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      const nextXp = current.xp + 160;
+      return {
+        ...current,
+        inventory: inv,
+        ownedVehicles: [...current.ownedVehicles, v.id],
+        activeVehicle: v.id,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+      };
+    });
+    setToast(`${v.name} selesai dirakit dan langsung digunakan!`);
+  };
+
+  const consumeFoodOrRest = () => {
+    if (!profile) return;
+    if ((profile.inventory.nasi_hangat || 0) > 0) {
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        inv.nasi_hangat -= 1;
+        if (inv.nasi_hangat <= 0) delete inv.nasi_hangat;
+        return {
+          ...current,
+          inventory: inv,
+          health: Math.min(current.maxHealth, current.health + 60),
+          stamina: Math.min(current.maxStamina, current.stamina + 50),
+        };
+      });
+      setToast('Menyantap Nasi Energi (+60 HP, +50 Stamina).');
+      return;
+    }
+    if ((profile.inventory.daging_bakar || 0) > 0) {
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        inv.daging_bakar -= 1;
+        if (inv.daging_bakar <= 0) delete inv.daging_bakar;
+        return {
+          ...current,
+          inventory: inv,
+          health: Math.min(current.maxHealth, current.health + 45),
+          stamina: Math.min(current.maxStamina, current.stamina + 30),
+        };
+      });
+      setToast('Menyantap Daging Panggang (+45 HP, +30 Stamina).');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      health: Math.min(current.maxHealth, current.health + 20),
+      stamina: Math.min(current.maxStamina, current.stamina + 35),
+    }));
+    setToast('Beristirahat sejenak (+20 HP, +35 Stamina).');
+  };
+
+  const toggleTorch = () => {
+    if (!profile) return;
+    if ((profile.inventory.obor || 0) < 1 && !profile.unlockedTechs.includes('api')) {
+      setToast('Tempa Obor Damar (Kayu + Serat + Batu) atau temukan Api terlebih dahulu!');
+      return;
+    }
+    updateProfile((current) => ({ ...current, torchLit: !current.torchLit }));
+  };
+
+  const toggleVehicleMount = () => {
+    if (!profile) return;
+    if (profile.ownedVehicles.length === 0) {
+      setToast('Rakit kendaraan di tab Rumah & Armada terlebih dahulu.');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      activeVehicle: current.activeVehicle ? null : current.ownedVehicles[current.ownedVehicles.length - 1],
+    }));
+  };
+
+  const inventoryKeys = profile ? Object.keys(profile.inventory).filter((k) => (profile.inventory[k] || 0) > 0) : [];
+
+  useEffect(() => {
+    if (!profile) return;
+    if (inventoryKeys.length === 0) {
+      if (marketSellItem !== '') setMarketSellItem('');
+      if (tradeItem !== '') setTradeItem('');
+      if (postItem !== '') setPostItem('');
+      return;
+    }
+    if (!inventoryKeys.includes(marketSellItem)) setMarketSellItem(inventoryKeys[0]);
+    if (!inventoryKeys.includes(tradeItem)) setTradeItem(inventoryKeys[0]);
+    if (!inventoryKeys.includes(postItem)) setPostItem(inventoryKeys[0]);
+  }, [profile, inventoryKeys.join(','), marketSellItem, tradeItem, postItem]);
+
+  useEffect(() => {
+    if (!profile || activeTab !== 'dunia' || activeQuizTech) return;
+    const onHotkey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === '1') worldRef.current?.gatherNearest();
+      else if (e.key === '2') worldRef.current?.attackNearest();
+      else if (e.key === '3') toggleTorch();
+      else if (e.key === '4') toggleVehicleMount();
+      else if (e.key === '5') consumeFoodOrRest();
+      else if (e.key === '6') {
+        if (!profile.homePos) {
+          setToast('Kamu belum membangun rumah. Bangun di tab Rumah & Armada.');
+        } else {
+          worldRef.current?.moveToHome(profile.homePos);
+        }
+      } else if (e.key === 'h' || e.key === 'H') {
+        setHudHidden((h) => !h);
+      }
+    };
+    window.addEventListener('keydown', onHotkey);
+    return () => window.removeEventListener('keydown', onHotkey);
+  }, [profile, activeTab, activeQuizTech]);
 
   if (!profile) return <LoginScreen onEnter={enterAccount} />;
 
-  const activeVehicle = VEHICLES.find((vehicle) => vehicle.id === profile.activeVehicle);
-  const activeWeapon = WEAPONS.find((weapon) => weapon.id === profile.equippedWeapon) || WEAPONS[0];
-  const activeArmor = ARMORS.find((armor) => armor.id === profile.equippedArmor) || ARMORS[0];
-  const tabs: { id: TabKey; label: string; icon: typeof Map }[] = [
-    { id: 'dunia', label: 'Dunia', icon: Map },
-    { id: 'teknologi', label: 'Teknologi', icon: Zap },
-    { id: 'inventaris', label: 'Inventaris', icon: Backpack },
-    { id: 'peralatan', label: 'Peralatan', icon: Hammer },
-    { id: 'properti', label: 'Properti', icon: Building2 },
-    { id: 'transportasi', label: 'Transportasi', icon: Rocket },
-    { id: 'komunitas', label: 'Komunitas', icon: CircleUserRound },
+  const filteredRecipes = CRAFTING_RECIPES.filter((r) => craftFilter === 'semua' || r.category === craftFilter);
+  const hasFireTech = profile.unlockedTechs.includes('api');
+
+  const leaderboard = [
+    {
+      personalId: profile.id,
+      playerName: profile.name,
+      era: currentEra,
+      level: profile.level,
+      homeTier: profile.homeTier,
+      resourceScore: computeResourceScore(profile),
+      isSelf: true,
+    },
+    ...social.players
+      .filter((p) => p.personalId !== profile.id)
+      .map((p) => ({
+        personalId: p.personalId,
+        playerName: p.playerName,
+        era: p.era || 'kegelapan',
+        level: p.level || 1,
+        homeTier: p.homeTier || 0,
+        resourceScore: p.resourceScore || 0,
+        isSelf: false,
+      })),
+  ].sort((a, b) => b.resourceScore - a.resourceScore);
+
+  const navItems: { id: TabKey; label: string }[] = [
+    { id: 'dunia', label: 'Dunia Bumi' },
+    { id: 'tempa', label: 'Tempa & Lab' },
+    { id: 'peradaban', label: 'Peradaban' },
+    { id: 'bursa', label: 'Bursa Pemain' },
+    { id: 'rumah', label: 'Rumah & Armada' },
   ];
 
+  const filteredChat = social.messages.filter((m) => !m.channel || m.channel === chatChannel);
+
   return (
-    <div className="game-shell">
-      <header className="game-header">
+    <div className="mmo-shell">
+      {/* 3-Zone Top Bar Contract */}
+      <header className="mmo-header">
         <AppLogo />
-        <nav className={mobileNavOpen ? 'main-nav open' : 'main-nav'}>
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                className={activeTab === tab.id ? 'active' : ''}
-                onClick={() => {
-                  setActiveTab(tab.id);
-                  setMobileNavOpen(false);
-                }}
-              >
-                <Icon size={17} /> {tab.label}
-              </button>
-            );
-          })}
+
+        <nav className={mobileNavOpen ? 'mmo-nav open' : 'mmo-nav'}>
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={activeTab === item.id ? 'active' : ''}
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileNavOpen(false);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
-        <div className="header-actions">
-          <div className="coin-pill"><Coins size={16} /> {formatCoins(profile.coins)}</div>
+
+        <div className="mmo-header-actions">
+          <div className="header-stat-readout" title="Koin perdagangan antar-pemain">
+            <Coins size={15} />
+            <span className="tabular-nums">{formatCoins(profile.coins)}</span>
+          </div>
           <button
-            className="icon-button audio-toggle"
-            onClick={() => audio.setMusicEnabled((enabled) => !enabled)}
+            type="button"
+            className="header-icon-btn"
+            onClick={() => audio.setMusicEnabled((e) => !e)}
             aria-label={audio.musicEnabled ? 'Matikan musik' : 'Nyalakan musik'}
             title={audio.musicEnabled ? 'Musik aktif' : 'Musik nonaktif'}
           >
-            {audio.musicEnabled ? <Volume2 /> : <VolumeX />}
+            {audio.musicEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
           <button
-            className="icon-button audio-toggle"
-            onClick={() => audio.setCombatSoundEnabled((enabled) => !enabled)}
-            aria-label={audio.combatSoundEnabled ? 'Matikan suara pertarungan' : 'Nyalakan suara pertarungan'}
-            title={audio.combatSoundEnabled ? 'Suara pertarungan aktif' : 'Suara pertarungan nonaktif'}
+            type="button"
+            className="header-icon-btn mobile-only"
+            onClick={() => setMobileNavOpen((o) => !o)}
+            aria-label="Menu navigasi"
           >
-            {audio.combatSoundEnabled ? <Zap /> : <X />}
+            {mobileNavOpen ? <X size={16} /> : <Menu size={16} />}
           </button>
-          <button className="icon-button" onClick={() => setMobileNavOpen((open) => !open)} aria-label="Menu">
-            {mobileNavOpen ? <X /> : <Menu />}
-          </button>
-          <button className="avatar-button" onClick={logout} title="Keluar akun">
-            <span>{profile.name.slice(0, 1).toUpperCase()}</span>
-            <div><strong>{profile.name}</strong><small>LV. {profile.level}</small></div>
-            <LogOut size={16} />
+          <button type="button" className="account-btn" onClick={logout} title="Keluar akun">
+            <span>{profile.name}</span>
+            <LogOut size={14} />
           </button>
         </div>
       </header>
 
-      <main className="game-main">
-        <section className="status-strip">
-          <div>
-            <span className="status-dot" />
-            SERVER <strong>INDONESIA</strong>
-          </div>
-          <div>ERA SAAT INI <strong>{ERA_LABELS[currentEra].toUpperCase()}</strong></div>
-          <div>AKUN <strong>{profile.id}</strong></div>
-        </section>
+      {/* DUNIA BUMI: Full-Viewport Albion / Ragnarok 3D Open World */}
+      {activeTab === 'dunia' && (
+        <main className="world-stage">
+          <WorldScene
+            ref={worldRef}
+            currentPlayerId={profile.id}
+            currentPlayerName={profile.name}
+            currentEra={currentEra}
+            hasFireTech={hasFireTech}
+            localAppearance={{
+              era: currentEra,
+              equippedWeapon: profile.equippedWeapon,
+              equippedArmor: profile.equippedArmor,
+              equippedTool: profile.equippedTool,
+              activeVehicle: profile.activeVehicle,
+              torchLit: profile.torchLit,
+              isLocal: true,
+            }}
+            localHomeTier={profile.homeTier}
+            localHomePos={profile.homePos}
+            speedMultiplier={activeVehicleObj ? activeVehicleObj.speedMultiplier : 1}
+            remotePlayers={social.players}
+            farmPlots={profile.farmPlots}
+            weaponDamage={activeWeapon.damage}
+            armorDefense={activeArmor.defense}
+            timeMode={timeMode}
+            onCollect={collectResource}
+            onMove={social.sendMove}
+            onFarmPlot={interactWithFarmPlot}
+            onDamage={takeDamage}
+            onDefeat={defeatWildAnimal}
+            onSelectRemotePlayer={(p) => setSelectedRemote(p)}
+            onHudUpdate={setWorldHud}
+          />
 
-        {activeTab === 'dunia' && (
-          <div className="page-content">
-            <section className="world-hero world-hero-3d">
-              <WorldScene
-                collectedResources={
-                  (profile.inventory.kayu || 0)
-                  + (profile.inventory.batu || 0)
-                  + (profile.inventory.serat || 0)
-                  + (profile.inventory.bijih_besi || 0)
-                  + (profile.inventory.batu_bara || 0)
-                  + (profile.inventory.kristal || 0)
-                }
-                remotePlayers={social.players}
-                currentPlayerId={profile.id}
-                farmPlots={profile.farmPlots}
-                weaponDamage={activeWeapon.damage}
-                armorDefense={activeArmor.defense}
-                onCollect={collectResource}
-                onMove={social.sendMove}
-                onFarmPlot={interactWithFarmPlot}
-                onDamage={takeDamage}
-                onDefeat={defeatWildAnimal}
-              />
-              <div className="world-hud">
-                <div className="region-banner">
-                  <span>ZONE 01 • WILAYAH TERLUPAKAN</span>
-                  <strong><Compass size={15} /> Hutan Fajar</strong>
-                  <small>Bahaya: Sedang • 3 hewan liar • Pemain: {social.players.length + 1}/10</small>
+          {/* Top-Left Biome & Era Strip */}
+          {!hudHidden && (
+            <div className="hud-top-left">
+              <div className="hud-card hud-biome-card">
+                <div className="hud-meta-row">
+                  <span>{worldHud.biomeName}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">X {worldHud.playerX}, Z {worldHud.playerZ}</span>
+                  <span>·</span>
+                  <span style={{ color: ERA_COLORS[currentEra] }}>{ERA_LABELS[currentEra]}</span>
                 </div>
-
-                <div className="world-objective">
-                  <div className="objective-head"><span>JEJAK MISTERIUS</span><em>01 / 03</em></div>
-                  <h2>Suara di bawah tanah</h2>
-                  <p>Temukan jejak teknologi pertama sebelum malam menyelimuti hutan.</p>
-                  <div className="objective-step complete"><Check size={13} /> Masuki Hutan Fajar</div>
-                  <div className="objective-step"><span /> Kumpulkan bahan misterius</div>
-                  <div className="objective-step"><span /> Tempa alat pertama</div>
+                <div className="hud-sub-row">
+                  <span>Pemain Online: {Math.max(1, social.players.length)}</span>
+                  <span>·</span>
+                  <span>
+                    {worldHud.nearestLabel
+                      ? `Dekat: ${worldHud.nearestLabel} (Tekan Spasi / 1)`
+                      : 'Klik tanah/WASD gerak · Klik kanan putar kamera'}
+                  </span>
                 </div>
+                {currentEra === 'kegelapan' && !profile.torchLit && (
+                  <div className="darkness-hint">
+                    Era Kegelapan: Kumpulkan Kayu, Batu, dan Serat di sekitarmu lalu tempa Obor Damar atau temukan Api.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-                <div className="world-minimap">
-                  <div className="minimap-grid" />
-                  <span className="minimap-player" />
-                  <span className="minimap-node node-a" />
-                  <span className="minimap-node node-b" />
-                  <span className="minimap-node node-c" />
-                  <div><strong>Hutan Fajar</strong><small>N 18° • 04:42</small></div>
-                </div>
+          {/* Top-Right Radar Minimap & Atmosphere Switch */}
+          {!hudHidden && (
+            <div className="hud-top-right">
+              <div className="radar-box" aria-label="Peta Radar Dunia">
+                <div className="radar-river" style={{ top: `${50 + (riverCenterZ(worldHud.playerX) - worldHud.playerZ) * 1.1}%` }} />
+                {/* Nearby resource dots */}
+                {worldHud.nearbyNodes.slice(0, 18).map((n, idx) => {
+                  const dx = 50 + (n.x - worldHud.playerX) * 1.3;
+                  const dz = 50 + (n.z - worldHud.playerZ) * 1.3;
+                  if (dx < 6 || dx > 94 || dz < 6 || dz > 94) return null;
+                  return (
+                    <span
+                      key={idx}
+                      className="radar-dot resource"
+                      style={{ left: `${dx}%`, top: `${dz}%` }}
+                      title={RESOURCE_NAMES[n.type]}
+                    />
+                  );
+                })}
+                {/* Remote player dots colored by their Era */}
+                {social.players
+                  .filter((p) => p.personalId !== profile.id)
+                  .map((p) => {
+                    const dx = 50 + (p.x - worldHud.playerX) * 1.3;
+                    const dz = 50 + (p.y - worldHud.playerZ) * 1.3;
+                    return (
+                      <span
+                        key={p.personalId}
+                        className="radar-dot player"
+                        style={{
+                          left: `${Math.max(8, Math.min(92, dx))}%`,
+                          top: `${Math.max(8, Math.min(92, dz))}%`,
+                          background: ERA_COLORS[(p.era as keyof typeof ERA_COLORS) || 'kegelapan'],
+                        }}
+                        title={`${p.playerName} (${ERA_LABELS[(p.era as keyof typeof ERA_LABELS) || 'kegelapan']})`}
+                      />
+                    );
+                  })}
+                <span className="radar-self" />
+              </div>
 
-                <div className="world-vitals">
-                  <div className="vital-avatar">{profile.name.slice(0, 1).toUpperCase()}</div>
-                  <div className="vital-info">
-                    <div><strong>{profile.name}</strong><span>LV. {profile.level}</span></div>
-                    <div className="vital-bar hp"><span style={{ width: `${Math.max(0, (profile.health / profile.maxHealth) * 100)}%` }} /></div>
-                    <div className="vital-bar xp"><span style={{ width: `${levelProgress}%` }} /></div>
-                    <small>{profile.health}/{profile.maxHealth} HP • DEF {activeArmor.defense} • ATK {activeWeapon.damage}</small>
+              <div className="time-switcher" role="group" aria-label="Waktu Dunia">
+                <button type="button" className={timeMode === 'auto' ? 'active' : ''} onClick={() => setTimeMode('auto')} title="Sesuai Era">
+                  <Compass size={13} /> Auto
+                </button>
+                <button type="button" className={timeMode === 'day' ? 'active' : ''} onClick={() => setTimeMode('day')} title="Siang Hari">
+                  <Sun size={13} />
+                </button>
+                <button type="button" className={timeMode === 'dusk' ? 'active' : ''} onClick={() => setTimeMode('dusk')} title="Senja">
+                  <Sunset size={13} />
+                </button>
+                <button type="button" className={timeMode === 'night' ? 'active' : ''} onClick={() => setTimeMode('night')} title="Malam">
+                  <Moon size={13} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Selected Remote Player Inspector */}
+          {selectedRemote && !hudHidden && (
+            <div className="inspect-card">
+              <div className="inspect-head">
+                <div>
+                  <strong>{selectedRemote.playerName}</strong>
+                  <div className="hud-meta-row">
+                    <span>Lv.{selectedRemote.level || 1}</span>
+                    <span>·</span>
+                    <span style={{ color: ERA_COLORS[(selectedRemote.era as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
+                      {ERA_LABELS[(selectedRemote.era as keyof typeof ERA_LABELS) || 'kegelapan']}
+                    </span>
                   </div>
                 </div>
+                <button type="button" onClick={() => setSelectedRemote(null)} aria-label="Tutup">
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="inspect-gear">
+                <span>Senjata: {itemLabel(selectedRemote.equippedWeapon || 'tangan-kosong')}</span>
+                <span>Pakaian: {itemLabel(selectedRemote.equippedArmor || 'kain-lusuh')}</span>
+                <span>Rumah: {selectedRemote.homeTier ? `Tingkat ${selectedRemote.homeTier}` : 'Belum dibangun'}</span>
+              </div>
+              <div className="inspect-actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTradeTarget(selectedRemote.personalId);
+                    setActiveTab('bursa');
+                  }}
+                >
+                  Ajak Berdagang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostTarget(selectedRemote.personalId);
+                    setActiveTab('bursa');
+                  }}
+                >
+                  Kirim Paket
+                </button>
+              </div>
+            </div>
+          )}
 
-                <div className="world-event-log">
-                  <span><Trees size={13} /> Jejak hewan liar ditemukan di dekat batu.</span>
-                  <span><Sparkles size={13} /> Tap hewan untuk menyerang dengan {activeWeapon.name}.</span>
+          {/* Bottom-Left: Ragnarok Vitals + Live Chat Box */}
+          {!hudHidden && (
+            <div className="hud-bottom-left">
+              {chatOpen && (
+                <div className="world-chat-box">
+                  <div className="world-chat-tabs">
+                    {(['dunia', 'bursa', 'area'] as ChatChannel[]).map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        className={chatChannel === ch ? 'active' : ''}
+                        onClick={() => setChatChannel(ch)}
+                      >
+                        {ch === 'dunia' ? 'Dunia' : ch === 'bursa' ? 'Bursa' : 'Area'}
+                      </button>
+                    ))}
+                    <button type="button" className="chat-collapse" onClick={() => setChatOpen(false)} title="Tutup chat">
+                      <ChevronDown size={14} />
+                    </button>
+                  </div>
+                  <div className="world-chat-feed" aria-live="polite">
+                    {filteredChat.slice(-16).map((msg) => (
+                      <div key={msg.id} className="world-chat-line">
+                        <strong style={{ color: ERA_COLORS[(msg.senderEra as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
+                          {msg.senderName}
+                        </strong>
+                        <span>{msg.text}</span>
+                      </div>
+                    ))}
+                    {filteredChat.length === 0 && <div className="world-chat-empty">Belum ada percakapan di kanal ini.</div>}
+                  </div>
+                  <form
+                    className="world-chat-input"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!chatInput.trim()) return;
+                      social.sendChat(chatInput, chatChannel);
+                      setChatInput('');
+                    }}
+                  >
+                    <input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      maxLength={160}
+                      placeholder={`Pesan ke kanal ${chatChannel}...`}
+                    />
+                    <button type="submit" aria-label="Kirim pesan">
+                      <Send size={14} />
+                    </button>
+                  </form>
                 </div>
+              )}
 
-                <div className="world-actionbar">
-                  <button title="Gerak"><MousePointer2 size={18} /><span>1</span></button>
-                  <button title="Kumpulkan"><Hammer size={18} /><span>2</span></button>
-                  <button title="Tempa"><Sparkles size={18} /><span>3</span></button>
-                  <button title="Peta"><Map size={18} /><span>4</span></button>
-                  <button title="Inventaris" onClick={() => setActiveTab('inventaris')}><Backpack size={18} /><span>5</span></button>
+              <div className="vitals-panel">
+                <div className="vitals-head">
+                  <div>
+                    <strong>{profile.name}</strong>
+                    <span className="vitals-sub">{ERA_TITLES[currentEra]} · Lv.{profile.level}</span>
+                  </div>
+                  {!chatOpen && (
+                    <button type="button" className="chat-reopen-btn" onClick={() => setChatOpen(true)}>
+                      <MessageSquare size={14} /> Chat
+                    </button>
+                  )}
+                </div>
+                <div className="bars-stack">
+                  <div className="bar-row">
+                    <span>HP</span>
+                    <div className="bar-track"><div className="bar-fill hp" style={{ width: `${(profile.health / profile.maxHealth) * 100}%` }} /></div>
+                    <em className="tabular-nums">{profile.health}/{profile.maxHealth}</em>
+                  </div>
+                  <div className="bar-row">
+                    <span>STM</span>
+                    <div className="bar-track"><div className="bar-fill stm" style={{ width: `${(profile.stamina / profile.maxStamina) * 100}%` }} /></div>
+                    <em className="tabular-nums">{profile.stamina}/{profile.maxStamina}</em>
+                  </div>
+                  <div className="bar-row">
+                    <span>EXP</span>
+                    <div className="bar-track"><div className="bar-fill xp" style={{ width: `${levelProgress}%` }} /></div>
+                    <em className="tabular-nums">{levelProgress}%</em>
+                  </div>
+                </div>
+                <div className="vitals-stats">
+                  <span>ATK {activeWeapon.damage}</span>
+                  <span>·</span>
+                  <span>DEF {activeArmor.defense}</span>
+                  <span>·</span>
+                  <span>Panen x{getToolHarvestBonus(profile.equippedTool)}</span>
+                  <span>·</span>
+                  <span>Tas {Object.values(profile.inventory).reduce((a, b) => a + b, 0)}</span>
                 </div>
               </div>
-            </section>
+            </div>
+          )}
 
-            <section className="craft-panel">
-              <div>
-                <span className="mini-label">PENGOLAHAN ALAT</span>
-                <h2>Tempa Cangkul Pertanian</h2>
-                <p>Butuh 3 kayu, 2 batu, dan 1 serat. Cangkul membuka langkah pertama menuju pertanian.</p>
+          {/* Bottom-Center Collapsible Action Hotbar */}
+          <div className="hud-bottom-dock">
+            <button
+              type="button"
+              className="hud-toggle-btn"
+              onClick={() => setHudHidden((h) => !h)}
+            >
+              {hudHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+              <span>{hudHidden ? 'Tampilkan HUD' : 'Mode Luas'}</span>
+            </button>
+
+            {!hudHidden && (
+              <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
+                <button type="button" onClick={() => worldRef.current?.gatherNearest()} title="Kumpulkan sumber daya terdekat (Spasi)">
+                  <Pickaxe size={17} />
+                  <span>Kumpul</span>
+                  <kbd>1</kbd>
+                </button>
+                <button type="button" onClick={() => worldRef.current?.attackNearest()} title="Serang hewan liar terdekat">
+                  <Swords size={17} />
+                  <span>Berburu</span>
+                  <kbd>2</kbd>
+                </button>
+                <button type="button" className={profile.torchLit ? 'active' : ''} onClick={toggleTorch} title="Nyalakan / matikan obor cahaya">
+                  <Flame size={17} />
+                  <span>Obor</span>
+                  <kbd>3</kbd>
+                </button>
+                <button type="button" className={profile.activeVehicle ? 'active' : ''} onClick={toggleVehicleMount} title="Naik / turun kendaraan">
+                  <Rocket size={17} />
+                  <span>Armada</span>
+                  <kbd>4</kbd>
+                </button>
+                <button type="button" onClick={consumeFoodOrRest} title="Makan bekal atau istirahat memulihkan HP">
+                  <Heart size={17} />
+                  <span>Pulihkan</span>
+                  <kbd>5</kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!profile.homePos) {
+                      setToast('Kamu belum membangun rumah. Bangun di tab Rumah & Armada.');
+                      return;
+                    }
+                    worldRef.current?.moveToHome(profile.homePos);
+                  }}
+                  title="Pulang ke rumah pemukimanmu"
+                >
+                  <Home size={17} />
+                  <span>Rumah</span>
+                  <kbd>6</kbd>
+                </button>
               </div>
-              <div className="craft-materials">
-                <span>Kayu <strong>{profile.inventory.kayu || 0}/3</strong></span>
-                <span>Batu <strong>{profile.inventory.batu || 0}/2</strong></span>
-                <span>Serat <strong>{profile.inventory.serat || 0}/1</strong></span>
-              </div>
-              <button onClick={craftFarmingTool}>
-                {profile.inventory.cangkul ? 'Cangkul Dimiliki' : 'Tempa Cangkul'} <ArrowRight size={16} />
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* TEMPA & LAB: Creative Discovery Bench, Smelting, Equipment & Vault */}
+      {activeTab === 'tempa' && (
+        <main className="page-container">
+          <section className="page-header">
+            <div>
+              <span className="kicker">Alkimia & Teknik Material Nyata</span>
+              <h1>Tempa, Penemuan & Gudang</h1>
+              <p>
+                Tidak ada barang ajaib dari NPC. Semua alat, senjata, pakaian, dan komponen
+                ditempa sendiri dari sumber daya Bumi sesuai kajian teknik nyata.
+              </p>
+            </div>
+            <div className="page-metrics">
+              <div><strong className="tabular-nums">{inventoryKeys.length}</strong><span>Jenis di Tas</span></div>
+              <div><strong className="tabular-nums">{vaultTotalCount}/{homeCapacity}</strong><span>Gudang Rumah</span></div>
+              <div><strong className="tabular-nums">{profile.discoveredExperiments.length}/{DISCOVERY_EXPERIMENTS.length}</strong><span>Eksperimen</span></div>
+            </div>
+          </section>
+
+          {/* Creative Discovery Bench */}
+          <section className="lab-panel">
+            <div className="lab-info">
+              <span className="kicker">Meja Penemuan Kreatif</span>
+              <h2>Gabungkan 3 Bahan Alam</h2>
+              <p>
+                Uji kombinasi bahan nyata (misal: <strong>Kayu + Batu + Bijih Besi</strong> untuk Cangkul,
+                atau <strong>Bijih Besi + Batu Bara + Tanah Liat</strong> untuk peleburan besi).
+              </p>
+            </div>
+            <div className="lab-slots">
+              {labSlots.map((slot, idx) => (
+                <select
+                  key={idx}
+                  value={slot}
+                  onChange={(e) => {
+                    const next: [string, string, string] = [...labSlots] as [string, string, string];
+                    next[idx] = e.target.value;
+                    setLabSlots(next);
+                  }}
+                >
+                  <option value="">Pilih Bahan #{idx + 1}</option>
+                  {inventoryKeys.map((id) => (
+                    <option key={id} value={id}>
+                      {itemLabel(id)} ({profile.inventory[id]})
+                    </option>
+                  ))}
+                </select>
+              ))}
+              <button type="button" className="btn-primary" onClick={runDiscoveryExperiment}>
+                <Sparkles size={15} /> Uji Penemuan
               </button>
-            </section>
-
-            <section className="section-heading">
-              <div><span className="mini-label">AKTIVITAS DUNIA</span><h2>Pilih pekerjaan hari ini</h2></div>
-              <span>{profile.completedJobs} aktivitas selesai</span>
-            </section>
-            <div className="job-grid">
-              {WORLD_JOBS.map((job, index) => {
-                const Icon = job.icon;
-                const unlocked =
-                  index === 0 ||
-                  (index === 1 && profile.unlockedTechs.includes('pertanian')) ||
-                  (index === 2 && profile.unlockedTechs.includes('mesin-uap')) ||
-                  (index === 3 && profile.unlockedTechs.includes('komputer')) ||
-                  (index === 4 && profile.unlockedTechs.includes('ai'));
-                return (
-                  <article className={unlocked ? 'job-card' : 'job-card locked'} key={job.id}>
-                    <div className="job-icon"><Icon /></div>
-                    <span className="job-number">0{index + 1}</span>
-                    <h3>{job.title}</h3>
-                    <p>{unlocked ? job.description : 'Temukan teknologi yang diperlukan.'}</p>
-                    <div className="reward-row">
-                      <span><Coins size={14} /> +{job.reward}</span>
-                      <span><Zap size={14} /> +{job.xp} XP</span>
-                    </div>
-                    <button
-                      disabled={!unlocked}
-                      onClick={() => addReward(job.reward, job.xp, `${job.title} selesai. Reward diterima!`)}
-                    >
-                      {unlocked ? 'Mulai Pekerjaan' : 'Terkunci'} <ArrowRight size={16} />
-                    </button>
-                  </article>
-                );
-              })}
             </div>
-          </div>
-        )}
+          </section>
 
-        {activeTab === 'teknologi' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><Zap size={15} /> TREE TEKNOLOGI</span>
-              <h1>Jejak Peradaban</h1>
-              <p>Setiap penemuan membuka era baru dan peluang yang lebih besar.</p>
-            </section>
-            <div className="tech-timeline">
-              {TECHNOLOGIES.map((technology, index) => {
-                const Icon = technology.icon;
-                const owned = profile.unlockedTechs.includes(technology.id);
-                const available = !technology.required || profile.unlockedTechs.includes(technology.required);
-                return (
-                  <article className={`tech-card ${owned ? 'owned' : ''} ${!available ? 'locked' : ''}`} key={technology.id}>
-                    <div className="tech-index">{String(index + 1).padStart(2, '0')}</div>
-                    <div className="tech-icon"><Icon /></div>
-                    <span className="era-label">{ERA_LABELS[technology.era]}</span>
-                    <h3>{technology.name}</h3>
-                    <p>{technology.description}</p>
-                    <div className="tech-benefit"><Check size={14} /> {technology.benefit}</div>
-                    <button disabled={owned || !available} onClick={() => buyTechnology(technology)}>
-                      {owned ? 'Sudah Ditemukan' : !available ? 'Terkunci' : <>Teliti • {formatCoins(technology.cost)} <Coins size={14} /></>}
-                    </button>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'inventaris' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><ShoppingBag size={15} /> PASAR TEKNOLOGI</span>
-              <h1>Inventaris & Peralatan</h1>
-              <p>Kumpulkan barang untuk mendukung perjalanan dan pekerjaanmu.</p>
-            </section>
-            <div className="inventory-summary">
-              <Backpack />
-              <div><strong>{Object.values(profile.inventory).reduce((sum, count) => sum + count, 0)}</strong><span>Barang dimiliki</span></div>
-              <div><strong>{Object.keys(profile.inventory).length}</strong><span>Jenis barang</span></div>
-            </div>
-            <div className="shop-grid">
-              {SHOP_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const count = profile.inventory[item.id] || 0;
-                return (
-                  <article className="shop-card" key={item.id}>
-                    <div className="shop-icon"><Icon /></div>
-                    <span className="category-label">{item.category}</span>
-                    <h3>{item.name}</h3>
-                    <p>{item.description}</p>
-                    <div className="shop-footer">
-                      <span>{count > 0 ? `${count} dimiliki` : 'Belum dimiliki'}</span>
-                      <button onClick={() => buyItem(item)}><Coins size={14} /> {formatCoins(item.cost)}</button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'peralatan' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><Shield size={15} /> PERLENGKAPAN PETUALANG</span>
-              <h1>Senjata & Pertahanan</h1>
-              <p>Bergerak dari alat sederhana menuju teknologi pertahanan yang semakin kuat.</p>
-            </section>
-
-            <div className="equipment-summary">
-              <article>
-                <span>Senjata Aktif</span>
-                <strong>{activeWeapon.name}</strong>
-                <small>ATK {activeWeapon.damage}</small>
-              </article>
-              <article>
-                <span>Pakaian Aktif</span>
-                <strong>{activeArmor.name}</strong>
-                <small>DEF {activeArmor.defense}</small>
-              </article>
-              <article>
-                <span>Kondisi Tubuh</span>
-                <strong>{profile.health}/{profile.maxHealth} HP</strong>
-                <button onClick={() => updateProfile((current) => ({ ...current, health: current.maxHealth }))}>Istirahat</button>
-              </article>
-            </div>
-
-            <div className="equipment-section">
-              <div className="section-heading">
-                <div><span className="mini-label">PROGRES SENJATA</span><h2>Dari batu hingga laser</h2></div>
-                <span>Serang hewan buas untuk mendapatkan bahan</span>
+          {/* Crafting & Smelting Workbench */}
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2>Bengkel Tempa & Peleburan</h2>
+                <p>Gunakan tungku, kayu, batu, dan bijih bumi untuk menempa perlengkapan kerja.</p>
               </div>
-              <div className="equipment-grid">
-                {WEAPONS.map((weapon, index) => {
-                  const owned = (profile.inventory[weapon.id] || 0) > 0;
-                  const equipped = profile.equippedWeapon === weapon.id;
+              <div className="filter-bar">
+                {(['semua', 'alat', 'olahan', 'komponen', 'konsumsi', 'senjata', 'pakaian'] as CraftFilter[]).map((f) => (
+                  <button key={f} type="button" className={craftFilter === f ? 'active' : ''} onClick={() => setCraftFilter(f)}>
+                    {f.charAt(0).toUpperCase() + f.slice(1)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {craftFilter !== 'senjata' && craftFilter !== 'pakaian' && (
+              <div className="cards-grid three">
+                {filteredRecipes.map((recipe) => {
+                  const locked = Boolean(recipe.requiredTech && !profile.unlockedTechs.includes(recipe.requiredTech));
+                  const canCraft =
+                    !locked &&
+                    Object.entries(recipe.requirements).every(([mat, qty]) => (profile.inventory[mat] || 0) >= qty);
                   return (
-                    <article className={`equipment-card ${equipped ? 'equipped' : ''}`} key={weapon.id}>
-                      <span className="equipment-tier">TINGKAT {index + 1}</span>
-                      <div className="equipment-icon"><Hammer /></div>
-                      <h3>{weapon.name}</h3>
-                      <p>{weapon.description}</p>
-                      <strong className="equipment-stat">ATK +{weapon.damage}</strong>
-                      <div className="recipe-list">
-                        {Object.entries(weapon.requirements).map(([item, amount]) => (
-                          <span key={item}>{item.replace('_', ' ')} <b>{profile.inventory[item] || 0}/{amount}</b></span>
-                        ))}
+                    <article className={`surface-card ${locked ? 'muted' : ''}`} key={recipe.id}>
+                      <div className="card-meta">
+                        <span>{recipe.category}</span>
+                        <span>·</span>
+                        <span>{ERA_LABELS[recipe.era]}</span>
                       </div>
-                      <button onClick={() => owned ? equipItem(weapon) : craftEquipment(weapon)}>
-                        {equipped ? 'Terpasang' : owned ? 'Pasang Senjata' : 'Buat Senjata'}
+                      <h3>{recipe.outputName}</h3>
+                      <p>{recipe.description}</p>
+                      <div className="science-note">{recipe.scienceFact}</div>
+                      <div className="req-list">
+                        {Object.entries(recipe.requirements).map(([mat, qty]) => {
+                          const have = profile.inventory[mat] || 0;
+                          return (
+                            <div key={mat} className={have >= qty ? 'ok' : 'low'}>
+                              <span>{itemLabel(mat)}</span>
+                              <span className="tabular-nums">{have}/{qty}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        disabled={locked || !canCraft}
+                        onClick={() => craftRecipe(recipe)}
+                      >
+                        {locked
+                          ? `Butuh ${TECHNOLOGIES.find((t) => t.id === recipe.requiredTech)?.name}`
+                          : canCraft
+                            ? 'Tempa Sekarang'
+                            : 'Bahan Belum Cukup'}
                       </button>
                     </article>
                   );
                 })}
               </div>
-            </div>
+            )}
 
-            <div className="equipment-section">
-              <div className="section-heading">
-                <div><span className="mini-label">PROGRES PAKAIAN</span><h2>Pelindung yang layak pakai</h2></div>
-                <span>Defense mengurangi kerusakan serangan liar</span>
-              </div>
-              <div className="equipment-grid">
-                {ARMORS.map((armor, index) => {
-                  const owned = (profile.inventory[armor.id] || 0) > 0;
-                  const equipped = profile.equippedArmor === armor.id;
-                  return (
-                    <article className={`equipment-card ${equipped ? 'equipped' : ''}`} key={armor.id}>
-                      <span className="equipment-tier">TINGKAT {index + 1}</span>
-                      <div className="equipment-icon"><Shield /></div>
-                      <h3>{armor.name}</h3>
-                      <p>{armor.description}</p>
-                      <strong className="equipment-stat">DEF +{armor.defense}</strong>
-                      <div className="recipe-list">
-                        {Object.entries(armor.requirements).map(([item, amount]) => (
-                          <span key={item}>{item.replace('_', ' ')} <b>{profile.inventory[item] || 0}/{amount}</b></span>
-                        ))}
-                      </div>
-                      <button onClick={() => owned ? equipItem(armor) : craftEquipment(armor)}>
-                        {equipped ? 'Terpasang' : owned ? 'Kenakan' : 'Buat Pakaian'}
-                      </button>
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
+            {(craftFilter === 'semua' || craftFilter === 'senjata') && (
+              <>
+                <h3 className="sub-heading">Senjata Pertahanan ({activeWeapon.name} · ATK {activeWeapon.damage})</h3>
+                <div className="cards-grid three">
+                  {WEAPONS.map((w) => {
+                    const owned = w.id === 'tangan-kosong' || (profile.inventory[w.id] || 0) > 0;
+                    const equipped = profile.equippedWeapon === w.id;
+                    return (
+                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={w.id}>
+                        <div className="card-meta">
+                          <span>ATK +{w.damage}</span>
+                          <span>·</span>
+                          <span>{ERA_LABELS[w.era]}</span>
+                        </div>
+                        <h3>{w.name}</h3>
+                        <p>{w.description}</p>
+                        {Object.keys(w.requirements).length > 0 && (
+                          <div className="req-list">
+                            {Object.entries(w.requirements).map(([mat, qty]) => (
+                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                                <span>{itemLabel(mat)}</span>
+                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          disabled={equipped}
+                          onClick={() => (owned ? equipGear(w.id, 'weapon') : craftGear(w, 'weapon'))}
+                        >
+                          {equipped ? 'Sedang Dipakai' : owned ? 'Pakai Senjata' : 'Tempa Senjata'}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
-        {activeTab === 'properti' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><Home size={15} /> TEMPAT TINGGAL</span>
-              <h1>Rumah & Penginapan</h1>
-              <p>Beli rumah permanen atau sewa hotel untuk perjalananmu.</p>
-            </section>
-            <div className="property-grid">
-              {PROPERTIES.map((property) => {
-                const Icon = property.icon;
-                const owned = profile.ownedProperties.includes(property.id);
-                const rented = profile.rentedHotel === property.id;
-                return (
-                  <article className="property-card" key={property.id}>
-                    <div className="property-art"><Icon /><span>{property.type}</span></div>
-                    <div className="property-body">
-                      <h3>{property.name}</h3>
-                      <p>{property.description}</p>
-                      <button onClick={() => buyProperty(property)} disabled={owned || rented}>
-                        {owned ? 'Sudah Dimiliki' : rented ? 'Sedang Menginap' : property.type === 'hotel'
-                          ? <>Sewa • {formatCoins(property.rentCost || 0)} <Coins size={14} /></>
-                          : <>Beli • {formatCoins(property.cost)} <Coins size={14} /></>}
-                      </button>
+            {(craftFilter === 'semua' || craftFilter === 'pakaian') && (
+              <>
+                <h3 className="sub-heading">Pakaian & Pelindung Tubuh ({activeArmor.name} · DEF {activeArmor.defense})</h3>
+                <div className="cards-grid three">
+                  {ARMORS.map((a) => {
+                    const owned = a.id === 'kain-lusuh' || (profile.inventory[a.id] || 0) > 0;
+                    const equipped = profile.equippedArmor === a.id;
+                    return (
+                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={a.id}>
+                        <div className="card-meta">
+                          <span>DEF +{a.defense}</span>
+                          <span>·</span>
+                          <span>{ERA_LABELS[a.era]}</span>
+                        </div>
+                        <h3>{a.name}</h3>
+                        <p>{a.description}</p>
+                        {Object.keys(a.requirements).length > 0 && (
+                          <div className="req-list">
+                            {Object.entries(a.requirements).map(([mat, qty]) => (
+                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                                <span>{itemLabel(mat)}</span>
+                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          disabled={equipped}
+                          onClick={() => (owned ? equipGear(a.id, 'armor') : craftGear(a, 'armor'))}
+                        >
+                          {equipped ? 'Sedang Dikenakan' : owned ? 'Kenakan' : 'Jahit / Tempa'}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </section>
+
+          {/* Backpack & Personal Storage Vault */}
+          <section className="section-block two-col">
+            <div className="panel-box">
+              <div className="panel-box-head">
+                <h3><Backpack size={17} /> Tas Inventaris</h3>
+                <label className="qty-control">
+                  Jumlah pindah:
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={vaultAmount}
+                    onChange={(e) => setVaultAmount(Math.max(1, Number(e.target.value) || 1))}
+                  />
+                </label>
+              </div>
+              <div className="inventory-list">
+                {inventoryKeys.map((id) => (
+                  <div className="inventory-row" key={id}>
+                    <div>
+                      <strong>{itemLabel(id)}</strong>
+                      <small>{ITEMS[id]?.scienceNote || 'Perlengkapan siap pakai'}</small>
                     </div>
-                  </article>
-                );
-              })}
+                    <div className="inventory-row-actions">
+                      <span className="tabular-nums">{profile.inventory[id]}x</span>
+                      {ITEMS[id]?.category === 'alat' && (
+                        <button
+                          type="button"
+                          className={profile.equippedTool === id ? 'active-mini' : ''}
+                          onClick={() => equipGear(id, 'tool')}
+                        >
+                          {profile.equippedTool === id ? 'Alat Aktif' : 'Pasang'}
+                        </button>
+                      )}
+                      <button type="button" onClick={() => moveItemToVault(id, true)}>Simpan ke Gudang</button>
+                    </div>
+                  </div>
+                ))}
+                {inventoryKeys.length === 0 && (
+                  <p className="empty-note">Tas masih kosong. Jelajahi dunia untuk mengumpulkan sumber daya alam.</p>
+                )}
+              </div>
             </div>
-          </div>
-        )}
 
-        {activeTab === 'transportasi' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><Rocket size={15} /> MOBILITAS</span>
-              <h1>Transportasi</h1>
-              <p>Jelajahi dunia dengan kendaraan yang semakin cepat dan modern.</p>
-            </section>
-            <div className="vehicle-grid">
-              {VEHICLES.map((vehicle) => {
-                const Icon = vehicle.icon;
-                const owned = profile.ownedVehicles.includes(vehicle.id);
-                const active = profile.activeVehicle === vehicle.id;
-                return (
-                  <article className={active ? 'vehicle-card active' : 'vehicle-card'} key={vehicle.id}>
-                    {active && <span className="active-badge">AKTIF</span>}
-                    <div className="vehicle-icon"><Icon /></div>
-                    <h3>{vehicle.name}</h3>
-                    <p>{vehicle.description}</p>
-                    <div className="speed-meter"><span>KECEPATAN</span><strong>{vehicle.speed} KM/J</strong></div>
-                    <button onClick={() => buyVehicle(vehicle)}>
-                      {owned ? 'Gunakan Kendaraan' : <>Beli • {formatCoins(vehicle.cost)} <Coins size={14} /></>}
-                    </button>
-                  </article>
-                );
-              })}
+            <div className="panel-box">
+              <div className="panel-box-head">
+                <h3><Warehouse size={17} /> Gudang Pribadi ({vaultTotalCount}/{homeCapacity})</h3>
+                <span>Tingkatkan rumah untuk menambah kapasitas</span>
+              </div>
+              <div className="inventory-list">
+                {Object.entries(profile.vault)
+                  .filter(([, q]) => q > 0)
+                  .map(([id, qty]) => (
+                    <div className="inventory-row" key={id}>
+                      <div>
+                        <strong>{itemLabel(id)}</strong>
+                        <small>Tersimpan aman di pemukiman</small>
+                      </div>
+                      <div className="inventory-row-actions">
+                        <span className="tabular-nums">{qty}x</span>
+                        <button type="button" onClick={() => moveItemToVault(id, false)}>Ambil ke Tas</button>
+                      </div>
+                    </div>
+                  ))}
+                {vaultTotalCount === 0 && (
+                  <p className="empty-note">Gudang penyimpanan kosong. Simpan hasil tambang dan pangan berlebih di sini.</p>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          </section>
+        </main>
+      )}
 
-        {activeTab === 'komunitas' && (
-          <div className="page-content">
-            <section className="page-title">
-              <span className="eyebrow"><CircleUserRound size={15} /> KOMUNITAS ONLINE</span>
-              <h1>Pemain, Perdagangan & Pos</h1>
+      {/* PERADABAN: Real-World Science & Technology Tree */}
+      {activeTab === 'peradaban' && (
+        <main className="page-container">
+          <section className="page-header">
+            <div>
+              <span className="kicker">Kajian Ilmu Pengetahuan & Sejarah Teknologi</span>
+              <h1>Evolusi Peradaban Manusia</h1>
+              <p>
+                Setiap lompatan era membuka teknologi nyata baru dan mengubah tampilan pakaian,
+                alat, rumah, serta suasana duniamu di hadapan pemain lain.
+              </p>
+            </div>
+            <div className="page-metrics">
+              <div><strong>{ERA_LABELS[currentEra]}</strong><span>Era Melekat</span></div>
+              <div><strong className="tabular-nums">{profile.unlockedTechs.length}/{TECHNOLOGIES.length}</strong><span>Teknologi</span></div>
+            </div>
+          </section>
+
+          <div className="era-progress-strip">
+            {ERA_ORDER.map((e) => (
+              <div key={e} className={`era-step ${e === currentEra ? 'current' : ERA_ORDER.indexOf(e) < ERA_ORDER.indexOf(currentEra) ? 'done' : ''}`}>
+                <span>{ERA_LABELS[e]}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="cards-grid four">
+            {TECHNOLOGIES.map((tech, idx) => {
+              const Icon = tech.icon;
+              const owned = profile.unlockedTechs.includes(tech.id);
+              const unlockedPrereq = !tech.required || profile.unlockedTechs.includes(tech.required);
+              return (
+                <article className={`surface-card ${owned ? 'highlight' : ''} ${!unlockedPrereq ? 'muted' : ''}`} key={tech.id}>
+                  <div className="card-meta">
+                    <span>{String(idx + 1).padStart(2, '0')}</span>
+                    <span>·</span>
+                    <span>{ERA_LABELS[tech.era]}</span>
+                  </div>
+                  <div className="card-icon"><Icon size={22} /></div>
+                  <h3>{tech.name}</h3>
+                  <p>{tech.description}</p>
+                  <div className="science-note">{tech.sciencePrinciple}</div>
+                  <div className="tech-benefit-line"><Check size={14} /> {tech.benefit}</div>
+
+                  {tech.materialRequirement && (
+                    <div className="req-list">
+                      {Object.entries(tech.materialRequirement).map(([mat, qty]) => (
+                        <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                          <span>{itemLabel(mat)}</span>
+                          <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    disabled={owned || !unlockedPrereq}
+                    onClick={() => startTechDiscovery(tech)}
+                  >
+                    {owned
+                      ? 'Sudah Dikuasai'
+                      : !unlockedPrereq
+                        ? 'Terkunci'
+                        : tech.cost > 0
+                          ? `Teliti · ${formatCoins(tech.cost)} Koin`
+                          : 'Uji Pemahaman & Buka'}
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        </main>
+      )}
+
+      {/* BURSA PEMAIN: Zero-NPC Albion Marketplace, P2P Trade, Post & Leaderboard */}
+      {activeTab === 'bursa' && (
+        <main className="page-container">
+          <section className="page-header">
+            <div>
+              <span className="kicker">Ekonomi Murni Antar-Pemain · Tanpa NPC</span>
+              <h1>Bursa Pemain & Komunitas</h1>
               <p>
                 {social.connected
-                  ? `${social.players.length} pemain terhubung. Berkomunikasi, berdagang, dan kirim paket.`
-                  : 'Server multiplayer sedang tidak terhubung.'}
+                  ? `${social.players.length} perintis aktif di server. Jual hasil tambang dan tempaanmu langsung ke pemain lain.`
+                  : 'Menghubungkan ke server multiplayer...'}
               </p>
+            </div>
+            <div className="page-metrics">
+              <div><strong className="tabular-nums">{social.marketListings.length}</strong><span>Barang di Bursa</span></div>
+              <div><strong className="tabular-nums">{social.tradeOffers.length}</strong><span>Tawaran Langsung</span></div>
+              <div><strong className="tabular-nums">{social.parcels.length}</strong><span>Paket Masuk</span></div>
+            </div>
+          </section>
+
+          <div className="bursa-layout">
+            {/* Global Albion-Style Player Marketplace */}
+            <section className="panel-box span-2">
+              <div className="panel-box-head">
+                <h3><Store size={17} /> Bursa Lelang Pemain (Global Order Book)</h3>
+                <span>100% barang hasil usaha pemain</span>
+              </div>
+
+              <div className="market-sell-bar">
+                <select value={marketSellItem} onChange={(e) => setMarketSellItem(e.target.value)}>
+                  <option value="">Pilih barang dari tas...</option>
+                  {inventoryKeys.map((id) => (
+                    <option key={id} value={id}>
+                      {itemLabel(id)} (Stok: {profile.inventory[id]})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={marketSellQty}
+                  onChange={(e) => setMarketSellQty(Math.max(1, Number(e.target.value) || 1))}
+                  aria-label="Jumlah jual"
+                  placeholder="Jumlah"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={marketSellPrice}
+                  onChange={(e) => setMarketSellPrice(Math.max(1, Number(e.target.value) || 1))}
+                  aria-label="Harga per unit"
+                  placeholder="Harga/unit"
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    if (!marketSellItem) return;
+                    social.listMarketItem(marketSellItem, marketSellQty, marketSellPrice);
+                  }}
+                >
+                  Jual ke Bursa
+                </button>
+              </div>
+
+              <div className="market-table">
+                {social.marketListings.map((listing) => {
+                  const isOwn = listing.sellerId === profile.id;
+                  return (
+                    <div className="market-row" key={listing.id}>
+                      <div>
+                        <strong>{itemLabel(listing.item)}</strong>
+                        <div className="hud-meta-row">
+                          <span>Penjual: {listing.sellerName}</span>
+                          <span>·</span>
+                          <span style={{ color: ERA_COLORS[(listing.sellerEra as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
+                            {ERA_LABELS[(listing.sellerEra as keyof typeof ERA_LABELS) || 'kegelapan']}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="market-row-right">
+                        <span className="tabular-nums">{listing.quantity} unit</span>
+                        <strong className="tabular-nums price-tag">{formatCoins(listing.pricePerUnit)} koin/unit</strong>
+                        {isOwn ? (
+                          <button type="button" onClick={() => social.cancelMarketItem(listing.id)}>
+                            Batal Jual
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => social.buyMarketItem(listing.id, 1)}>
+                            Beli 1 ({formatCoins(listing.pricePerUnit)})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+                {social.marketListings.length === 0 && (
+                  <p className="empty-note">Belum ada pemain yang menjual barang di bursa. Jadilah pemasok pertama!</p>
+                )}
+              </div>
             </section>
 
-            <div className="social-grid">
-              <section className="social-panel chat-panel">
-                <div className="social-panel-head"><h2>Obrolan Dunia</h2><span>{social.connected ? 'ONLINE' : 'OFFLINE'}</span></div>
-                <div className="chat-log" aria-live="polite">
-                  {social.messages.map((message) => (
-                    <div key={message.id} className={message.senderId === profile.id ? 'chat-message own' : 'chat-message'}>
-                      <strong>{message.senderName}</strong>
-                      <p>{message.text}</p>
-                      <small>{new Date(message.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>
+            {/* Leaderboard & Online Players */}
+            <section className="panel-box">
+              <div className="panel-box-head">
+                <h3><Trophy size={17} /> Peringkat Perintis & Pemain Aktif</h3>
+                <span>Berdasarkan total sumber daya & penemuan</span>
+              </div>
+              <div className="leaderboard-list">
+                {leaderboard.map((entry, idx) => (
+                  <div className={`leaderboard-row ${entry.isSelf ? 'self' : ''}`} key={entry.personalId}>
+                    <span className="rank-num tabular-nums">#{idx + 1}</span>
+                    <div className="lb-info">
+                      <strong>{entry.playerName} {entry.isSelf ? '(Kamu)' : ''}</strong>
+                      <div className="hud-meta-row">
+                        <span style={{ color: ERA_COLORS[(entry.era as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
+                          {ERA_LABELS[(entry.era as keyof typeof ERA_LABELS) || 'kegelapan']}
+                        </span>
+                        <span>·</span>
+                        <span>Lv.{entry.level}</span>
+                        <span>·</span>
+                        <span>Rumah Lv.{entry.homeTier}</span>
+                      </div>
+                    </div>
+                    <div className="lb-score">
+                      <strong className="tabular-nums">{formatCoins(entry.resourceScore)}</strong>
+                      {!entry.isSelf && (
+                        <button type="button" onClick={() => setTradeTarget(entry.personalId)}>Pilih</button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* Direct Trade & Parcel Post */}
+            <section className="panel-box">
+              <div className="panel-box-head">
+                <h3><Package size={17} /> Perdagangan Langsung & Kirim Paket</h3>
+              </div>
+
+              <div className="sub-form">
+                <h4>Tawarkan Barang Langsung ke Pemain Online</h4>
+                <div className="form-grid-4">
+                  <input value={tradeTarget} onChange={(e) => setTradeTarget(e.target.value)} placeholder="ID Pemain (misal TO-ADI)" />
+                  <select value={tradeItem} onChange={(e) => setTradeItem(e.target.value)}>
+                    {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
+                    {inventoryKeys.map((id) => <option key={id} value={id}>{itemLabel(id)}</option>)}
+                  </select>
+                  <input type="number" min={1} max={99} value={tradeQuantity} onChange={(e) => setTradeQuantity(Number(e.target.value) || 1)} />
+                  <input type="number" min={0} value={tradePrice} onChange={(e) => setTradePrice(Number(e.target.value) || 0)} />
+                </div>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={!tradeItem}
+                  onClick={() => {
+                    if (!tradeTarget.trim() || !tradeItem) return;
+                    social.sendTrade(tradeTarget.trim(), tradeItem, tradeQuantity, tradePrice);
+                  }}
+                >
+                  Kirim Tawaran Langsung
+                </button>
+              </div>
+
+              {social.tradeOffers.length > 0 && (
+                <div className="incoming-list">
+                  {social.tradeOffers.map((offer) => (
+                    <div className="incoming-row" key={offer.id}>
+                      <span>{offer.fromName}: {offer.quantity}x {itemLabel(offer.item)} ({formatCoins(offer.price)} koin)</span>
+                      <div>
+                        <button type="button" onClick={() => social.acceptTrade(offer.id)}>Terima</button>
+                        <button type="button" onClick={() => social.declineTrade(offer.id)}>Tolak</button>
+                      </div>
                     </div>
                   ))}
-                  {social.messages.length === 0 && <p className="empty-state">Belum ada pesan.</p>}
                 </div>
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!chatInput.trim()) return;
-                    social.sendChat(chatInput);
-                    setChatInput('');
+              )}
+
+              <div className="sub-form">
+                <h4>Kirim Paket Barang (Pos Perintis)</h4>
+                <div className="form-grid-4">
+                  <input value={postTarget} onChange={(e) => setPostTarget(e.target.value)} placeholder="ID Penerima" />
+                  <select value={postItem} onChange={(e) => setPostItem(e.target.value)}>
+                    {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
+                    {inventoryKeys.map((id) => <option key={id} value={id}>{itemLabel(id)}</option>)}
+                  </select>
+                  <input type="number" min={1} max={99} value={postQuantity} onChange={(e) => setPostQuantity(Number(e.target.value) || 1)} />
+                  <input value={postMessage} onChange={(e) => setPostMessage(e.target.value)} placeholder="Catatan..." />
+                </div>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  disabled={!postItem}
+                  onClick={() => {
+                    if (!postTarget.trim() || !postItem) return;
+                    social.sendParcel(postTarget.trim(), postItem, postQuantity, postMessage);
                   }}
-                  className="social-form"
                 >
-                  <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} maxLength={140} placeholder="Kirim pesan dunia..." />
-                  <button type="submit">Kirim</button>
-                </form>
-              </section>
+                  Kirim Paket
+                </button>
+              </div>
 
-              <section className="social-panel">
-                <div className="social-panel-head"><h2>Pemain Aktif</h2><span>{social.players.length}</span></div>
-                <div className="player-list">
-                  {social.players.map((player) => (
-                    <button
-                      key={player.socketId}
-                      className={player.personalId === profile.id ? 'current' : ''}
-                      onClick={() => setTradeTarget(player.personalId)}
-                    >
-                      <span>{player.playerName.slice(0, 1).toUpperCase()}</span>
-                      <div><strong>{player.playerName}</strong><small>{player.personalId}</small></div>
-                      <em>{player.status === 'idle' ? 'Jelajah' : 'Bertarung'}</em>
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <section className="social-panel">
-                <div className="social-panel-head"><h2>Pasar Antar-Pemain</h2><span>{social.tradeOffers.length} tawaran</span></div>
-                <div className="social-form trade-form">
-                  <input value={tradeTarget} onChange={(event) => setTradeTarget(event.target.value)} placeholder="ID pemain" />
-                  <select value={tradeItem} onChange={(event) => setTradeItem(event.target.value)}>
-                    {Object.keys(profile.inventory).map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                  <input type="number" min={1} max={99} value={tradeQuantity} onChange={(event) => setTradeQuantity(Number(event.target.value))} aria-label="Jumlah" />
-                  <input type="number" min={0} value={tradePrice} onChange={(event) => setTradePrice(Number(event.target.value))} aria-label="Harga" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!tradeTarget.trim()) return;
-                      social.sendTrade(tradeTarget.trim(), tradeItem, tradeQuantity, tradePrice);
-                    }}
-                  >
-                    Tawar
-                  </button>
-                </div>
-                <div className="offer-list">
-                  {social.tradeOffers.map((offer) => (
-                    <article key={offer.id}>
-                      <div><strong>{offer.fromName}</strong><span>{offer.quantity} {offer.item} • {formatCoins(offer.price)} koin</span></div>
-                      <button onClick={() => social.acceptTrade(offer.id)}>Terima</button>
-                    </article>
-                  ))}
-                  {social.tradeOffers.length === 0 && <p className="empty-state">Tidak ada tawaran masuk.</p>}
-                </div>
-              </section>
-
-              <section className="social-panel">
-                <div className="social-panel-head"><h2>Kantor Pos</h2><span>{social.parcels.length} paket</span></div>
-                <div className="social-form post-form">
-                  <input value={postTarget} onChange={(event) => setPostTarget(event.target.value)} placeholder="ID penerima" />
-                  <select value={postItem} onChange={(event) => setPostItem(event.target.value)}>
-                    {Object.keys(profile.inventory).map((item) => <option key={item} value={item}>{item}</option>)}
-                  </select>
-                  <input type="number" min={1} max={99} value={postQuantity} onChange={(event) => setPostQuantity(Number(event.target.value))} aria-label="Jumlah paket" />
-                  <input value={postMessage} onChange={(event) => setPostMessage(event.target.value)} maxLength={140} placeholder="Pesan..." />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!postTarget.trim()) return;
-                      social.sendParcel(postTarget.trim(), postItem, postQuantity, postMessage);
-                    }}
-                  >
-                    Kirim Paket
-                  </button>
-                </div>
-                <div className="parcel-list">
+              {social.parcels.length > 0 && (
+                <div className="incoming-list">
                   {social.parcels.map((parcel) => (
-                    <article key={parcel.id}>
-                      <div><strong>Dari {parcel.fromName}</strong><span>{parcel.quantity} {parcel.item}</span><p>{parcel.message || 'Tanpa pesan.'}</p></div>
-                      <button onClick={() => social.claimParcel(parcel.id)}>Ambil</button>
-                    </article>
+                    <div className="incoming-row" key={parcel.id}>
+                      <span>Dari {parcel.fromName}: {parcel.quantity}x {itemLabel(parcel.item)}</span>
+                      <button type="button" onClick={() => social.claimParcel(parcel.id)}>Ambil</button>
+                    </div>
                   ))}
-                  {social.parcels.length === 0 && <p className="empty-state">Kotak pos kosong.</p>}
                 </div>
-              </section>
+              )}
+            </section>
+          </div>
+        </main>
+      )}
+
+      {/* RUMAH & ARMADA: 3D Visible Player Housing & Vehicles */}
+      {activeTab === 'rumah' && (
+        <main className="page-container">
+          <section className="page-header">
+            <div>
+              <span className="kicker">Pemukiman Nyata & Mobilitas Lintas Era</span>
+              <h1>Rumah & Armada Kendaraan</h1>
+              <p>
+                Rumah yang kamu bangun berdiri secara nyata di dunia 3D dan terlihat oleh seluruh pemain lain
+                sebagai penanda peradabanmu.
+              </p>
+            </div>
+            <div className="page-metrics">
+              <div><strong className="tabular-nums">Tingkat {profile.homeTier}/5</strong><span>Status Rumah</span></div>
+              <div><strong className="tabular-nums">{homeCapacity}</strong><span>Kapasitas Gudang</span></div>
+              <div><strong>{activeVehicleObj?.name || 'Jalan Kaki'}</strong><span>Transportasi</span></div>
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2>Konstruksi Rumah Pemukiman</h2>
+                <p>Dibangun langsung dari kayu, batu, bata, baja, hingga panel surya.</p>
+              </div>
+              {profile.homePos && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    setActiveTab('dunia');
+                    window.setTimeout(() => profile.homePos && worldRef.current?.moveToHome(profile.homePos), 120);
+                  }}
+                >
+                  <Home size={15} /> Pulang ke Rumahmu
+                </button>
+              )}
+            </div>
+
+            <div className="cards-grid three">
+              {HOME_BLUEPRINTS.map((bp) => {
+                const built = profile.homeTier >= bp.tier;
+                const Icon = bp.icon;
+                return (
+                  <article className={`surface-card ${built ? 'highlight' : ''}`} key={bp.id}>
+                    <div className="card-meta">
+                      <span>Tingkat {bp.tier}</span>
+                      <span>·</span>
+                      <span>{ERA_LABELS[bp.era]}</span>
+                    </div>
+                    <div className="card-icon"><Icon size={22} /></div>
+                    <h3>{bp.name}</h3>
+                    <p>{bp.description}</p>
+                    <div className="science-note">Kapasitas Gudang: {bp.storageBonus} barang</div>
+                    <div className="req-list">
+                      {Object.entries(bp.requirements).map(([mat, qty]) => (
+                        <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                          <span>{itemLabel(mat)}</span>
+                          <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={built}
+                      onClick={() => buildOrUpgradeHome(bp)}
+                    >
+                      {built ? 'Sudah Berdiri di Dunia' : 'Bangun Rumah'}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2>Perakitan Kendaraan</h2>
+                <p>Rakit sendiri alat transportasimu untuk menjelajahi tambang gunung dan hutan luas lebih cepat.</p>
+              </div>
+            </div>
+            <div className="cards-grid four">
+              {VEHICLE_BLUEPRINTS.map((v) => {
+                const owned = profile.ownedVehicles.includes(v.id);
+                const active = profile.activeVehicle === v.id;
+                const Icon = v.icon;
+                return (
+                  <article className={`surface-card ${active ? 'highlight' : ''}`} key={v.id}>
+                    <div className="card-meta">
+                      <span className="tabular-nums">{v.speedKmh} km/j</span>
+                      <span>·</span>
+                      <span>{ERA_LABELS[v.era]}</span>
+                    </div>
+                    <div className="card-icon"><Icon size={22} /></div>
+                    <h3>{v.name}</h3>
+                    <p>{v.description}</p>
+                    {!owned && (
+                      <div className="req-list">
+                        {Object.entries(v.requirements).map(([mat, qty]) => (
+                          <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                            <span>{itemLabel(mat)}</span>
+                            <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <button type="button" className="btn-outline" onClick={() => craftOrToggleVehicle(v)}>
+                      {active ? 'Turun dari Kendaraan' : owned ? 'Kendarai Sekarang' : 'Rakit Kendaraan'}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* Real-World Tech Comprehension Quiz Modal */}
+      {activeQuizTech && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="quiz-title">
+          <div className="quiz-modal">
+            <div className="quiz-head">
+              <span>Kajian Teknologi Nyata · {ERA_LABELS[activeQuizTech.era]}</span>
+              <button type="button" onClick={() => setActiveQuizTech(null)} aria-label="Tutup">
+                <X size={16} />
+              </button>
+            </div>
+            <h2 id="quiz-title">Membuka {activeQuizTech.name}</h2>
+            <p className="quiz-principle">{activeQuizTech.sciencePrinciple}</p>
+            <div className="quiz-question">{activeQuizTech.quizPrompt.question}</div>
+            <div className="quiz-options">
+              {activeQuizTech.quizPrompt.options.map((opt, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  className={quizChoice === idx ? 'selected' : ''}
+                  onClick={() => {
+                    setQuizChoice(idx);
+                    setQuizFeedback('');
+                  }}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            {quizFeedback && <p className="quiz-feedback">{quizFeedback}</p>}
+            <div className="quiz-actions">
+              <button type="button" className="btn-outline" onClick={() => setActiveQuizTech(null)}>Batal</button>
+              <button type="button" className="btn-primary" disabled={quizChoice === null} onClick={confirmTechQuiz}>
+                Verifikasi & Temukan
+              </button>
             </div>
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
-      <footer className="game-footer">
-        <AppLogo />
-        <span>TECHONLINE • BUILD YOUR FUTURE</span>
-        <span>PROGRES TERSIMPAN OTOMATIS</span>
-      </footer>
-
-      {toast && <div className="toast" role="status"><Check size={18} /> {toast}</div>}
+      {toast && (
+        <div className="toast" role="status">
+          <Check size={16} />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -77,11 +77,21 @@ async function googleFetch<T>(
   return res.json() as Promise<T>;
 }
 
+function sanitizeSheetCell(value: string | number): string | number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  const trimmed = String(value);
+  if (/^[=+\-@\t\r]/.test(trimmed)) {
+    return `'${trimmed}`;
+  }
+  return trimmed;
+}
+
 export async function findSpreadsheetInFolder(
   accessToken: string,
   folderId: string = DEFAULT_DRIVE_FOLDER_ID
 ): Promise<{ id: string; name: string; webViewLink?: string } | null> {
-  const safeFolder = folderId.replace(/'/g, '');
+  const safeFolder = folderId.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safeFolder) return null;
   const q = encodeURIComponent(
     `'${safeFolder}' in parents and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`
   );
@@ -225,21 +235,21 @@ export async function appendLoginLogToSheet(
   const range = encodeURIComponent(`'${info.loginSheetTitle}'!A:J`);
   const row = [
     new Date().toISOString(),
-    entry.personalId,
-    entry.playerName || '-',
-    entry.mode,
-    entry.googleAccount || '-',
-    entry.eventType,
-    entry.p1Score ?? '-',
-    entry.p2Score ?? '-',
-    entry.accuracy ?? '-',
-    entry.result ?? '-',
+    sanitizeSheetCell(entry.personalId),
+    sanitizeSheetCell(entry.playerName || '-'),
+    sanitizeSheetCell(entry.mode),
+    sanitizeSheetCell(entry.googleAccount || '-'),
+    sanitizeSheetCell(entry.eventType),
+    sanitizeSheetCell(entry.p1Score ?? '-'),
+    sanitizeSheetCell(entry.p2Score ?? '-'),
+    sanitizeSheetCell(entry.accuracy ?? '-'),
+    sanitizeSheetCell(entry.result ?? '-'),
   ];
 
   await googleFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       info.id
-    )}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     accessToken,
     {
       method: 'POST',
@@ -348,23 +358,23 @@ export async function appendQuestionToSheet(
   const range = encodeURIComponent(`'${info.questionsSheetTitle}'!A:L`);
   const row = [
     id,
-    q.deck,
-    q.topic,
-    q.prompt,
-    q.options[0],
-    q.options[1],
-    q.options[2],
-    q.options[3],
+    sanitizeSheetCell(q.deck),
+    sanitizeSheetCell(q.topic),
+    sanitizeSheetCell(q.prompt),
+    sanitizeSheetCell(q.options[0]),
+    sanitizeSheetCell(q.options[1]),
+    sanitizeSheetCell(q.options[2]),
+    sanitizeSheetCell(q.options[3]),
     String(q.correct),
-    q.rationale,
-    createdBy,
+    sanitizeSheetCell(q.rationale),
+    sanitizeSheetCell(createdBy),
     createdAt,
   ];
 
   await googleFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       info.id
-    )}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     accessToken,
     {
       method: 'POST',
@@ -405,23 +415,23 @@ export async function appendQuestionsBatchToSheet(
   const range = encodeURIComponent(`'${info.questionsSheetTitle}'!A:L`);
   const rows = items.map((q, idx) => [
     `xls_${baseStamp}_${idx + 1}`,
-    q.deck,
-    q.topic,
-    q.prompt,
-    q.options[0],
-    q.options[1],
-    q.options[2],
-    q.options[3],
+    sanitizeSheetCell(q.deck),
+    sanitizeSheetCell(q.topic),
+    sanitizeSheetCell(q.prompt),
+    sanitizeSheetCell(q.options[0]),
+    sanitizeSheetCell(q.options[1]),
+    sanitizeSheetCell(q.options[2]),
+    sanitizeSheetCell(q.options[3]),
     String(q.correct),
-    q.rationale,
-    createdBy,
+    sanitizeSheetCell(q.rationale),
+    sanitizeSheetCell(createdBy),
     createdAt,
   ]);
 
   await googleFetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       info.id
-    )}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    )}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     accessToken,
     {
       method: 'POST',
