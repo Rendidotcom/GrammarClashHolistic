@@ -32,6 +32,17 @@ Untuk multiplayer pada deployment terpisah, set environment variable berikut pad
 VITE_WORLD_WS_URL=wss://backend-domain.example/ws
 ```
 
+Untuk penyimpanan permanen, set environment variable backend:
+
+```bash
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
+PGSSLMODE=require
+```
+
+Saat `DATABASE_URL` tersedia, server membuat tabel PostgreSQL secara otomatis dan menyimpan
+ekonomi pemain, chat, serta paket. Tanpa variabel tersebut, server memakai penyimpanan sementara
+dalam memori untuk pengembangan lokal.
+
 Backend WebSocket dijalankan dengan `bun run dev` atau `bun run start`. Deployment Vercel
 menyajikan frontend statis; koneksi WebSocket persisten memerlukan host backend yang mendukung
 WebSocket, seperti Railway, Render, atau VPS.

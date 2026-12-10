@@ -13,6 +13,17 @@ import {
   shuffleArray,
 } from './src/data/questions.ts';
 import type { QuestionItem } from './src/types/game.ts';
+import {
+  claimParcel,
+  createParcel,
+  databaseEnabled,
+  initializeDatabase,
+  loadChatHistory,
+  loadEconomy,
+  loadPendingParcels,
+  saveChatMessage,
+  upsertEconomy,
+} from './src/server/database.ts';
 
 dotenv.config();
 
@@ -484,11 +495,21 @@ function createAndStartDuel(p1: OnlinePlayer, p2: OnlinePlayer, deck: string): v
 }
 
 async function startServer() {
+  await initializeDatabase();
+  if (databaseEnabled) {
+    const storedChat = await loadChatHistory();
+    chatHistory.push(...storedChat);
+  }
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, onlinePlayers: players.size, activeRooms: duelRooms.size });
+    res.json({
+      ok: true,
+      database: databaseEnabled ? 'postgresql' : 'memory',
+      onlinePlayers: players.size,
+      activeRooms: duelRooms.size,
+    });
   });
 
   app.get('/api/admin/status', (req, res) => {
@@ -633,6 +654,7 @@ async function startServer() {
     let currentPlayer: OnlinePlayer | null = null;
 
     ws.on('message', (raw) => {
+      void (async () => {
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(raw)) as Record<string, unknown>;
@@ -675,10 +697,16 @@ async function startServer() {
           ws,
         };
         players.set(socketId, currentPlayer);
-        economies.set(personalId, {
+        const clientEconomy = {
           coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
           inventory: sanitizeInventory(msg.inventory),
-        });
+        };
+        const storedEconomy = await loadEconomy(personalId);
+        const economy = storedEconomy || clientEconomy;
+        economies.set(personalId, economy);
+        if (databaseEnabled) {
+          await upsertEconomy(personalId, playerName, economy);
+        }
         sendWs(ws, { type: 'lobby:welcome', socketId });
         sendWs(ws, {
           type: 'lobby:zone',
@@ -687,7 +715,9 @@ async function startServer() {
           current: getZonePlayerCount(),
         });
         sendEconomyState(currentPlayer);
-        for (const parcel of parcels.get(personalId) || []) {
+        const storedParcels = await loadPendingParcels(personalId);
+        parcels.set(personalId, storedParcels);
+        for (const parcel of storedParcels) {
           sendWs(ws, { type: 'post:mail', parcel });
         }
         broadcastLobbyState();
@@ -708,10 +738,14 @@ async function startServer() {
       }
 
       if (type === 'economy:sync') {
-        economies.set(currentPlayer.personalId, {
+        const economy = {
           coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
           inventory: sanitizeInventory(msg.inventory),
-        });
+        };
+        economies.set(currentPlayer.personalId, economy);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, economy);
+        }
         return;
       }
 
@@ -727,6 +761,9 @@ async function startServer() {
         };
         chatHistory.push(chatMsg);
         if (chatHistory.length > 40) chatHistory.shift();
+        if (databaseEnabled) {
+          await saveChatMessage(chatMsg);
+        }
         for (const p of players.values()) {
           sendWs(p.ws, { type: 'chat:message', message: chatMsg });
         }
@@ -795,6 +832,10 @@ async function startServer() {
         tradeOffers.delete(offerId);
         sendEconomyState(seller);
         sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(seller.personalId, seller.playerName, sellerEconomy);
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy);
+        }
         sendWs(seller.ws, { type: 'trade:resolved', offerId });
         sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
         sendEconomyNotice(seller, `${currentPlayer.playerName} menerima perdagangan ${offer.item}.`);
@@ -832,6 +873,10 @@ async function startServer() {
         const targetParcels = parcels.get(targetPersonalId) || [];
         targetParcels.push(parcel);
         parcels.set(targetPersonalId, targetParcels);
+        if (databaseEnabled) {
+          await createParcel(targetPersonalId, parcel);
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, senderEconomy);
+        }
         const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
         if (target) sendWs(target.ws, { type: 'post:mail', parcel });
         sendEconomyState(currentPlayer);
@@ -847,7 +892,14 @@ async function startServer() {
           sendEconomyNotice(currentPlayer, 'Paket tidak ditemukan.');
           return;
         }
-        const [parcel] = targetParcels.splice(parcelIndex, 1);
+        const [inMemoryParcel] = targetParcels.splice(parcelIndex, 1);
+        const parcel = databaseEnabled
+          ? await claimParcel(currentPlayer.personalId, parcelId)
+          : inMemoryParcel;
+        if (!parcel) {
+          sendEconomyNotice(currentPlayer, 'Paket tidak ditemukan.');
+          return;
+        }
         const economy = economies.get(currentPlayer.personalId);
         if (!economy) return;
         economy.inventory[parcel.item] = (economy.inventory[parcel.item] || 0) + parcel.quantity;
@@ -1049,6 +1101,12 @@ async function startServer() {
           }
         }
       }
+      })().catch((error) => {
+        console.error('WebSocket message failed:', error);
+        if (currentPlayer) {
+          sendEconomyNotice(currentPlayer, 'Data server gagal disimpan. Coba lagi.');
+        }
+      });
     });
 
     ws.on('close', () => {
