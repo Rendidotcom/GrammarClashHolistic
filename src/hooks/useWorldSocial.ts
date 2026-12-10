@@ -117,6 +117,13 @@ export function useWorldSocial(
 
     const releaseOnPageHide = () => {
       try {
+        if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+          socketRef.current.close(1000, 'Page unload');
+        }
+      } catch {
+        // ignore close failure
+      }
+      try {
         const blob = new Blob(
           [JSON.stringify({ personalId: playerId, sessionToken, accountSecret })],
           { type: 'application/json' },

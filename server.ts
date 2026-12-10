@@ -278,7 +278,15 @@ let peakWorldPopulation = 1;
 let quickMatchWaiterId: string | null = null;
 
 function normalizePersonalId(raw: unknown): string {
-  return String(raw || '').trim().toUpperCase().slice(0, 40);
+  return String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
+}
+
+function isValidPersonalId(personalId: string): boolean {
+  return (
+    personalId.length >= 3 &&
+    personalId.length <= 30 &&
+    !/[<>"'`\\\x00-\x1f\x7f]/.test(personalId)
+  );
 }
 
 function getCurrentWorldMetrics() {
@@ -425,7 +433,9 @@ async function getRegisteredAccount(personalId: string): Promise<RegisteredAccou
         updatedAt: new Date().toISOString(),
       };
       registeredAccounts.set(personalId, loaded);
-      accountSecretHashes.set(personalId, loaded.secretHash);
+      if (loaded.secretHash) {
+        accountSecretHashes.set(personalId, loaded.secretHash);
+      }
       return loaded;
     }
   }
@@ -442,6 +452,19 @@ async function getRegisteredAccount(personalId: string): Promise<RegisteredAccou
     };
     registeredAccounts.set(personalId, legacy);
     return legacy;
+  }
+  const legacyEconomy = economies.get(personalId) || (databaseEnabled ? await loadEconomy(personalId) : null);
+  if (legacyEconomy) {
+    economies.set(personalId, legacyEconomy);
+    return {
+      personalId,
+      playerName: personalId,
+      secretHash: '',
+      pinSalt: null,
+      pinHash: null,
+      profileSnapshot: {},
+      updatedAt: new Date().toISOString(),
+    };
   }
   return null;
 }
@@ -998,10 +1021,10 @@ async function startServer() {
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
     const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
 
-    if (personalId.length < 3 || !/^[A-Z0-9_-]{3,24}$/.test(personalId)) {
+    if (!isValidPersonalId(personalId)) {
       res.status(400).json({
         code: 'INVALID_ID',
-        error: 'ID Perintis harus 3–24 karakter (huruf, angka, tanda - atau _).',
+        error: 'ID Perintis harus 3–30 karakter dan tidak boleh berisi simbol < > " \' \\.',
       });
       return;
     }
@@ -1068,64 +1091,60 @@ async function startServer() {
       return;
     }
 
-    // Login or Resume existing account
+    // Login or Resume existing/legacy account
     if (!existing) {
-      // Allow restoring a local saved profile if this server just booted from fresh memory
-      if (mode === 'resume' && rawName.length >= 2) {
-        const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
-        const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
-        const restored: RegisteredAccount = {
-          personalId,
-          playerName: rawName,
-          secretHash,
-          pinSalt: pinData.salt,
-          pinHash: pinData.hash,
-          profileSnapshot: snapshot,
-          updatedAt: new Date().toISOString(),
-        };
-        registeredAccounts.set(personalId, restored);
-        accountSecretHashes.set(personalId, secretHash);
-        if (databaseEnabled) {
-          await upsertAccount(restored);
-        }
-        const sessionToken = issuePlayerSession(personalId);
-        const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
-        res.json({
-          ok: true,
-          personalId,
-          playerName: restored.playerName,
-          sessionToken,
-          hasPin: Boolean(restored.pinHash),
-          economy: storedEconomy || null,
-          profileSnapshot: restored.profileSnapshot,
-          worldMetrics: getCurrentWorldMetrics(),
-        });
-        return;
+      // Restore or initialize legacy player cleanly when server memory restarted or migrating from earlier version
+      const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
+      const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+      const restored: RegisteredAccount = {
+        personalId,
+        playerName: rawName.length >= 2 ? rawName : personalId,
+        secretHash,
+        pinSalt: pinData.salt,
+        pinHash: pinData.hash,
+        profileSnapshot: snapshot,
+        updatedAt: new Date().toISOString(),
+      };
+      registeredAccounts.set(personalId, restored);
+      accountSecretHashes.set(personalId, secretHash);
+      if (databaseEnabled) {
+        await upsertAccount(restored);
       }
-      res.status(404).json({
-        code: 'NOT_FOUND',
-        error: `ID Perintis ${personalId} belum terdaftar di dunia. Pilih Karakter Baru untuk mendaftarkannya.`,
+      const sessionToken = issuePlayerSession(personalId);
+      const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+      res.json({
+        ok: true,
+        restored: true,
+        personalId,
+        playerName: restored.playerName,
+        sessionToken,
+        hasPin: Boolean(restored.pinHash),
+        economy: storedEconomy || null,
+        profileSnapshot: restored.profileSnapshot,
+        worldMetrics: getCurrentWorldMetrics(),
       });
       return;
     }
 
-    const secretMatches = timingSafeCompareString(existing.secretHash, secretHash);
+    const isUnclaimedLegacyStub = existing.secretHash === '' && !existing.pinHash;
+    const secretMatches = existing.secretHash ? timingSafeCompareString(existing.secretHash, secretHash) : false;
     const pinMatches = pin ? verifyPinHash(pin, existing.pinSalt, existing.pinHash) : false;
 
-    if (!secretMatches && !pinMatches) {
+    if (!isUnclaimedLegacyStub && !secretMatches && !pinMatches) {
       res.status(403).json({
         code: 'AUTH_FAILED',
         error: existing.pinHash
           ? 'PIN Pemulihan salah untuk ID Perintis ini.'
-          : 'Akun ini dibuat di perangkat lain dan belum dilengkapi PIN Pemulihan.',
+          : 'Akun ini dibuat di perangkat lain dan belum memiliki PIN Pemulihan. Atur PIN di perangkat lama (menu Rumah), atau gunakan ID lain.',
       });
       return;
     }
 
-    // If logging in via PIN from a new device, bind this device's secretHash & update name if missing
-    if (!secretMatches && pinMatches) {
+    // Bind device secret on unclaimed legacy migration or valid PIN login
+    if (isUnclaimedLegacyStub || (!secretMatches && pinMatches)) {
       existing.secretHash = secretHash;
       accountSecretHashes.set(personalId, secretHash);
+      registeredAccounts.set(personalId, existing);
       if (rawName.length >= 2 && existing.playerName === personalId) {
         existing.playerName = rawName;
       }
@@ -1134,6 +1153,10 @@ async function startServer() {
       const pinData = createPinHash(pin);
       existing.pinSalt = pinData.salt;
       existing.pinHash = pinData.hash;
+    }
+    const incomingSnapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+    if (Object.keys(incomingSnapshot).length > 0 && Object.keys(existing.profileSnapshot || {}).length === 0) {
+      existing.profileSnapshot = incomingSnapshot;
     }
     existing.updatedAt = new Date().toISOString();
     if (databaseEnabled) {

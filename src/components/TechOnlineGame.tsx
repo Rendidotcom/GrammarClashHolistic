@@ -131,27 +131,44 @@ function createProfile(id: string, name: string): PlayerProfile {
   };
 }
 
+function normalizePersonalId(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
+}
+
 function loadProfiles(): Record<string, PlayerProfile> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, Partial<PlayerProfile>>;
-    return Object.fromEntries(
-      Object.entries(parsed).map(([id, saved]) => [
-        id,
-        {
-          ...createProfile(id, saved.name || id),
-          ...saved,
-          accountSecret: saved.accountSecret || generateAccountSecret(),
-          farmPlots: saved.farmPlots || createFarmPlots(),
-          inventory: saved.inventory || {},
-          vault: saved.vault || {},
-          unlockedTechs: saved.unlockedTechs || [],
-          discoveredExperiments: saved.discoveredExperiments || [],
-          ownedVehicles: saved.ownedVehicles || [],
-        },
-      ]),
-    );
+    const normalized: Record<string, PlayerProfile> = {};
+    for (const [rawKey, saved] of Object.entries(parsed)) {
+      if (!saved || typeof saved !== 'object') continue;
+      const cleanId = normalizePersonalId(String(saved.id || rawKey));
+      if (!cleanId) continue;
+      const candidate: PlayerProfile = {
+        ...createProfile(cleanId, saved.name || cleanId),
+        ...saved,
+        id: cleanId,
+        accountSecret:
+          typeof saved.accountSecret === 'string' && saved.accountSecret.length >= 16
+            ? saved.accountSecret
+            : generateAccountSecret(),
+        farmPlots: saved.farmPlots || createFarmPlots(),
+        inventory: saved.inventory || {},
+        vault: saved.vault || {},
+        unlockedTechs: saved.unlockedTechs || [],
+        discoveredExperiments: saved.discoveredExperiments || [],
+        ownedVehicles: saved.ownedVehicles || [],
+      };
+      const existing = normalized[cleanId];
+      if (
+        !existing ||
+        new Date(candidate.lastSavedAt || 0).getTime() >= new Date(existing.lastSavedAt || 0).getTime()
+      ) {
+        normalized[cleanId] = candidate;
+      }
+    }
+    return normalized;
   } catch {
     return {};
   }
@@ -257,16 +274,18 @@ function LoginScreen({
     };
   }, []);
 
-  const normalizedId = accountId.trim().toUpperCase();
-  const savedMatch = savedProfiles.find((p) => p.id === normalizedId) || null;
+  const normalizedId = normalizePersonalId(accountId);
+  const savedMatch = savedProfiles.find((p) => normalizePersonalId(p.id) === normalizedId) || null;
   const activeIdSet = useMemo(
-    () => new Set(onlineRoster.map((p) => p.personalId.toUpperCase())),
+    () => new Set(onlineRoster.map((p) => normalizePersonalId(p.personalId))),
     [onlineRoster],
   );
+  const currentIdCheck =
+    idCheck && normalizePersonalId(idCheck.personalId) === normalizedId ? idCheck : null;
 
   useEffect(() => {
+    setIdCheck(null);
     if (normalizedId.length < 3) {
-      setIdCheck(null);
       return;
     }
     let cancelled = false;
@@ -295,8 +314,8 @@ function LoginScreen({
       setError('ID Perintis minimal 3 karakter.');
       return;
     }
-    if (!/^[A-Z0-9_-]{3,24}$/.test(id)) {
-      setError('ID hanya boleh huruf, angka, tanda - atau _ (tanpa spasi).');
+    if (/[<>"'`\\\x00-\x1f\x7f]/.test(id)) {
+      setError('ID Perintis tidak boleh berisi simbol < > " \' \\.');
       return;
     }
     if (mode === 'create' && name.length < 2) {
@@ -304,14 +323,10 @@ function LoginScreen({
       return;
     }
     if (cleanPin && cleanPin.length < 4) {
-      setError('PIN Pemulihan minimal 4 karakter.');
+      setError('PIN Pemulihan minimal 4 karakter (atau kosongkan jika tidak ingin memakai PIN).');
       return;
     }
-    if (mode === 'login' && !savedMatch && cleanPin.length < 4) {
-      setError('Masukkan PIN Pemulihan untuk masuk dari perangkat baru (atau pilih akun dari Riwayat di bawah).');
-      return;
-    }
-    if (activeIdSet.has(id) || idCheck?.active) {
+    if (activeIdSet.has(id) || currentIdCheck?.active) {
       setError(`Akun ${id} sedang dipakai bermain sekarang dan tidak bisa dimasuki bersamaan.`);
       return;
     }
@@ -521,35 +536,47 @@ function LoginScreen({
                 value={accountId}
                 onChange={(event) => setAccountId(event.target.value)}
                 placeholder="Contoh: TO-RENDI"
-                maxLength={24}
-                autoComplete="username"
+                maxLength={30}
+                autoComplete="off"
               />
             </div>
 
-            {normalizedId.length >= 3 && (idCheck || activeIdSet.has(normalizedId)) && (
-              <p
-                className={`mt-1.5 mb-0 text-xs font-semibold ${
-                  activeIdSet.has(normalizedId) || idCheck?.active
-                    ? 'text-rose-300'
-                    : mode === 'create'
-                      ? idCheck?.registered
-                        ? 'text-amber-300'
+            {normalizedId.length >= 3 && (currentIdCheck || savedMatch || activeIdSet.has(normalizedId)) && (
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p
+                  className={`m-0 text-xs font-semibold ${
+                    activeIdSet.has(normalizedId) || currentIdCheck?.active
+                      ? 'text-rose-300'
+                      : mode === 'create'
+                        ? currentIdCheck?.registered || savedMatch
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
                         : 'text-emerald-300'
-                      : idCheck?.registered || savedMatch
-                        ? 'text-emerald-300'
-                        : 'text-amber-300'
-                }`}
-              >
-                {activeIdSet.has(normalizedId) || idCheck?.active
-                  ? 'Akun ini sedang dipakai bermain sekarang — tidak bisa masuk bersamaan.'
-                  : mode === 'create'
-                    ? idCheck?.registered
-                      ? 'ID ini sudah terdaftar. Gunakan ID lain atau pindah ke tab Masuk Akun.'
-                      : 'ID tersedia untuk karakter baru.'
-                    : idCheck?.registered || savedMatch
-                      ? `Akun ${idCheck?.playerName || savedMatch?.name || normalizedId} siap dimasuki.`
-                      : 'ID belum terdaftar di dunia.'}
-              </p>
+                  }`}
+                >
+                  {activeIdSet.has(normalizedId) || currentIdCheck?.active
+                    ? 'Akun ini sedang dipakai bermain sekarang — tidak bisa masuk bersamaan.'
+                    : mode === 'create'
+                      ? savedMatch
+                        ? `ID ${savedMatch.id} sudah tersimpan di perangkat ini.`
+                        : currentIdCheck?.registered
+                          ? 'ID ini sudah terdaftar di server. Gunakan ID lain atau pindah ke tab Masuk Akun.'
+                          : 'ID tersedia untuk karakter baru.'
+                      : currentIdCheck?.registered || savedMatch
+                        ? `Akun ${currentIdCheck?.playerName || savedMatch?.name || normalizedId} siap dimasuki${currentIdCheck?.hasPin && !savedMatch ? ' (pakai PIN)' : ''}.`
+                        : 'ID lama belum ada di sesi server saat ini — klik Masuk Dunia untuk memulihkan / masuk.'}
+                </p>
+                {mode === 'create' && savedMatch && !activeIdSet.has(normalizedId) && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void quickResume(savedMatch)}
+                    className="rounded border border-emerald-400/40 bg-emerald-400/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
+                  >
+                    Lanjutkan Akun Ini
+                  </button>
+                )}
+              </div>
             )}
 
             {mode === 'create' && (
@@ -563,7 +590,7 @@ function LoginScreen({
                     onChange={(event) => setPlayerName(event.target.value)}
                     placeholder="Nama yang tampil di dunia"
                     maxLength={24}
-                    autoComplete="nickname"
+                    autoComplete="off"
                   />
                 </div>
               </>
@@ -574,7 +601,7 @@ function LoginScreen({
                 ? 'PIN Pemulihan (Opsional, 4–20 karakter)'
                 : savedMatch
                   ? 'PIN Pemulihan (Opsional untuk perangkat ini)'
-                  : 'PIN Pemulihan (Untuk masuk dari perangkat baru)'}
+                  : 'PIN Pemulihan (Opsional, isi jika akun pernah diberi PIN)'}
             </label>
             <div className="input-wrap">
               <KeyRound size={17} />
@@ -585,13 +612,13 @@ function LoginScreen({
                 onChange={(event) => setPin(event.target.value)}
                 placeholder={
                   mode === 'create'
-                    ? 'Agar akun bisa dibuka di HP/Tablet lain'
+                    ? 'Kosongkan jika tidak perlu, atau isi 4+ karakter'
                     : savedMatch
                       ? 'Kosongkan jika langsung masuk dari perangkat ini'
-                      : 'Masukkan PIN akunmu'
+                      : 'Isi PIN jika punya, atau kosongkan untuk akun lama'
                 }
                 maxLength={32}
-                autoComplete={mode === 'create' ? 'new-password' : 'current-password'}
+                autoComplete="off"
               />
             </div>
 
@@ -724,9 +751,11 @@ export function TechOnlineGame() {
   );
 
   useEffect(() => {
-    const activeId = window.localStorage.getItem(ACTIVE_KEY);
-    if (!activeId || !profiles[activeId]) return;
-    const saved = profiles[activeId];
+    const rawActiveId = window.localStorage.getItem(ACTIVE_KEY);
+    if (!rawActiveId) return;
+    const activeId = normalizePersonalId(rawActiveId);
+    const saved = profiles[activeId] || profiles[rawActiveId];
+    if (!saved) return;
     void enterAccount({
       mode: 'resume',
       id: saved.id,
@@ -824,10 +853,10 @@ export function TechOnlineGame() {
     pin: string;
     existingProfile?: PlayerProfile;
   }): Promise<string | null> => {
-    const cleanId = id.trim().toUpperCase();
+    const cleanId = normalizePersonalId(id);
     const localSaved = existingProfile || profiles[cleanId];
     if (mode === 'create' && localSaved) {
-      const msg = 'ID akun sudah ada di riwayat perangkat ini. Gunakan Masuk Akun.';
+      const msg = 'ID akun sudah ada di riwayat perangkat ini. Pindah ke Masuk Akun atau klik Lanjutkan Akun Ini.';
       setLoginError(msg);
       return msg;
     }
@@ -835,10 +864,13 @@ export function TechOnlineGame() {
     const baseProfile = localSaved || createProfile(cleanId, name || cleanId);
     setAuthBusy(true);
     setLoginError('');
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch('/api/auth/enter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           mode,
           personalId: cleanId,
@@ -886,6 +918,7 @@ export function TechOnlineGame() {
       const snap = data.profileSnapshot || {};
       const mergedProfile: PlayerProfile = {
         ...baseProfile,
+        id: cleanId,
         name: data.playerName || baseProfile.name,
         coins: data.economy?.coins ?? baseProfile.coins,
         inventory:
@@ -930,6 +963,7 @@ export function TechOnlineGame() {
       setLoginError(msg);
       return msg;
     } finally {
+      window.clearTimeout(timeoutId);
       setAuthBusy(false);
     }
   };
