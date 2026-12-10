@@ -10,6 +10,9 @@ MMORPG berbasis web tentang perjalanan teknologi dari era tradisional hingga kec
 - Inventaris barang dan alat
 - Rumah permanen serta sewa hotel
 - Pembelian dan penggunaan kendaraan
+- Dunia 3D interaktif dengan kontrol klik/tap
+- Eksplorasi sumber daya dan proses bertani bertahap
+- Multiplayer, chat, perdagangan, dan kantor pos melalui WebSocket
 
 ## Menjalankan
 
@@ -17,3 +20,13 @@ MMORPG berbasis web tentang perjalanan teknologi dari era tradisional hingga kec
 bun install
 bun run dev
 ```
+
+Untuk multiplayer pada deployment terpisah, set environment variable berikut pada frontend:
+
+```bash
+VITE_WORLD_WS_URL=wss://backend-domain.example/ws
+```
+
+Backend WebSocket dijalankan dengan `bun run dev` atau `bun run start`. Deployment Vercel
+menyajikan frontend statis; koneksi WebSocket persisten memerlukan host backend yang mendukung
+WebSocket, seperti Railway, Render, atau VPS.

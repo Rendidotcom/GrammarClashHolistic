@@ -210,6 +210,42 @@ button:disabled { cursor: not-allowed; }
   font-size:10px; font-weight:800; letter-spacing:.04em;
 }
 .craft-panel > button:hover { background:var(--green); color:#04110d; }
+.social-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding-top:34px; }
+.social-panel { min-height:420px; padding:22px; background:var(--panel); border:1px solid var(--line); }
+.social-panel-head { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:16px; }
+.social-panel-head h2 { margin:0; font-size:18px; }
+.social-panel-head span { color:var(--green); font-size:9px; font-weight:800; letter-spacing:.12em; }
+.chat-log { height:285px; overflow:auto; display:flex; flex-direction:column; gap:9px; padding-right:6px; }
+.chat-message { max-width:84%; padding:10px 12px; background:#07110f; border-left:2px solid #3f5d55; }
+.chat-message.own { align-self:flex-end; border-left:0; border-right:2px solid var(--green); }
+.chat-message strong { color:var(--green); font-size:11px; }
+.chat-message p { margin:4px 0; color:#bfd0cb; font-size:12px; line-height:1.45; }
+.chat-message small { color:#526963; font-size:9px; }
+.social-form { display:flex; gap:8px; margin-top:14px; }
+.social-form input,.social-form select {
+  min-width:0; height:38px; padding:0 10px; color:var(--ink); background:#07110f;
+  border:1px solid var(--line); outline:none;
+}
+.social-form input:focus,.social-form select:focus { border-color:var(--green); }
+.social-form input { flex:1; }
+.social-form button,.offer-list button,.parcel-list button {
+  height:38px; padding:0 14px; border:1px solid rgba(37,224,161,.35);
+  background:rgba(37,224,161,.08); color:var(--green); font-size:10px; font-weight:800;
+}
+.social-form button:hover,.offer-list button:hover,.parcel-list button:hover { background:var(--green); color:#04110d; }
+.player-list,.offer-list,.parcel-list { display:flex; flex-direction:column; gap:8px; }
+.player-list button { display:grid; grid-template-columns:34px 1fr auto; align-items:center; gap:10px; padding:10px; text-align:left; color:var(--ink); background:#07110f; border:1px solid var(--line); }
+.player-list button.current { border-color:rgba(37,224,161,.45); }
+.player-list button > span { width:34px; height:34px; display:grid; place-items:center; border-radius:50%; background:var(--green); color:#04110d; font-weight:900; }
+.player-list button div { display:grid; }
+.player-list small { color:var(--muted); font-size:9px; }
+.player-list em { color:#718982; font-size:9px; font-style:normal; }
+.trade-form,.post-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.trade-form button,.post-form button { grid-column:1/-1; }
+.offer-list article,.parcel-list article { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px; background:#07110f; border:1px solid var(--line); }
+.offer-list article div,.parcel-list article div { display:grid; gap:3px; }
+.offer-list span,.parcel-list span,.parcel-list p { color:var(--muted); font-size:11px; margin:0; }
+.empty-state { color:#526963; font-size:11px; text-align:center; padding:24px 8px; }
 .hero-background { position:absolute; inset:0; overflow:hidden; }
 .sun { position:absolute;width:220px;height:220px;border-radius:50%;right:17%;top:43px;background:radial-gradient(circle,#6eebbc 0%,rgba(37,224,161,.16) 45%,transparent 70%); }
 .mountain { position:absolute; bottom:0; width:65%; height:60%; background:#102d24; clip-path:polygon(0 100%,25% 40%,39% 70%,58% 13%,76% 58%,89% 33%,100% 100%); }
@@ -312,6 +348,7 @@ button:disabled { cursor: not-allowed; }
   .tech-timeline { grid-template-columns:repeat(3,1fr); }
   .craft-panel { grid-template-columns:1fr; }
   .craft-materials { flex-wrap:wrap; }
+  .social-grid { grid-template-columns:1fr; }
 }
 @media (max-width: 800px) {
   .login-page { padding:28px 20px 20px; }
@@ -356,4 +393,7 @@ button:disabled { cursor: not-allowed; }
   .inventory-summary { gap:10px; }
   .inventory-summary div { padding:0 12px; }
   .status-strip div:last-child { display:none; }
+  .social-panel { padding:16px; }
+  .trade-form,.post-form { grid-template-columns:1fr; }
+  .trade-form button,.post-form button { grid-column:auto; }
 }

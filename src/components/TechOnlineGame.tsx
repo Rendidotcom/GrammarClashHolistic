@@ -32,11 +32,21 @@ import {
   type TechEra,
 } from '../gameData';
 import { WorldScene, type ResourceType } from './WorldScene';
+import { useWorldSocial } from '../hooks/useWorldSocial';
 
 const STORAGE_KEY = 'techonline_profiles_v1';
 const ACTIVE_KEY = 'techonline_active_profile_v1';
 
-type TabKey = 'dunia' | 'teknologi' | 'inventaris' | 'properti' | 'transportasi';
+type TabKey = 'dunia' | 'teknologi' | 'inventaris' | 'properti' | 'transportasi' | 'komunitas';
+
+function createFarmPlots(): PlayerProfile['farmPlots'] {
+  return [
+    { id: 'plot-1', stage: 'empty' },
+    { id: 'plot-2', stage: 'empty' },
+    { id: 'plot-3', stage: 'empty' },
+    { id: 'plot-4', stage: 'empty' },
+  ];
+}
 
 function createProfile(id: string, name: string): PlayerProfile {
   const now = new Date().toISOString();
@@ -53,6 +63,7 @@ function createProfile(id: string, name: string): PlayerProfile {
     ownedVehicles: [],
     activeVehicle: null,
     completedJobs: 0,
+    farmPlots: createFarmPlots(),
     createdAt: now,
     lastSavedAt: now,
   };
@@ -61,7 +72,14 @@ function createProfile(id: string, name: string): PlayerProfile {
 function loadProfiles(): Record<string, PlayerProfile> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, PlayerProfile>) : {};
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, PlayerProfile>;
+    return Object.fromEntries(
+      Object.entries(parsed).map(([id, savedProfile]) => [
+        id,
+        { ...savedProfile, farmPlots: savedProfile.farmPlots || createFarmPlots() },
+      ]),
+    );
   } catch {
     return {};
   }
@@ -209,6 +227,21 @@ export function TechOnlineGame() {
   const [activeTab, setActiveTab] = useState<TabKey>('dunia');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [toast, setToast] = useState('');
+  const [chatInput, setChatInput] = useState('');
+  const [tradeTarget, setTradeTarget] = useState('');
+  const [tradeItem, setTradeItem] = useState('kayu');
+  const [tradeQuantity, setTradeQuantity] = useState(1);
+  const [tradePrice, setTradePrice] = useState(10);
+  const [postTarget, setPostTarget] = useState('');
+  const [postItem, setPostItem] = useState('kayu');
+  const [postQuantity, setPostQuantity] = useState(1);
+  const [postMessage, setPostMessage] = useState('');
+
+  const social = useWorldSocial(
+    profile?.id || '',
+    profile?.name || '',
+    { coins: profile?.coins || 0, inventory: profile?.inventory || {} },
+  );
 
   useEffect(() => {
     const activeId = window.localStorage.getItem(ACTIVE_KEY);
@@ -230,6 +263,42 @@ export function TechOnlineGame() {
     const timeout = window.setTimeout(() => setToast(''), 2600);
     return () => window.clearTimeout(timeout);
   }, [toast]);
+
+  useEffect(() => {
+    if (social.notice) setToast(social.notice);
+  }, [social.notice]);
+
+  useEffect(() => {
+    if (!profile || !social.economyUpdate) return;
+    setProfile((current) => current ? {
+      ...current,
+      coins: social.economyUpdate?.coins ?? current.coins,
+      inventory: social.economyUpdate?.inventory ?? current.inventory,
+    } : current);
+  }, [social.economyUpdate]);
+
+  useEffect(() => {
+    if (!profile) return;
+    const nextReady = profile.farmPlots
+      .filter((plot) => plot.stage === 'watered' && plot.readyAt)
+      .map((plot) => Math.max(0, new Date(plot.readyAt || 0).getTime() - Date.now()))
+      .sort((a, b) => a - b)[0];
+    if (nextReady === undefined) return;
+    const timeout = window.setTimeout(() => {
+      setProfile((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          farmPlots: current.farmPlots.map((plot) =>
+            plot.stage === 'watered' && plot.readyAt && new Date(plot.readyAt).getTime() <= Date.now()
+              ? { ...plot, stage: 'ready' as const }
+              : plot,
+          ),
+        };
+      });
+    }, Math.min(nextReady + 100, 12000));
+    return () => window.clearTimeout(timeout);
+  }, [profile?.farmPlots]);
 
   const updateProfile = (update: (current: PlayerProfile) => PlayerProfile) => {
     setProfile((current) => (current ? update(current) : current));
@@ -300,6 +369,72 @@ export function TechOnlineGame() {
       };
     });
     setToast(`${type.charAt(0).toUpperCase() + type.slice(1)} dikumpulkan +${resourceXp} XP.`);
+  };
+
+  const interactWithFarmPlot = (plotId: string) => {
+    if (!profile) return;
+    const plot = profile.farmPlots.find((item) => item.id === plotId);
+    if (!plot) return;
+
+    if (plot.stage === 'empty') {
+      if ((profile.inventory.cangkul || 0) < 1 || (profile.inventory.bibit || 0) < 1) {
+        setToast('Butuh cangkul dan 1 bibit padi.');
+        return;
+      }
+      updateProfile((current) => ({
+        ...current,
+        inventory: {
+          ...current.inventory,
+          bibit: (current.inventory.bibit || 0) - 1,
+        },
+        farmPlots: current.farmPlots.map((item) =>
+          item.id === plotId ? { ...item, stage: 'planted' as const } : item,
+        ),
+      }));
+      setToast('Bibit ditanam. Kunjungi plot lagi untuk menyiram.');
+      return;
+    }
+
+    if (plot.stage === 'planted') {
+      updateProfile((current) => ({
+        ...current,
+        farmPlots: current.farmPlots.map((item) =>
+          item.id === plotId
+            ? { ...item, stage: 'watered' as const, readyAt: new Date(Date.now() + 12000).toISOString() }
+            : item,
+        ),
+      }));
+      setToast('Tanaman disiram. Tunggu 12 detik hingga siap panen.');
+      return;
+    }
+
+    if (plot.stage === 'watered') {
+      if (!plot.readyAt || new Date(plot.readyAt).getTime() > Date.now()) {
+        setToast('Tanaman masih tumbuh. Kembali lagi sebentar.');
+        return;
+      }
+      updateProfile((current) => ({
+        ...current,
+        farmPlots: current.farmPlots.map((item) =>
+          item.id === plotId ? { id: plotId, stage: 'ready' as const } : item,
+        ),
+      }));
+      return;
+    }
+
+    updateProfile((current) => {
+      const nextXp = current.xp + 45;
+      return {
+        ...current,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        inventory: { ...current.inventory, padi: (current.inventory.padi || 0) + 3 },
+        farmPlots: current.farmPlots.map((item) =>
+          item.id === plotId ? { id: plotId, stage: 'empty' as const } : item,
+        ),
+      };
+    });
+    setToast('Panen berhasil: +3 padi dan 45 XP.');
   };
 
   const craftFarmingTool = () => {
@@ -431,6 +566,7 @@ export function TechOnlineGame() {
     { id: 'inventaris', label: 'Inventaris', icon: Backpack },
     { id: 'properti', label: 'Properti', icon: Building2 },
     { id: 'transportasi', label: 'Transportasi', icon: Rocket },
+    { id: 'komunitas', label: 'Komunitas', icon: CircleUserRound },
   ];
 
   return (
@@ -482,7 +618,12 @@ export function TechOnlineGame() {
             <section className="world-hero world-hero-3d">
               <WorldScene
                 collectedResources={(profile.inventory.kayu || 0) + (profile.inventory.batu || 0) + (profile.inventory.serat || 0)}
+                remotePlayers={social.players}
+                currentPlayerId={profile.id}
+                farmPlots={profile.farmPlots}
                 onCollect={collectResource}
+                onMove={social.sendMove}
+                onFarmPlot={interactWithFarmPlot}
               />
               <div className="hero-content">
                 <span className="eyebrow"><Star size={15} /> PERJALANAN KAMU</span>
@@ -671,6 +812,125 @@ export function TechOnlineGame() {
                   </article>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'komunitas' && (
+          <div className="page-content">
+            <section className="page-title">
+              <span className="eyebrow"><CircleUserRound size={15} /> KOMUNITAS ONLINE</span>
+              <h1>Pemain, Perdagangan & Pos</h1>
+              <p>
+                {social.connected
+                  ? `${social.players.length} pemain terhubung. Berkomunikasi, berdagang, dan kirim paket.`
+                  : 'Server multiplayer sedang tidak terhubung.'}
+              </p>
+            </section>
+
+            <div className="social-grid">
+              <section className="social-panel chat-panel">
+                <div className="social-panel-head"><h2>Obrolan Dunia</h2><span>{social.connected ? 'ONLINE' : 'OFFLINE'}</span></div>
+                <div className="chat-log" aria-live="polite">
+                  {social.messages.map((message) => (
+                    <div key={message.id} className={message.senderId === profile.id ? 'chat-message own' : 'chat-message'}>
+                      <strong>{message.senderName}</strong>
+                      <p>{message.text}</p>
+                      <small>{new Date(message.timestamp).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>
+                    </div>
+                  ))}
+                  {social.messages.length === 0 && <p className="empty-state">Belum ada pesan.</p>}
+                </div>
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!chatInput.trim()) return;
+                    social.sendChat(chatInput);
+                    setChatInput('');
+                  }}
+                  className="social-form"
+                >
+                  <input value={chatInput} onChange={(event) => setChatInput(event.target.value)} maxLength={140} placeholder="Kirim pesan dunia..." />
+                  <button type="submit">Kirim</button>
+                </form>
+              </section>
+
+              <section className="social-panel">
+                <div className="social-panel-head"><h2>Pemain Aktif</h2><span>{social.players.length}</span></div>
+                <div className="player-list">
+                  {social.players.map((player) => (
+                    <button
+                      key={player.socketId}
+                      className={player.personalId === profile.id ? 'current' : ''}
+                      onClick={() => setTradeTarget(player.personalId)}
+                    >
+                      <span>{player.playerName.slice(0, 1).toUpperCase()}</span>
+                      <div><strong>{player.playerName}</strong><small>{player.personalId}</small></div>
+                      <em>{player.status === 'idle' ? 'Jelajah' : 'Bertarung'}</em>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="social-panel">
+                <div className="social-panel-head"><h2>Pasar Antar-Pemain</h2><span>{social.tradeOffers.length} tawaran</span></div>
+                <div className="social-form trade-form">
+                  <input value={tradeTarget} onChange={(event) => setTradeTarget(event.target.value)} placeholder="ID pemain" />
+                  <select value={tradeItem} onChange={(event) => setTradeItem(event.target.value)}>
+                    {Object.keys(profile.inventory).map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <input type="number" min={1} max={99} value={tradeQuantity} onChange={(event) => setTradeQuantity(Number(event.target.value))} aria-label="Jumlah" />
+                  <input type="number" min={0} value={tradePrice} onChange={(event) => setTradePrice(Number(event.target.value))} aria-label="Harga" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!tradeTarget.trim()) return;
+                      social.sendTrade(tradeTarget.trim(), tradeItem, tradeQuantity, tradePrice);
+                    }}
+                  >
+                    Tawar
+                  </button>
+                </div>
+                <div className="offer-list">
+                  {social.tradeOffers.map((offer) => (
+                    <article key={offer.id}>
+                      <div><strong>{offer.fromName}</strong><span>{offer.quantity} {offer.item} • {formatCoins(offer.price)} koin</span></div>
+                      <button onClick={() => social.acceptTrade(offer.id)}>Terima</button>
+                    </article>
+                  ))}
+                  {social.tradeOffers.length === 0 && <p className="empty-state">Tidak ada tawaran masuk.</p>}
+                </div>
+              </section>
+
+              <section className="social-panel">
+                <div className="social-panel-head"><h2>Kantor Pos</h2><span>{social.parcels.length} paket</span></div>
+                <div className="social-form post-form">
+                  <input value={postTarget} onChange={(event) => setPostTarget(event.target.value)} placeholder="ID penerima" />
+                  <select value={postItem} onChange={(event) => setPostItem(event.target.value)}>
+                    {Object.keys(profile.inventory).map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                  <input type="number" min={1} max={99} value={postQuantity} onChange={(event) => setPostQuantity(Number(event.target.value))} aria-label="Jumlah paket" />
+                  <input value={postMessage} onChange={(event) => setPostMessage(event.target.value)} maxLength={140} placeholder="Pesan..." />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!postTarget.trim()) return;
+                      social.sendParcel(postTarget.trim(), postItem, postQuantity, postMessage);
+                    }}
+                  >
+                    Kirim Paket
+                  </button>
+                </div>
+                <div className="parcel-list">
+                  {social.parcels.map((parcel) => (
+                    <article key={parcel.id}>
+                      <div><strong>Dari {parcel.fromName}</strong><span>{parcel.quantity} {parcel.item}</span><p>{parcel.message || 'Tanpa pesan.'}</p></div>
+                      <button onClick={() => social.claimParcel(parcel.id)}>Ambil</button>
+                    </article>
+                  ))}
+                  {social.parcels.length === 0 && <p className="empty-state">Kotak pos kosong.</p>}
+                </div>
+              </section>
             </div>
           </div>
         )}

@@ -110,6 +110,31 @@ interface OnlinePlayer {
   ws: WebSocket;
 }
 
+interface EconomyState {
+  coins: number;
+  inventory: Record<string, number>;
+}
+
+interface TradeOffer {
+  id: string;
+  fromSocketId: string;
+  fromPersonalId: string;
+  fromName: string;
+  toPersonalId: string;
+  item: string;
+  quantity: number;
+  price: number;
+}
+
+interface Parcel {
+  id: string;
+  fromName: string;
+  item: string;
+  quantity: number;
+  message: string;
+  sentAt: string;
+}
+
 interface PlazaChatMessage {
   id: string;
   senderId: string;
@@ -153,6 +178,9 @@ interface ServerDuelRoom {
 }
 
 const players = new Map<string, OnlinePlayer>();
+const economies = new Map<string, EconomyState>();
+const tradeOffers = new Map<string, TradeOffer>();
+const parcels = new Map<string, Parcel[]>();
 const pendingChallenges = new Map<string, PendingChallenge>();
 const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
@@ -161,6 +189,25 @@ let quickMatchWaiterId: string | null = null;
 function sendWs(ws: WebSocket | undefined, payload: unknown): void {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify(payload));
+}
+
+function sanitizeInventory(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, count]) => /^[a-z0-9_-]{1,32}$/i.test(key) && Number.isFinite(Number(count)))
+      .map(([key, count]) => [key, Math.max(0, Math.floor(Number(count)))]),
+  );
+}
+
+function sendEconomyState(player: OnlinePlayer): void {
+  const economy = economies.get(player.personalId);
+  if (!economy) return;
+  sendWs(player.ws, { type: 'economy:state', ...economy });
+}
+
+function sendEconomyNotice(player: OnlinePlayer, text: string): void {
+  sendWs(player.ws, { type: 'economy:notice', text });
 }
 
 function serializePlayers() {
@@ -611,7 +658,15 @@ async function startServer() {
           ws,
         };
         players.set(socketId, currentPlayer);
+        economies.set(personalId, {
+          coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
+          inventory: sanitizeInventory(msg.inventory),
+        });
         sendWs(ws, { type: 'lobby:welcome', socketId });
+        sendEconomyState(currentPlayer);
+        for (const parcel of parcels.get(personalId) || []) {
+          sendWs(ws, { type: 'post:mail', parcel });
+        }
         broadcastLobbyState();
         return;
       }
@@ -626,6 +681,14 @@ async function startServer() {
         currentPlayer.x = Math.max(8, Math.min(92, Math.round(x)));
         currentPlayer.y = Math.max(14, Math.min(86, Math.round(y)));
         broadcastLobbyState();
+        return;
+      }
+
+      if (type === 'economy:sync') {
+        economies.set(currentPlayer.personalId, {
+          coins: Math.max(0, Math.floor(Number(msg.coins) || 0)),
+          inventory: sanitizeInventory(msg.inventory),
+        });
         return;
       }
 
@@ -644,6 +707,131 @@ async function startServer() {
         for (const p of players.values()) {
           sendWs(p.ws, { type: 'chat:message', message: chatMsg });
         }
+        return;
+      }
+
+      if (type === 'trade:create') {
+        const targetPersonalId = String(msg.targetPersonalId || '').trim().slice(0, 40);
+        const item = String(msg.item || '').trim().toLowerCase().slice(0, 32);
+        const quantity = Math.floor(Number(msg.quantity));
+        const price = Math.floor(Number(msg.price));
+        const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
+        const senderEconomy = economies.get(currentPlayer.personalId);
+        if (!target || target.socketId === socketId || !senderEconomy) {
+          sendEconomyNotice(currentPlayer, 'Pemain tujuan tidak tersedia.');
+          return;
+        }
+        if (!/^[a-z0-9_-]+$/.test(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
+          sendEconomyNotice(currentPlayer, 'Penawaran perdagangan tidak valid.');
+          return;
+        }
+        if ((senderEconomy.inventory[item] || 0) < quantity) {
+          sendEconomyNotice(currentPlayer, 'Barang yang ditawarkan tidak cukup.');
+          return;
+        }
+        const offer: TradeOffer = {
+          id: `trade_${crypto.randomBytes(5).toString('hex')}`,
+          fromSocketId: socketId,
+          fromPersonalId: currentPlayer.personalId,
+          fromName: currentPlayer.playerName,
+          toPersonalId: targetPersonalId,
+          item,
+          quantity,
+          price,
+        };
+        tradeOffers.set(offer.id, offer);
+        sendWs(target.ws, { type: 'trade:offer', offer });
+        sendEconomyNotice(currentPlayer, `Penawaran dikirim kepada ${target.playerName}.`);
+        return;
+      }
+
+      if (type === 'trade:accept') {
+        const offerId = String(msg.offerId || '');
+        const offer = tradeOffers.get(offerId);
+        if (!offer || offer.toPersonalId !== currentPlayer.personalId) {
+          sendEconomyNotice(currentPlayer, 'Penawaran perdagangan tidak ditemukan.');
+          return;
+        }
+        const seller = players.get(offer.fromSocketId);
+        const sellerEconomy = economies.get(offer.fromPersonalId);
+        const buyerEconomy = economies.get(currentPlayer.personalId);
+        if (!seller || !sellerEconomy || !buyerEconomy) {
+          tradeOffers.delete(offerId);
+          sendEconomyNotice(currentPlayer, 'Penjual sudah tidak tersedia.');
+          return;
+        }
+        if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || buyerEconomy.coins < offer.price) {
+          tradeOffers.delete(offerId);
+          sendEconomyNotice(currentPlayer, 'Barang atau koin tidak lagi mencukupi.');
+          return;
+        }
+        sellerEconomy.inventory[offer.item] -= offer.quantity;
+        sellerEconomy.coins += offer.price;
+        buyerEconomy.coins -= offer.price;
+        buyerEconomy.inventory[offer.item] = (buyerEconomy.inventory[offer.item] || 0) + offer.quantity;
+        tradeOffers.delete(offerId);
+        sendEconomyState(seller);
+        sendEconomyState(currentPlayer);
+        sendWs(seller.ws, { type: 'trade:resolved', offerId });
+        sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
+        sendEconomyNotice(seller, `${currentPlayer.playerName} menerima perdagangan ${offer.item}.`);
+        sendEconomyNotice(currentPlayer, `Perdagangan berhasil: ${offer.quantity} ${offer.item}.`);
+        return;
+      }
+
+      if (type === 'post:send') {
+        const targetPersonalId = String(msg.targetPersonalId || '').trim().slice(0, 40);
+        const item = String(msg.item || '').trim().toLowerCase().slice(0, 32);
+        const quantity = Math.floor(Number(msg.quantity));
+        const message = String(msg.message || '').trim().slice(0, 140);
+        const senderEconomy = economies.get(currentPlayer.personalId);
+        if (!targetPersonalId || targetPersonalId === currentPlayer.personalId || !senderEconomy) {
+          sendEconomyNotice(currentPlayer, 'Penerima paket tidak valid.');
+          return;
+        }
+        if (!/^[a-z0-9_-]+$/.test(item) || quantity < 1 || quantity > 99) {
+          sendEconomyNotice(currentPlayer, 'Paket tidak valid.');
+          return;
+        }
+        if ((senderEconomy.inventory[item] || 0) < quantity) {
+          sendEconomyNotice(currentPlayer, 'Barang untuk paket tidak cukup.');
+          return;
+        }
+        senderEconomy.inventory[item] -= quantity;
+        const parcel: Parcel = {
+          id: `pkg_${crypto.randomBytes(5).toString('hex')}`,
+          fromName: currentPlayer.playerName,
+          item,
+          quantity,
+          message,
+          sentAt: new Date().toISOString(),
+        };
+        const targetParcels = parcels.get(targetPersonalId) || [];
+        targetParcels.push(parcel);
+        parcels.set(targetPersonalId, targetParcels);
+        const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
+        if (target) sendWs(target.ws, { type: 'post:mail', parcel });
+        sendEconomyState(currentPlayer);
+        sendEconomyNotice(currentPlayer, `Paket dikirim kepada ${targetPersonalId}.`);
+        return;
+      }
+
+      if (type === 'post:claim') {
+        const parcelId = String(msg.parcelId || '');
+        const targetParcels = parcels.get(currentPlayer.personalId) || [];
+        const parcelIndex = targetParcels.findIndex((parcel) => parcel.id === parcelId);
+        if (parcelIndex < 0) {
+          sendEconomyNotice(currentPlayer, 'Paket tidak ditemukan.');
+          return;
+        }
+        const [parcel] = targetParcels.splice(parcelIndex, 1);
+        const economy = economies.get(currentPlayer.personalId);
+        if (!economy) return;
+        economy.inventory[parcel.item] = (economy.inventory[parcel.item] || 0) + parcel.quantity;
+        parcels.set(currentPlayer.personalId, targetParcels);
+        sendEconomyState(currentPlayer);
+        sendWs(currentPlayer.ws, { type: 'post:resolved', parcelId });
+        sendEconomyNotice(currentPlayer, `Paket diterima: ${parcel.quantity} ${parcel.item}.`);
         return;
       }
 

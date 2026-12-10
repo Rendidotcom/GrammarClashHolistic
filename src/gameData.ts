@@ -76,6 +76,7 @@ export interface PlayerProfile {
   ownedVehicles: string[];
   activeVehicle: string | null;
   completedJobs: number;
+  farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;
   createdAt: string;
   lastSavedAt: string;
 }
@@ -171,6 +172,14 @@ export const TECHNOLOGIES: Technology[] = [
 ];
 
 export const SHOP_ITEMS: ShopItem[] = [
+  {
+    id: 'bibit',
+    name: 'Bibit Padi',
+    category: 'bahan',
+    cost: 18,
+    description: 'Benih untuk menanam pangan di plot pertanian.',
+    icon: Sparkles,
+  },
   {
     id: 'kapak',
     name: 'Kapak Batu',
