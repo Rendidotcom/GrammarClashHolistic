@@ -31,6 +31,7 @@ import {
   type PlayerProfile,
   type TechEra,
 } from '../gameData';
+import { WorldScene, type ResourceType } from './WorldScene';
 
 const STORAGE_KEY = 'techonline_profiles_v1';
 const ACTIVE_KEY = 'techonline_active_profile_v1';
@@ -287,6 +288,51 @@ export function TechOnlineGame() {
     setToast(message);
   };
 
+  const collectResource = (type: ResourceType) => {
+    const resourceXp = type === 'batu' ? 12 : 10;
+    updateProfile((current) => {
+      const nextXp = current.xp + resourceXp;
+      return {
+        ...current,
+        inventory: { ...current.inventory, [type]: (current.inventory[type] || 0) + 1 },
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+      };
+    });
+    setToast(`${type.charAt(0).toUpperCase() + type.slice(1)} dikumpulkan +${resourceXp} XP.`);
+  };
+
+  const craftFarmingTool = () => {
+    if (!profile) return;
+    const requirements = { kayu: 3, batu: 2, serat: 1 };
+    const hasMaterials = Object.entries(requirements).every(
+      ([item, amount]) => (profile.inventory[item] || 0) >= amount,
+    );
+    if (!hasMaterials) {
+      setToast('Bahan belum cukup: 3 kayu, 2 batu, dan 1 serat.');
+      return;
+    }
+    if ((profile.inventory['cangkul'] || 0) > 0) {
+      setToast('Cangkul pertanian sudah dimiliki.');
+      return;
+    }
+    updateProfile((current) => {
+      const inventory = { ...current.inventory };
+      Object.entries(requirements).forEach(([item, amount]) => {
+        inventory[item] = (inventory[item] || 0) - amount;
+      });
+      inventory.cangkul = 1;
+      const nextXp = current.xp + 90;
+      return {
+        ...current,
+        inventory,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+      };
+    });
+    setToast('Cangkul pertanian berhasil ditempa!');
+  };
+
   const buyTechnology = (technology: (typeof TECHNOLOGIES)[number]) => {
     if (!profile) return;
     if (profile.unlockedTechs.includes(technology.id)) {
@@ -433,28 +479,41 @@ export function TechOnlineGame() {
 
         {activeTab === 'dunia' && (
           <div className="page-content">
-            <section className="world-hero">
-              <div className="hero-background" aria-hidden="true">
-                <div className="sun" /><div className="mountain mountain-one" /><div className="mountain mountain-two" />
-                <div className="city-line" />
-              </div>
+            <section className="world-hero world-hero-3d">
+              <WorldScene
+                collectedResources={(profile.inventory.kayu || 0) + (profile.inventory.batu || 0) + (profile.inventory.serat || 0)}
+                onCollect={collectResource}
+              />
               <div className="hero-content">
                 <span className="eyebrow"><Star size={15} /> PERJALANAN KAMU</span>
-                <h1>Selamat datang,<br /><em>{profile.name}.</em></h1>
-                <p>Era {ERA_LABELS[currentEra]} telah terbuka. Kumpulkan XP, temukan teknologi, dan bangun kehidupanmu.</p>
+                <h1>Dunia <em>{profile.name}</em></h1>
+                <p>Mulai dari kegelapan. Temukan bahan, tempa alat, dan buka jalan menuju era pertanian.</p>
                 <div className="xp-card">
                   <div><span>LEVEL {profile.level}</span><strong>{formatCoins(profile.xp)} XP</strong></div>
                   <div className="progress-track"><span style={{ width: `${levelProgress}%` }} /></div>
                   <small>{levelProgress}% menuju level {profile.level + 1}</small>
                 </div>
               </div>
-              <div className="hero-player">
-                <div className="player-figure"><span>🧑🏽‍🚀</span></div>
-                <div className="player-caption">
-                  <strong>{profile.name}</strong>
-                  <span>{activeVehicle ? `Naik ${activeVehicle.name}` : 'Berjalan kaki'}</span>
-                </div>
+              <div className="world-player-caption">
+                <strong>{profile.name}</strong>
+                <span>{activeVehicle ? `Naik ${activeVehicle.name}` : 'Berjalan kaki'}</span>
               </div>
+            </section>
+
+            <section className="craft-panel">
+              <div>
+                <span className="mini-label">PENGOLAHAN ALAT</span>
+                <h2>Tempa Cangkul Pertanian</h2>
+                <p>Butuh 3 kayu, 2 batu, dan 1 serat. Cangkul membuka langkah pertama menuju pertanian.</p>
+              </div>
+              <div className="craft-materials">
+                <span>Kayu <strong>{profile.inventory.kayu || 0}/3</strong></span>
+                <span>Batu <strong>{profile.inventory.batu || 0}/2</strong></span>
+                <span>Serat <strong>{profile.inventory.serat || 0}/1</strong></span>
+              </div>
+              <button onClick={craftFarmingTool}>
+                {profile.inventory.cangkul ? 'Cangkul Dimiliki' : 'Tempa Cangkul'} <ArrowRight size={16} />
+              </button>
             </section>
 
             <section className="section-heading">
