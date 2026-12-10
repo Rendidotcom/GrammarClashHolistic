@@ -16,6 +16,8 @@ MMORPG berbasis web tentang perjalanan teknologi dari era tradisional hingga kec
 - Hewan buas, pertarungan, loot, kesehatan, dan respawn
 - Senjata bertahap dari tongkat batu hingga laser
 - Pakaian dan armor dengan nilai pertahanan
+- Batas 10 pemain per zona Hutan Fajar
+- Musik dan efek pertarungan dengan kontrol on/off
 
 ## Menjalankan
 

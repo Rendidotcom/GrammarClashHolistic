@@ -80,6 +80,14 @@ function createHuman(color: number, name: string): THREE.Group {
   torso.castShadow = true;
   human.add(torso);
 
+  const tunicEdge = new THREE.Mesh(
+    new THREE.TorusGeometry(0.37, 0.035, 8, 20),
+    new THREE.MeshStandardMaterial({ color: 0x0f4d3d, roughness: 0.8 }),
+  );
+  tunicEdge.position.y = 1.05;
+  tunicEdge.rotation.x = Math.PI / 2;
+  human.add(tunicEdge);
+
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.22, 12), skin);
   neck.position.y = 1.92;
   neck.castShadow = true;
@@ -96,6 +104,13 @@ function createHuman(color: number, name: string): THREE.Group {
   hairCap.scale.set(0.91, 0.72, 0.95);
   hairCap.castShadow = true;
   human.add(hairCap);
+
+  for (const side of [-1, 1]) {
+    const sideHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.22, 4, 8), hair);
+    sideHair.position.set(side * 0.28, 2.27, 0.02);
+    sideHair.rotation.z = side * 0.18;
+    human.add(sideHair);
+  }
 
   const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x191b19 });
   for (const side of [-1, 1]) {
@@ -135,6 +150,13 @@ function createHuman(color: number, name: string): THREE.Group {
   belt.position.y = 1.04;
   human.add(belt);
 
+  const pouch = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.25, 0.12),
+    new THREE.MeshStandardMaterial({ color: 0x9b6a35, roughness: 0.95 }),
+  );
+  pouch.position.set(0.38, 1.02, 0.2);
+  human.add(pouch);
+
   const shoeGeometry = new THREE.BoxGeometry(0.25, 0.16, 0.43);
   const shoeMaterial = new THREE.MeshStandardMaterial({ color: 0x161b1a, roughness: 0.9 });
   const shoeLeft = new THREE.Mesh(shoeGeometry, shoeMaterial);
@@ -156,6 +178,25 @@ function createHuman(color: number, name: string): THREE.Group {
   human.userData = { armLeft, armRight, legLeft, legRight, name };
   human.scale.setScalar(0.94);
   return human;
+}
+
+function createPlant(seed: number): THREE.Group {
+  const plant = new THREE.Group();
+  const stemMaterial = new THREE.MeshStandardMaterial({ color: 0x3f7d42, roughness: 0.92 });
+  const leafMaterial = new THREE.MeshStandardMaterial({ color: seed > 0.5 ? 0x64a856 : 0x4c9148, roughness: 0.9 });
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.04, 0.72, 6), stemMaterial);
+  stem.position.y = 0.36;
+  stem.castShadow = true;
+  plant.add(stem);
+  for (let i = 0; i < 4; i += 1) {
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), leafMaterial);
+    leaf.position.set((i % 2 ? 1 : -1) * 0.13, 0.28 + i * 0.11, (i < 2 ? 1 : -1) * 0.08);
+    leaf.scale.set(1.45, 0.42, 0.72);
+    leaf.rotation.z = (i % 2 ? -1 : 1) * 0.48;
+    leaf.castShadow = true;
+    plant.add(leaf);
+  }
+  return plant;
 }
 
 function createTree(seed: number): THREE.Group {
@@ -209,12 +250,14 @@ function createWildAnimal(type: 'serigala' | 'babi_hutan'): THREE.Group {
     }
 
     const legGeometry = new THREE.CylinderGeometry(0.08, 0.11, 0.55, 8);
+    const legs: THREE.Mesh[] = [];
     for (const x of [-0.45, 0.42]) {
       for (const z of [-0.28, 0.28]) {
         const leg = new THREE.Mesh(legGeometry, dark);
         leg.position.set(x, 0.28, z);
         leg.castShadow = true;
         animal.add(leg);
+        legs.push(leg);
       }
     }
 
@@ -234,7 +277,7 @@ function createWildAnimal(type: 'serigala' | 'babi_hutan'): THREE.Group {
       }
     }
 
-  animal.userData.type = type;
+  animal.userData = { type, legs };
   return animal;
 }
 
@@ -412,6 +455,17 @@ export function WorldScene({
       mesh.position.copy(farmPositions[index] || farmPositions[0]);
       mesh.receiveShadow = true;
       mesh.userData.plotId = plot.id;
+      mesh.userData.crops = Array.from({ length: 5 }, (_, cropIndex) => {
+        const crop = createPlant(cropIndex / 5);
+        crop.position.set(
+          mesh.position.x + ((cropIndex % 3) - 1) * 0.34,
+          0.08,
+          mesh.position.z + (cropIndex < 3 ? -0.28 : 0.28),
+        );
+        crop.visible = false;
+        scene.add(crop);
+        return crop;
+      });
       scene.add(mesh);
       farmPlotMeshes.set(plot.id, mesh);
     });
@@ -515,6 +569,12 @@ export function WorldScene({
         const material = mesh.material as THREE.MeshStandardMaterial;
         material.color.set(plot?.stage === 'ready' ? 0x77aa48 : plot?.stage === 'watered' ? 0x4f6541 : plot?.stage === 'planted' ? 0x5d4b31 : 0x6f4b2d);
         mesh.scale.y = plot?.stage === 'ready' ? 1.3 : 1;
+        const crops = mesh.userData.crops as THREE.Group[];
+        crops.forEach((crop, index) => {
+          crop.visible = Boolean(plot && plot.stage !== 'empty');
+          crop.scale.setScalar(plot?.stage === 'ready' ? 1.25 : plot?.stage === 'watered' ? 0.9 : 0.55);
+          crop.rotation.y = elapsed * 0.08 + index * 0.37;
+        });
       });
 
       animals.forEach((animal) => {
@@ -535,6 +595,9 @@ export function WorldScene({
             direction.normalize();
             animal.group.position.addScaledVector(direction, delta * (animal.type === 'serigala' ? 1.45 : 1.05));
             animal.group.rotation.y = Math.atan2(direction.x, direction.z);
+            animal.group.userData.legs.forEach((leg: THREE.Mesh, index: number) => {
+              leg.rotation.x = Math.sin(elapsed * 7 + index * Math.PI) * 0.42;
+            });
           } else if (elapsed - animal.lastAttackAt > 1.25) {
             animal.lastAttackAt = elapsed;
             const incomingDamage = Math.max(4, Math.round((animal.type === 'serigala' ? 15 : 21) - armorDefenseRef.current * 0.22));
@@ -546,6 +609,7 @@ export function WorldScene({
             direction.normalize();
             animal.group.position.addScaledVector(direction, delta * 0.35);
           }
+          animal.group.userData.legs.forEach((leg: THREE.Mesh) => { leg.rotation.x *= 0.84; });
         }
       });
 

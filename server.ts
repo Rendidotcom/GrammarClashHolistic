@@ -184,6 +184,8 @@ const parcels = new Map<string, Parcel[]>();
 const pendingChallenges = new Map<string, PendingChallenge>();
 const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
+const WORLD_ZONE = 'hutan-fajar';
+const WORLD_CAPACITY = 10;
 let quickMatchWaiterId: string | null = null;
 
 function sendWs(ws: WebSocket | undefined, payload: unknown): void {
@@ -221,6 +223,10 @@ function serializePlayers() {
     wins: p.wins,
     matches: p.matches,
   }));
+}
+
+function getZonePlayerCount(): number {
+  return players.size;
 }
 
 function broadcastLobbyState(): void {
@@ -641,6 +647,17 @@ async function startServer() {
         const playerName = String(msg.playerName || personalId).trim().slice(0, 50);
         if (!personalId) return;
 
+        if (getZonePlayerCount() >= WORLD_CAPACITY) {
+          sendWs(ws, {
+            type: 'lobby:zone_full',
+            zone: WORLD_ZONE,
+            capacity: WORLD_CAPACITY,
+            text: 'Hutan Fajar penuh. Coba lagi ketika ada slot.',
+          });
+          ws.close(1013, 'Zone capacity reached');
+          return;
+        }
+
         // Place avatar cleanly in the Cyber-Dojo Arena Plaza
         const spawnX = 18 + Math.floor(Math.random() * 64);
         const spawnY = 24 + Math.floor(Math.random() * 54);
@@ -663,6 +680,12 @@ async function startServer() {
           inventory: sanitizeInventory(msg.inventory),
         });
         sendWs(ws, { type: 'lobby:welcome', socketId });
+        sendWs(ws, {
+          type: 'lobby:zone',
+          zone: WORLD_ZONE,
+          capacity: WORLD_CAPACITY,
+          current: getZonePlayerCount(),
+        });
         sendEconomyState(currentPlayer);
         for (const parcel of parcels.get(personalId) || []) {
           sendWs(ws, { type: 'post:mail', parcel });

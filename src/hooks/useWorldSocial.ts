@@ -104,6 +104,11 @@ export function useWorldSocial(
         });
       } else if (message.type === 'economy:notice') {
         setNotice(String(message.text || ''));
+      } else if (message.type === 'lobby:zone_full') {
+        setNotice(String(message.text || 'Zona penuh.'));
+        setConnected(false);
+      } else if (message.type === 'lobby:zone') {
+        setNotice(`Hutan Fajar: ${String(message.current || 0)}/${String(message.capacity || 10)} pemain.`);
       }
     });
 

@@ -155,6 +155,8 @@ button:disabled { cursor: not-allowed; }
 .avatar-button small { color:var(--muted); }
 .avatar-button svg { color:#526862; }
 .icon-button { display:none; background:transparent; border:1px solid var(--line); color:var(--ink); height:38px; width:38px; align-items:center; justify-content:center; }
+.audio-toggle { display:flex; }
+.audio-toggle svg { width:16px; height:16px; }
 
 .game-main { width:min(1240px, calc(100% - 40px)); margin:auto; padding-bottom:70px; }
 .status-strip {

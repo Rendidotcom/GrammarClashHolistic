@@ -21,6 +21,8 @@ import {
   ShoppingBag,
   Sparkles,
   Star,
+  Volume2,
+  VolumeX,
   Trophy,
   Trees,
   X,
@@ -40,6 +42,7 @@ import {
 } from '../gameData';
 import { WorldScene, type ResourceType } from './WorldScene';
 import { useWorldSocial } from '../hooks/useWorldSocial';
+import { useGameAudio } from '../hooks/useGameAudio';
 
 const STORAGE_KEY = 'techonline_profiles_v1';
 const ACTIVE_KEY = 'techonline_active_profile_v1';
@@ -260,6 +263,7 @@ export function TechOnlineGame() {
     profile?.name || '',
     { coins: profile?.coins || 0, inventory: profile?.inventory || {} },
   );
+  const audio = useGameAudio();
 
   useEffect(() => {
     const activeId = window.localStorage.getItem(ACTIVE_KEY);
@@ -525,6 +529,7 @@ export function TechOnlineGame() {
   };
 
   const takeDamage = (damage: number) => {
+    audio.playCombatSound();
     updateProfile((current) => {
       const nextHealth = Math.max(0, current.health - damage);
       if (nextHealth === 0) {
@@ -539,6 +544,7 @@ export function TechOnlineGame() {
   };
 
   const defeatWildAnimal = (type: 'serigala' | 'babi_hutan') => {
+    audio.playCombatSound();
     const loot = type === 'serigala'
       ? { kulit: 2, daging: 1 }
       : { kulit: 3, daging: 2, taring: 1 };
@@ -686,6 +692,22 @@ export function TechOnlineGame() {
         </nav>
         <div className="header-actions">
           <div className="coin-pill"><Coins size={16} /> {formatCoins(profile.coins)}</div>
+          <button
+            className="icon-button audio-toggle"
+            onClick={() => audio.setMusicEnabled((enabled) => !enabled)}
+            aria-label={audio.musicEnabled ? 'Matikan musik' : 'Nyalakan musik'}
+            title={audio.musicEnabled ? 'Musik aktif' : 'Musik nonaktif'}
+          >
+            {audio.musicEnabled ? <Volume2 /> : <VolumeX />}
+          </button>
+          <button
+            className="icon-button audio-toggle"
+            onClick={() => audio.setCombatSoundEnabled((enabled) => !enabled)}
+            aria-label={audio.combatSoundEnabled ? 'Matikan suara pertarungan' : 'Nyalakan suara pertarungan'}
+            title={audio.combatSoundEnabled ? 'Suara pertarungan aktif' : 'Suara pertarungan nonaktif'}
+          >
+            {audio.combatSoundEnabled ? <Zap /> : <X />}
+          </button>
           <button className="icon-button" onClick={() => setMobileNavOpen((open) => !open)} aria-label="Menu">
             {mobileNavOpen ? <X /> : <Menu />}
           </button>
@@ -734,7 +756,7 @@ export function TechOnlineGame() {
                 <div className="region-banner">
                   <span>ZONE 01 • WILAYAH TERLUPAKAN</span>
                   <strong><Compass size={15} /> Hutan Fajar</strong>
-                  <small>Bahaya: Sedang • 3 hewan liar • Pemain: {social.players.length + 1}</small>
+                  <small>Bahaya: Sedang • 3 hewan liar • Pemain: {social.players.length + 1}/10</small>
                 </div>
 
                 <div className="world-objective">
