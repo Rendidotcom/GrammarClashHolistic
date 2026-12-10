@@ -1,0 +1,629 @@
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Backpack,
+  BatteryCharging,
+  Building2,
+  Check,
+  ChevronRight,
+  CircleUserRound,
+  Coins,
+  Gamepad2,
+  Home,
+  LogOut,
+  Map,
+  Menu,
+  Rocket,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Trophy,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  ERA_LABELS,
+  PROPERTIES,
+  SHOP_ITEMS,
+  TECHNOLOGIES,
+  VEHICLES,
+  WORLD_JOBS,
+  type PlayerProfile,
+  type TechEra,
+} from '../gameData';
+
+const STORAGE_KEY = 'techonline_profiles_v1';
+const ACTIVE_KEY = 'techonline_active_profile_v1';
+
+type TabKey = 'dunia' | 'teknologi' | 'inventaris' | 'properti' | 'transportasi';
+
+function createProfile(id: string, name: string): PlayerProfile {
+  const now = new Date().toISOString();
+  return {
+    id,
+    name,
+    level: 1,
+    xp: 0,
+    coins: 120,
+    unlockedTechs: ['batu'],
+    inventory: {},
+    ownedProperties: [],
+    rentedHotel: null,
+    ownedVehicles: [],
+    activeVehicle: null,
+    completedJobs: 0,
+    createdAt: now,
+    lastSavedAt: now,
+  };
+}
+
+function loadProfiles(): Record<string, PlayerProfile> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PlayerProfile>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function levelFromXp(xp: number): number {
+  return Math.floor(Math.sqrt(xp / 180)) + 1;
+}
+
+function xpForLevel(level: number): number {
+  return (level - 1) ** 2 * 180;
+}
+
+function formatCoins(value: number): string {
+  return new Intl.NumberFormat('id-ID').format(value);
+}
+
+function AppLogo() {
+  return (
+    <div className="app-logo" aria-label="TechOnline">
+      <span className="logo-mark"><Zap size={19} fill="currentColor" /></span>
+      <span>TECH<span>ONLINE</span></span>
+    </div>
+  );
+}
+
+function LoginScreen({
+  onEnter,
+}: {
+  onEnter: (id: string, name: string, isNew: boolean) => void;
+}) {
+  const [accountId, setAccountId] = useState('');
+  const [playerName, setPlayerName] = useState('');
+  const [mode, setMode] = useState<'login' | 'create'>('login');
+  const [error, setError] = useState('');
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const id = accountId.trim().toUpperCase();
+    const name = playerName.trim();
+    if (id.length < 3) {
+      setError('ID akun minimal 3 karakter.');
+      return;
+    }
+    if (mode === 'create' && name.length < 2) {
+      setError('Masukkan nama karakter.');
+      return;
+    }
+    setError('');
+    onEnter(id, name, mode === 'create');
+  };
+
+  return (
+    <main className="login-page">
+      <div className="login-grid">
+        <section className="login-brand">
+          <AppLogo />
+          <div className="login-copy">
+            <span className="eyebrow"><Sparkles size={15} /> MMORPG TECHNOLOGY JOURNEY</span>
+            <h1>Bangun Dunia dari<br /><em>Teknologi Pertama.</em></h1>
+            <p>
+              Mulai tanpa apa pun. Temukan api, bangun peradaban, kuasai teknologi digital,
+              dan raih masa depan yang kamu ciptakan sendiri.
+            </p>
+          </div>
+          <div className="era-trail" aria-label="Perjalanan teknologi">
+            <span>BATU</span><ChevronRight /><span>API</span><ChevronRight /><span>LISTRIK</span>
+            <ChevronRight /><span>AI</span>
+          </div>
+        </section>
+
+        <section className="login-card">
+          <div className="login-card-head">
+            <span className="mini-label">MASUK KE SERVER INDONESIA</span>
+            <h2>{mode === 'login' ? 'Lanjutkan Perjalanan' : 'Ciptakan Karakter'}</h2>
+            <p>
+              {mode === 'login'
+                ? 'Gunakan ID akun yang telah tersimpan di perangkat ini.'
+                : 'Buat identitas baru dan mulailah dari era tradisional.'}
+            </p>
+          </div>
+
+          <div className="mode-switch">
+            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>
+              Masuk
+            </button>
+            <button className={mode === 'create' ? 'active' : ''} onClick={() => setMode('create')}>
+              Buat Akun
+            </button>
+          </div>
+
+          <form onSubmit={submit}>
+            <label htmlFor="account-id">ID AKUN</label>
+            <div className="input-wrap">
+              <CircleUserRound size={18} />
+              <input
+                id="account-id"
+                value={accountId}
+                onChange={(event) => setAccountId(event.target.value)}
+                placeholder="Contoh: TO-RENDI"
+                maxLength={24}
+                autoComplete="username"
+              />
+            </div>
+
+            {mode === 'create' && (
+              <>
+                <label htmlFor="player-name">NAMA KARAKTER</label>
+                <div className="input-wrap">
+                  <Gamepad2 size={18} />
+                  <input
+                    id="player-name"
+                    value={playerName}
+                    onChange={(event) => setPlayerName(event.target.value)}
+                    placeholder="Nama pemain"
+                    maxLength={24}
+                    autoComplete="nickname"
+                  />
+                </div>
+              </>
+            )}
+
+            {error && <p className="form-error">{error}</p>}
+
+            <button type="submit" className="primary-button">
+              {mode === 'login' ? 'Masuk Dunia' : 'Mulai Petualangan'}
+              <ArrowRight size={18} />
+            </button>
+          </form>
+
+          <p className="storage-note">
+            <BatteryCharging size={15} />
+            Progres akun tersimpan aman di perangkat ini.
+          </p>
+        </section>
+      </div>
+      <div className="login-footer">TECHONLINE • BUILD YOUR FUTURE</div>
+    </main>
+  );
+}
+
+export function TechOnlineGame() {
+  const [profiles, setProfiles] = useState<Record<string, PlayerProfile>>(loadProfiles);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('dunia');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [toast, setToast] = useState('');
+
+  useEffect(() => {
+    const activeId = window.localStorage.getItem(ACTIVE_KEY);
+    if (activeId && profiles[activeId]) setProfile(profiles[activeId]);
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    const updated = { ...profile, lastSavedAt: new Date().toISOString() };
+    setProfiles((current) => {
+      const next = { ...current, [profile.id]: updated };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, [profile]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(''), 2600);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  const updateProfile = (update: (current: PlayerProfile) => PlayerProfile) => {
+    setProfile((current) => (current ? update(current) : current));
+  };
+
+  const enterAccount = (id: string, name: string, isNew: boolean) => {
+    const existing = profiles[id];
+    if (!isNew && !existing) {
+      setToast('Akun tidak ditemukan. Buat akun baru terlebih dahulu.');
+      return;
+    }
+    if (isNew && existing) {
+      setToast('ID akun sudah digunakan.');
+      return;
+    }
+    const next = existing || createProfile(id, name);
+    setProfile(next);
+    setProfiles((current) => ({ ...current, [id]: next }));
+    window.localStorage.setItem(ACTIVE_KEY, id);
+  };
+
+  const logout = () => {
+    window.localStorage.removeItem(ACTIVE_KEY);
+    setProfile(null);
+  };
+
+  const currentEra = useMemo<TechEra>(() => {
+    if (!profile) return 'tradisional';
+    const ids = profile.unlockedTechs;
+    if (ids.includes('ai')) return 'modern';
+    if (ids.includes('internet')) return 'digital';
+    if (ids.includes('listrik')) return 'listrik';
+    if (ids.includes('mesin-uap')) return 'industri';
+    if (ids.includes('pertanian')) return 'pertanian';
+    return 'tradisional';
+  }, [profile]);
+
+  const levelProgress = useMemo(() => {
+    if (!profile) return 0;
+    const nextLevelXp = xpForLevel(profile.level + 1);
+    const currentLevelXp = xpForLevel(profile.level);
+    return Math.min(100, Math.round(((profile.xp - currentLevelXp) / (nextLevelXp - currentLevelXp)) * 100));
+  }, [profile]);
+
+  const addReward = (coins: number, xp: number, message: string) => {
+    updateProfile((current) => {
+      const nextXp = current.xp + xp;
+      return {
+        ...current,
+        coins: current.coins + coins,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        completedJobs: current.completedJobs + 1,
+      };
+    });
+    setToast(message);
+  };
+
+  const buyTechnology = (technology: (typeof TECHNOLOGIES)[number]) => {
+    if (!profile) return;
+    if (profile.unlockedTechs.includes(technology.id)) {
+      setToast('Teknologi ini sudah dimiliki.');
+      return;
+    }
+    if (technology.required && !profile.unlockedTechs.includes(technology.required)) {
+      setToast('Temukan teknologi sebelumnya terlebih dahulu.');
+      return;
+    }
+    if (profile.coins < technology.cost) {
+      setToast('Koin tidak cukup untuk meneliti teknologi ini.');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      coins: current.coins - technology.cost,
+      xp: current.xp + technology.xp,
+      level: levelFromXp(current.xp + technology.xp),
+      unlockedTechs: [...current.unlockedTechs, technology.id],
+    }));
+    setToast(`${technology.name} berhasil ditemukan!`);
+  };
+
+  const buyItem = (item: (typeof SHOP_ITEMS)[number]) => {
+    if (!profile) return;
+    if (profile.coins < item.cost) {
+      setToast('Koin tidak cukup.');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      coins: current.coins - item.cost,
+      inventory: { ...current.inventory, [item.id]: (current.inventory[item.id] || 0) + 1 },
+    }));
+    setToast(`${item.name} masuk ke inventaris.`);
+  };
+
+  const buyProperty = (property: (typeof PROPERTIES)[number]) => {
+    if (!profile) return;
+    if (property.type === 'hotel') {
+      if (profile.coins < (property.rentCost || 0)) {
+        setToast('Koin tidak cukup untuk menginap.');
+        return;
+      }
+      updateProfile((current) => ({
+        ...current,
+        coins: current.coins - (property.rentCost || 0),
+        rentedHotel: property.id,
+      }));
+      setToast(`Menginap di ${property.name} berhasil.`);
+      return;
+    }
+    if (profile.ownedProperties.includes(property.id)) {
+      setToast('Properti ini sudah dimiliki.');
+      return;
+    }
+    if (profile.coins < property.cost) {
+      setToast('Koin tidak cukup untuk membeli properti.');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      coins: current.coins - property.cost,
+      ownedProperties: [...current.ownedProperties, property.id],
+    }));
+    setToast(`${property.name} kini menjadi milikmu.`);
+  };
+
+  const buyVehicle = (vehicle: (typeof VEHICLES)[number]) => {
+    if (!profile) return;
+    if (profile.ownedVehicles.includes(vehicle.id)) {
+      updateProfile((current) => ({ ...current, activeVehicle: vehicle.id }));
+      setToast(`${vehicle.name} dipilih sebagai kendaraan aktif.`);
+      return;
+    }
+    if (profile.coins < vehicle.cost) {
+      setToast('Koin tidak cukup untuk membeli kendaraan.');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      coins: current.coins - vehicle.cost,
+      ownedVehicles: [...current.ownedVehicles, vehicle.id],
+      activeVehicle: vehicle.id,
+    }));
+    setToast(`${vehicle.name} berhasil dibeli.`);
+  };
+
+  if (!profile) return <LoginScreen onEnter={enterAccount} />;
+
+  const activeVehicle = VEHICLES.find((vehicle) => vehicle.id === profile.activeVehicle);
+  const tabs: { id: TabKey; label: string; icon: typeof Map }[] = [
+    { id: 'dunia', label: 'Dunia', icon: Map },
+    { id: 'teknologi', label: 'Teknologi', icon: Zap },
+    { id: 'inventaris', label: 'Inventaris', icon: Backpack },
+    { id: 'properti', label: 'Properti', icon: Building2 },
+    { id: 'transportasi', label: 'Transportasi', icon: Rocket },
+  ];
+
+  return (
+    <div className="game-shell">
+      <header className="game-header">
+        <AppLogo />
+        <nav className={mobileNavOpen ? 'main-nav open' : 'main-nav'}>
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                className={activeTab === tab.id ? 'active' : ''}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setMobileNavOpen(false);
+                }}
+              >
+                <Icon size={17} /> {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="header-actions">
+          <div className="coin-pill"><Coins size={16} /> {formatCoins(profile.coins)}</div>
+          <button className="icon-button" onClick={() => setMobileNavOpen((open) => !open)} aria-label="Menu">
+            {mobileNavOpen ? <X /> : <Menu />}
+          </button>
+          <button className="avatar-button" onClick={logout} title="Keluar akun">
+            <span>{profile.name.slice(0, 1).toUpperCase()}</span>
+            <div><strong>{profile.name}</strong><small>LV. {profile.level}</small></div>
+            <LogOut size={16} />
+          </button>
+        </div>
+      </header>
+
+      <main className="game-main">
+        <section className="status-strip">
+          <div>
+            <span className="status-dot" />
+            SERVER <strong>INDONESIA</strong>
+          </div>
+          <div>ERA SAAT INI <strong>{ERA_LABELS[currentEra].toUpperCase()}</strong></div>
+          <div>AKUN <strong>{profile.id}</strong></div>
+        </section>
+
+        {activeTab === 'dunia' && (
+          <div className="page-content">
+            <section className="world-hero">
+              <div className="hero-background" aria-hidden="true">
+                <div className="sun" /><div className="mountain mountain-one" /><div className="mountain mountain-two" />
+                <div className="city-line" />
+              </div>
+              <div className="hero-content">
+                <span className="eyebrow"><Star size={15} /> PERJALANAN KAMU</span>
+                <h1>Selamat datang,<br /><em>{profile.name}.</em></h1>
+                <p>Era {ERA_LABELS[currentEra]} telah terbuka. Kumpulkan XP, temukan teknologi, dan bangun kehidupanmu.</p>
+                <div className="xp-card">
+                  <div><span>LEVEL {profile.level}</span><strong>{formatCoins(profile.xp)} XP</strong></div>
+                  <div className="progress-track"><span style={{ width: `${levelProgress}%` }} /></div>
+                  <small>{levelProgress}% menuju level {profile.level + 1}</small>
+                </div>
+              </div>
+              <div className="hero-player">
+                <div className="player-figure"><span>🧑🏽‍🚀</span></div>
+                <div className="player-caption">
+                  <strong>{profile.name}</strong>
+                  <span>{activeVehicle ? `Naik ${activeVehicle.name}` : 'Berjalan kaki'}</span>
+                </div>
+              </div>
+            </section>
+
+            <section className="section-heading">
+              <div><span className="mini-label">AKTIVITAS DUNIA</span><h2>Pilih pekerjaan hari ini</h2></div>
+              <span>{profile.completedJobs} aktivitas selesai</span>
+            </section>
+            <div className="job-grid">
+              {WORLD_JOBS.map((job, index) => {
+                const Icon = job.icon;
+                const unlocked =
+                  index === 0 ||
+                  (index === 1 && profile.unlockedTechs.includes('pertanian')) ||
+                  (index === 2 && profile.unlockedTechs.includes('mesin-uap')) ||
+                  (index === 3 && profile.unlockedTechs.includes('komputer')) ||
+                  (index === 4 && profile.unlockedTechs.includes('ai'));
+                return (
+                  <article className={unlocked ? 'job-card' : 'job-card locked'} key={job.id}>
+                    <div className="job-icon"><Icon /></div>
+                    <span className="job-number">0{index + 1}</span>
+                    <h3>{job.title}</h3>
+                    <p>{unlocked ? job.description : 'Temukan teknologi yang diperlukan.'}</p>
+                    <div className="reward-row">
+                      <span><Coins size={14} /> +{job.reward}</span>
+                      <span><Zap size={14} /> +{job.xp} XP</span>
+                    </div>
+                    <button
+                      disabled={!unlocked}
+                      onClick={() => addReward(job.reward, job.xp, `${job.title} selesai. Reward diterima!`)}
+                    >
+                      {unlocked ? 'Mulai Pekerjaan' : 'Terkunci'} <ArrowRight size={16} />
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'teknologi' && (
+          <div className="page-content">
+            <section className="page-title">
+              <span className="eyebrow"><Zap size={15} /> TREE TEKNOLOGI</span>
+              <h1>Jejak Peradaban</h1>
+              <p>Setiap penemuan membuka era baru dan peluang yang lebih besar.</p>
+            </section>
+            <div className="tech-timeline">
+              {TECHNOLOGIES.map((technology, index) => {
+                const Icon = technology.icon;
+                const owned = profile.unlockedTechs.includes(technology.id);
+                const available = !technology.required || profile.unlockedTechs.includes(technology.required);
+                return (
+                  <article className={`tech-card ${owned ? 'owned' : ''} ${!available ? 'locked' : ''}`} key={technology.id}>
+                    <div className="tech-index">{String(index + 1).padStart(2, '0')}</div>
+                    <div className="tech-icon"><Icon /></div>
+                    <span className="era-label">{ERA_LABELS[technology.era]}</span>
+                    <h3>{technology.name}</h3>
+                    <p>{technology.description}</p>
+                    <div className="tech-benefit"><Check size={14} /> {technology.benefit}</div>
+                    <button disabled={owned || !available} onClick={() => buyTechnology(technology)}>
+                      {owned ? 'Sudah Ditemukan' : !available ? 'Terkunci' : <>Teliti • {formatCoins(technology.cost)} <Coins size={14} /></>}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'inventaris' && (
+          <div className="page-content">
+            <section className="page-title">
+              <span className="eyebrow"><ShoppingBag size={15} /> PASAR TEKNOLOGI</span>
+              <h1>Inventaris & Peralatan</h1>
+              <p>Kumpulkan barang untuk mendukung perjalanan dan pekerjaanmu.</p>
+            </section>
+            <div className="inventory-summary">
+              <Backpack />
+              <div><strong>{Object.values(profile.inventory).reduce((sum, count) => sum + count, 0)}</strong><span>Barang dimiliki</span></div>
+              <div><strong>{Object.keys(profile.inventory).length}</strong><span>Jenis barang</span></div>
+            </div>
+            <div className="shop-grid">
+              {SHOP_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const count = profile.inventory[item.id] || 0;
+                return (
+                  <article className="shop-card" key={item.id}>
+                    <div className="shop-icon"><Icon /></div>
+                    <span className="category-label">{item.category}</span>
+                    <h3>{item.name}</h3>
+                    <p>{item.description}</p>
+                    <div className="shop-footer">
+                      <span>{count > 0 ? `${count} dimiliki` : 'Belum dimiliki'}</span>
+                      <button onClick={() => buyItem(item)}><Coins size={14} /> {formatCoins(item.cost)}</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'properti' && (
+          <div className="page-content">
+            <section className="page-title">
+              <span className="eyebrow"><Home size={15} /> TEMPAT TINGGAL</span>
+              <h1>Rumah & Penginapan</h1>
+              <p>Beli rumah permanen atau sewa hotel untuk perjalananmu.</p>
+            </section>
+            <div className="property-grid">
+              {PROPERTIES.map((property) => {
+                const Icon = property.icon;
+                const owned = profile.ownedProperties.includes(property.id);
+                const rented = profile.rentedHotel === property.id;
+                return (
+                  <article className="property-card" key={property.id}>
+                    <div className="property-art"><Icon /><span>{property.type}</span></div>
+                    <div className="property-body">
+                      <h3>{property.name}</h3>
+                      <p>{property.description}</p>
+                      <button onClick={() => buyProperty(property)} disabled={owned || rented}>
+                        {owned ? 'Sudah Dimiliki' : rented ? 'Sedang Menginap' : property.type === 'hotel'
+                          ? <>Sewa • {formatCoins(property.rentCost || 0)} <Coins size={14} /></>
+                          : <>Beli • {formatCoins(property.cost)} <Coins size={14} /></>}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'transportasi' && (
+          <div className="page-content">
+            <section className="page-title">
+              <span className="eyebrow"><Rocket size={15} /> MOBILITAS</span>
+              <h1>Transportasi</h1>
+              <p>Jelajahi dunia dengan kendaraan yang semakin cepat dan modern.</p>
+            </section>
+            <div className="vehicle-grid">
+              {VEHICLES.map((vehicle) => {
+                const Icon = vehicle.icon;
+                const owned = profile.ownedVehicles.includes(vehicle.id);
+                const active = profile.activeVehicle === vehicle.id;
+                return (
+                  <article className={active ? 'vehicle-card active' : 'vehicle-card'} key={vehicle.id}>
+                    {active && <span className="active-badge">AKTIF</span>}
+                    <div className="vehicle-icon"><Icon /></div>
+                    <h3>{vehicle.name}</h3>
+                    <p>{vehicle.description}</p>
+                    <div className="speed-meter"><span>KECEPATAN</span><strong>{vehicle.speed} KM/J</strong></div>
+                    <button onClick={() => buyVehicle(vehicle)}>
+                      {owned ? 'Gunakan Kendaraan' : <>Beli • {formatCoins(vehicle.cost)} <Coins size={14} /></>}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </main>
+
+      <footer className="game-footer">
+        <AppLogo />
+        <span>TECHONLINE • BUILD YOUR FUTURE</span>
+        <span>PROGRES TERSIMPAN OTOMATIS</span>
+      </footer>
+
+      {toast && <div className="toast" role="status"><Check size={18} /> {toast}</div>}
+    </div>
+  );
+}

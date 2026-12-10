@@ -1,6 +1,6 @@
 {
-  "name": "GrammarClashHolistic",
-  "description": "Street Fighter 2P Speed Battle — interactive English grammar quiz game imported from GitHub.",
+  "name": "TechOnline",
+  "description": "MMORPG perjalanan teknologi dari era tradisional hingga kecerdasan buatan.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

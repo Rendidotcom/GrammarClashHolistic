@@ -3,7 +3,7 @@ import { DriveSpreadsheetInfo, LoginLogRecord, QuestionItem } from '../types/gam
 export const DEFAULT_DRIVE_FOLDER_ID = '1M3i6TLj7NKr0DXhkKBs9pJf5_Jg2Sb7z';
 export const DEFAULT_DRIVE_FOLDER_URL =
   'https://drive.google.com/drive/folders/1M3i6TLj7NKr0DXhkKBs9pJf5_Jg2Sb7z';
-export const DEFAULT_SPREADSHEET_NAME = 'GrammarClashHolistic_Database';
+export const DEFAULT_SPREADSHEET_NAME = 'TechOnline_Database';
 export const LOGIN_SHEET_TITLE = 'Login_Logs';
 export const QUESTIONS_SHEET_TITLE = 'Bank_Soal';
 
