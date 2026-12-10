@@ -272,8 +272,9 @@ const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
 const WORLD_ZONE = 'bumi-nusantara';
 const WORLD_CAPACITY = 200;
-const HTTP_ACTIVE_TTL_MS = 10000;
-const AUTH_GRACE_TTL_MS = 4500;
+const HTTP_ACTIVE_TTL_MS = 5000;
+const WS_STALE_TTL_MS = 14000;
+const AUTH_GRACE_TTL_MS = 3500;
 let peakWorldPopulation = 1;
 let quickMatchWaiterId: string | null = null;
 
@@ -321,15 +322,33 @@ function verifyPinHash(pin: string, salt: string | null, hash: string | null): b
   }
 }
 
-function sweepStaleSessions(now = Date.now()): void {
+function sweepStaleSessions(now = Date.now()): boolean {
+  let removedAny = false;
   for (const [key, plr] of players.entries()) {
-    if (!plr.ws && now - plr.lastSeen > 15000) {
+    if (!plr.ws) {
+      if (now - plr.lastSeen > HTTP_ACTIVE_TTL_MS) {
+        players.delete(key);
+        removedAny = true;
+      }
+      continue;
+    }
+    if (plr.ws.readyState !== WebSocket.OPEN || now - plr.lastSeen > WS_STALE_TTL_MS) {
+      try {
+        plr.ws.terminate();
+      } catch {
+        // ignore
+      }
       players.delete(key);
+      removedAny = true;
     }
   }
   for (const [pid, sess] of activeSessions.entries()) {
     const hasOpenWs = Array.from(players.values()).some(
-      (p) => p.personalId === pid && p.ws && p.ws.readyState === WebSocket.OPEN,
+      (p) =>
+        p.personalId === pid &&
+        p.ws &&
+        p.ws.readyState === WebSocket.OPEN &&
+        now - p.lastSeen <= WS_STALE_TTL_MS,
     );
     const hasFreshHttp = Array.from(players.values()).some(
       (p) => p.personalId === pid && !p.ws && now - p.lastSeen < HTTP_ACTIVE_TTL_MS,
@@ -339,6 +358,7 @@ function sweepStaleSessions(now = Date.now()): void {
       activeSessions.delete(pid);
     }
   }
+  return removedAny;
 }
 
 function isAccountCurrentlyActive(personalId: string, excludeTokenHash?: string | null): boolean {
@@ -350,7 +370,9 @@ function isAccountCurrentlyActive(personalId: string, excludeTokenHash?: string 
   }
   for (const plr of players.values()) {
     if (plr.personalId !== personalId) continue;
-    if (plr.ws && plr.ws.readyState === WebSocket.OPEN) return true;
+    if (plr.ws && plr.ws.readyState === WebSocket.OPEN && now - plr.lastSeen <= WS_STALE_TTL_MS) {
+      return true;
+    }
     if (!plr.ws && now - plr.lastSeen < HTTP_ACTIVE_TTL_MS) return true;
   }
   if (existingSession && now - existingSession.issuedAt < AUTH_GRACE_TTL_MS) {
@@ -1126,22 +1148,20 @@ async function startServer() {
       return;
     }
 
-    const isUnclaimedLegacyStub = existing.secretHash === '' && !existing.pinHash;
+    const isUnpinnedAccount = !existing.pinHash;
     const secretMatches = existing.secretHash ? timingSafeCompareString(existing.secretHash, secretHash) : false;
     const pinMatches = pin ? verifyPinHash(pin, existing.pinSalt, existing.pinHash) : false;
 
-    if (!isUnclaimedLegacyStub && !secretMatches && !pinMatches) {
+    if (!isUnpinnedAccount && !secretMatches && !pinMatches) {
       res.status(403).json({
         code: 'AUTH_FAILED',
-        error: existing.pinHash
-          ? 'PIN Pemulihan salah untuk ID Perintis ini.'
-          : 'Akun ini dibuat di perangkat lain dan belum memiliki PIN Pemulihan. Atur PIN di perangkat lama (menu Rumah), atau gunakan ID lain.',
+        error: 'PIN Pemulihan salah untuk ID Perintis ini.',
       });
       return;
     }
 
-    // Bind device secret on unclaimed legacy migration or valid PIN login
-    if (isUnclaimedLegacyStub || (!secretMatches && pinMatches)) {
+    // Bind device secret on legacy/unpinned recovery or valid PIN login
+    if (isUnpinnedAccount || (!secretMatches && pinMatches)) {
       existing.secretHash = secretHash;
       accountSecretHashes.set(personalId, secretHash);
       registeredAccounts.set(personalId, existing);
@@ -1476,15 +1496,12 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 16 * 1024 });
 
-  // Periodic keepalive ping so mobile proxies & Cloud Run do not close idle WebSockets
+  // Periodic keepalive ping + stale WebSocket reaper so closed/dropped mobile tabs unlock immediately
   const wsKeepaliveTimer = setInterval(() => {
     const now = Date.now();
-    for (const [key, plr] of players.entries()) {
-      if (!plr.ws) {
-        if (now - plr.lastSeen > 20000) players.delete(key);
-        continue;
-      }
-      if (plr.ws.readyState === WebSocket.OPEN) {
+    const removed = sweepStaleSessions(now);
+    for (const plr of players.values()) {
+      if (plr.ws && plr.ws.readyState === WebSocket.OPEN) {
         try {
           plr.ws.ping();
         } catch {
@@ -1492,7 +1509,10 @@ async function startServer() {
         }
       }
     }
-  }, 15000);
+    if (removed) {
+      broadcastLobbyState();
+    }
+  }, 6000);
   wsKeepaliveTimer.unref();
 
   wss.on('connection', (ws) => {
@@ -1502,8 +1522,22 @@ async function startServer() {
     let msgWindowCount = 0;
     let lastChatAt = 0;
 
+    ws.on('pong', () => {
+      const now = Date.now();
+      if (currentPlayer) {
+        currentPlayer.lastSeen = now;
+        const sess = activeSessions.get(currentPlayer.personalId);
+        if (sess) sess.lastSeen = now;
+      }
+    });
+
     ws.on('message', (raw) => {
       const nowMs = Date.now();
+      if (currentPlayer) {
+        currentPlayer.lastSeen = nowMs;
+        const sess = activeSessions.get(currentPlayer.personalId);
+        if (sess) sess.lastSeen = nowMs;
+      }
       if (nowMs - msgWindowStart > 1000) {
         msgWindowStart = nowMs;
         msgWindowCount = 0;

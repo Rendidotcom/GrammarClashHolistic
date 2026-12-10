@@ -391,9 +391,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmremGenerator.dispose();
+    try {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmremGenerator.dispose();
+    } catch {
+      // Fallback to 3-point lighting rig when PMREM environment is unsupported
+    }
 
     // 3-point outdoor Earth lighting rig
     const hemisphere = new THREE.HemisphereLight(0x9bd2f5, 0x263f28, 0.7);
@@ -1007,7 +1011,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     resize();
 
     if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore non-fatal precompile failures
+      }
     }
 
     const clock = new THREE.Clock();

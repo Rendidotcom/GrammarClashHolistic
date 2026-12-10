@@ -131,13 +131,37 @@ function createProfile(id: string, name: string): PlayerProfile {
   };
 }
 
+function safeGetStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or iframe privacy restrictions
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
 function normalizePersonalId(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
 }
 
 function loadProfiles(): Record<string, PlayerProfile> {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = safeGetStorage(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, Partial<PlayerProfile>>;
     const normalized: Record<string, PlayerProfile> = {};
@@ -267,7 +291,7 @@ function LoginScreen({
       }
     };
     void fetchRoster();
-    const timer = window.setInterval(() => void fetchRoster(), 4000);
+    const timer = window.setInterval(() => void fetchRoster(), 2500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -326,10 +350,6 @@ function LoginScreen({
       setError('PIN Pemulihan minimal 4 karakter (atau kosongkan jika tidak ingin memakai PIN).');
       return;
     }
-    if (activeIdSet.has(id) || currentIdCheck?.active) {
-      setError(`Akun ${id} sedang dipakai bermain sekarang dan tidak bisa dimasuki bersamaan.`);
-      return;
-    }
     setError('');
     const err = await onEnter({
       mode,
@@ -343,10 +363,6 @@ function LoginScreen({
 
   const quickResume = async (saved: PlayerProfile) => {
     if (isSubmitting) return;
-    if (activeIdSet.has(saved.id)) {
-      setError(`Akun ${saved.id} sedang aktif digunakan di perangkat atau tab lain.`);
-      return;
-    }
     setError('');
     const err = await onEnter({
       mode: 'resume',
@@ -467,12 +483,12 @@ function LoginScreen({
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          disabled={isActiveElsewhere || isSubmitting}
+                          disabled={isSubmitting}
                           onClick={() => void quickResume(saved)}
                           className="rounded border border-emerald-400/40 bg-emerald-400/15 px-2.5 py-1 text-xs font-bold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
-                          title={isActiveElsewhere ? 'Sedang aktif di sesi lain' : `Masuk sebagai ${saved.name}`}
+                          title={isActiveElsewhere ? 'Cek sesi & masuk' : `Masuk sebagai ${saved.name}`}
                         >
-                          {isActiveElsewhere ? 'Aktif' : 'Masuk'}
+                          {isActiveElsewhere ? 'Coba Masuk' : 'Masuk'}
                         </button>
                         {confirmDeleteId === saved.id ? (
                           <button
@@ -622,7 +638,36 @@ function LoginScreen({
               />
             </div>
 
-            {error && <p className="form-error">{error}</p>}
+            {error && (
+              <div className="mt-3 flex flex-col gap-2">
+                <p className="form-error m-0">{error}</p>
+                {mode === 'create' &&
+                  normalizedId.length >= 3 &&
+                  (savedMatch || currentIdCheck?.registered || error.includes('sudah terdaftar') || error.includes('riwayat')) && (
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setMode('login');
+                        setError('');
+                        void (async () => {
+                          const err = await onEnter({
+                            mode: 'login',
+                            id: normalizedId,
+                            name: playerName.trim(),
+                            pin: pin.trim(),
+                            existingProfile: savedMatch || undefined,
+                          });
+                          if (err) setError(err);
+                        })();
+                      }}
+                      className="self-start rounded border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
+                    >
+                      Masuk dengan ID {normalizedId} Saja
+                    </button>
+                  )}
+              </div>
+            )}
 
             <button type="submit" className="primary-button" disabled={isSubmitting}>
               {isSubmitting
@@ -751,7 +796,7 @@ export function TechOnlineGame() {
   );
 
   useEffect(() => {
-    const rawActiveId = window.localStorage.getItem(ACTIVE_KEY);
+    const rawActiveId = safeGetStorage(ACTIVE_KEY);
     if (!rawActiveId) return;
     const activeId = normalizePersonalId(rawActiveId);
     const saved = profiles[activeId] || profiles[rawActiveId];
@@ -770,7 +815,7 @@ export function TechOnlineGame() {
     const updated = { ...profile, lastSavedAt: new Date().toISOString() };
     setProfiles((current) => {
       const next = { ...current, [profile.id]: updated };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      safeSetStorage(STORAGE_KEY, JSON.stringify(next));
       return next;
     });
   }, [profile]);
@@ -897,20 +942,32 @@ export function TechOnlineGame() {
             : undefined,
         }),
       });
-      const data = (await res.json()) as {
+      const rawText = await res.text();
+      let data: {
         ok?: boolean;
         error?: string;
         sessionToken?: string;
         playerName?: string;
         economy?: { coins: number; inventory: Record<string, number> } | null;
         profileSnapshot?: Partial<PlayerProfile>;
-      };
+      } = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText) as typeof data;
+        } catch {
+          data = {};
+        }
+      }
 
       if (!res.ok || !data.sessionToken) {
         if (mode === 'resume') {
-          window.localStorage.removeItem(ACTIVE_KEY);
+          safeRemoveStorage(ACTIVE_KEY);
         }
-        const errText = data.error || 'Gagal memverifikasi akun dengan server.';
+        const errText =
+          data.error ||
+          (res.ok
+            ? 'Respons server tidak lengkap. Coba lagi.'
+            : `Gagal masuk (kode ${res.status}). Coba lagi.`);
         setLoginError(errText);
         return errText;
       }
@@ -952,14 +1009,17 @@ export function TechOnlineGame() {
       setProfile(mergedProfile);
       setProfiles((current) => {
         const next = { ...current, [cleanId]: mergedProfile };
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+        safeSetStorage(STORAGE_KEY, JSON.stringify(next));
         return next;
       });
-      window.localStorage.setItem(ACTIVE_KEY, cleanId);
+      safeSetStorage(ACTIVE_KEY, cleanId);
       setLoginError('');
       return null;
-    } catch {
-      const msg = 'Tidak dapat terhubung ke server untuk verifikasi akun. Coba lagi.';
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      const msg = isTimeout
+        ? 'Koneksi ke server melebihi batas waktu. Coba lagi.'
+        : 'Tidak dapat terhubung ke server untuk verifikasi akun. Coba lagi.';
       setLoginError(msg);
       return msg;
     } finally {
@@ -972,18 +1032,18 @@ export function TechOnlineGame() {
     setProfiles((current) => {
       const next = { ...current };
       delete next[id];
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      safeSetStorage(STORAGE_KEY, JSON.stringify(next));
       return next;
     });
-    if (window.localStorage.getItem(ACTIVE_KEY) === id) {
-      window.localStorage.removeItem(ACTIVE_KEY);
+    if (safeGetStorage(ACTIVE_KEY) === id) {
+      safeRemoveStorage(ACTIVE_KEY);
     }
   };
 
   const logout = () => {
     const active = profile;
     const token = sessionToken;
-    window.localStorage.removeItem(ACTIVE_KEY);
+    safeRemoveStorage(ACTIVE_KEY);
     setSessionToken('');
     setProfile(null);
     setLoginError('');

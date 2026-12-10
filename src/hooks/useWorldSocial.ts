@@ -134,6 +134,7 @@ export function useWorldSocial(
       }
     };
     window.addEventListener('pagehide', releaseOnPageHide);
+    window.addEventListener('beforeunload', releaseOnPageHide);
 
     const runHttpSync = async () => {
       if (disposed || conflictRef.current) return;
@@ -241,7 +242,7 @@ export function useWorldSocial(
           if (socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ type: 'ping' }));
           }
-        }, 15000);
+        }, 5000);
       });
 
       socket.addEventListener('message', (event) => {
@@ -333,6 +334,7 @@ export function useWorldSocial(
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', releaseOnPageHide);
+      window.removeEventListener('beforeunload', releaseOnPageHide);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (heartbeatTimer) window.clearInterval(heartbeatTimer);
       stopHttpFallback();
