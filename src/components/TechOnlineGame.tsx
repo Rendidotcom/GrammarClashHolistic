@@ -13,8 +13,11 @@ import {
   Heart,
   Home,
   LogOut,
+  Map,
+  Maximize2,
   Menu,
   MessageSquare,
+  Minimize2,
   Moon,
   Package,
   Pickaxe,
@@ -62,7 +65,14 @@ import {
 } from './WorldScene';
 import { useWorldSocial, type ChatChannel } from '../hooks/useWorldSocial';
 import { useGameAudio } from '../hooks/useGameAudio';
-import { RESOURCE_NAMES, riverCenterZ } from './worldModels';
+import { RESOURCE_NAMES } from './worldModels';
+import {
+  isInRiver,
+  riverCenterZ,
+  wrapCoord,
+  wrapDelta,
+  wrappedDistance,
+} from '../utils/worldMath';
 
 const STORAGE_KEY = 'techonline_earth_profiles_v2';
 const ACTIVE_KEY = 'techonline_earth_active_v2';
@@ -301,8 +311,12 @@ export function TechOnlineGame() {
 
   // HUD & World controls
   const worldRef = useRef<WorldSceneHandle>(null);
+  const isCompactScreen = typeof window !== 'undefined' && window.innerWidth <= 820;
   const [hudHidden, setHudHidden] = useState(false);
-  const [chatOpen, setChatOpen] = useState(true);
+  const [infoMinimized, setInfoMinimized] = useState(isCompactScreen);
+  const [radarMinimized, setRadarMinimized] = useState(false);
+  const [vitalsMinimized, setVitalsMinimized] = useState(false);
+  const [chatOpen, setChatOpen] = useState(!isCompactScreen);
   const [chatChannel, setChatChannel] = useState<ChatChannel>('dunia');
   const [chatInput, setChatInput] = useState('');
   const [timeMode, setTimeMode] = useState<'auto' | 'day' | 'dusk' | 'night'>('auto');
@@ -388,6 +402,21 @@ export function TechOnlineGame() {
     const timeout = window.setTimeout(() => setToast(''), 3000);
     return () => window.clearTimeout(timeout);
   }, [toast]);
+
+  const prevWorldTierRef = useRef<number | null>(null);
+  useEffect(() => {
+    const tier = social.worldMetrics.worldTier;
+    if (prevWorldTierRef.current === null) {
+      prevWorldTierRef.current = tier;
+      return;
+    }
+    if (tier > prevWorldTierRef.current) {
+      prevWorldTierRef.current = tier;
+      setToast(
+        `Bumi berkembang ke Skala ${tier} (${social.worldMetrics.worldSize}×${social.worldMetrics.worldSize}m) untuk menampung perintis baru!`,
+      );
+    }
+  }, [social.worldMetrics.worldTier, social.worldMetrics.worldSize]);
 
   useEffect(() => {
     if (social.notice) setToast(social.notice);
@@ -849,6 +878,33 @@ export function TechOnlineGame() {
     setToast(`Terobosan ${tech.name} berhasil! Kamu memasuki ${ERA_LABELS[tech.era]}.`);
   };
 
+  const findSpaciousHomePlot = (
+    preferX: number,
+    preferZ: number,
+    worldSize: number,
+    otherHouses: Array<{ x: number; z: number }>,
+  ): { x: number; z: number } => {
+    const isClearPlot = (x: number, z: number) =>
+      !isInRiver(x, z, worldSize) &&
+      otherHouses.every((h) => wrappedDistance(x, z, h.x, h.z, worldSize) >= 11);
+
+    const baseX = Math.round(wrapCoord(preferX, worldSize));
+    const baseZ = Math.round(wrapCoord(preferZ, worldSize));
+    if (isClearPlot(baseX, baseZ)) return { x: baseX, z: baseZ };
+
+    const maxRadius = Math.max(24, Math.floor(worldSize / 2) - 5);
+    for (let radius = 12; radius <= maxRadius; radius += 7) {
+      const steps = Math.max(8, Math.round((2 * Math.PI * radius) / 10));
+      for (let s = 0; s < steps; s += 1) {
+        const angle = (s / steps) * Math.PI * 2;
+        const cx = Math.round(wrapCoord(baseX + Math.cos(angle) * radius, worldSize));
+        const cz = Math.round(wrapCoord(baseZ + Math.sin(angle) * radius, worldSize));
+        if (isClearPlot(cx, cz)) return { x: cx, z: cz };
+      }
+    }
+    return { x: baseX, z: baseZ };
+  };
+
   const buildOrUpgradeHome = (bp: (typeof HOME_BLUEPRINTS)[number]) => {
     if (!profile) return;
     if (profile.homeTier >= bp.tier) {
@@ -860,31 +916,62 @@ export function TechOnlineGame() {
       setToast(`Material bangunan kurang: ${itemLabel(missing[0])} (${missing[1]}).`);
       return;
     }
+    const worldSize = social.worldMetrics.worldSize;
+    const otherHouses = social.players
+      .filter((p) => p.personalId !== profile.id && p.homePos)
+      .map((p) => p.homePos as { x: number; z: number });
+
+    let hash = 0;
+    for (let i = 0; i < profile.id.length; i += 1) hash = (hash * 31 + profile.id.charCodeAt(i)) % 360;
+    const angle = (hash * Math.PI) / 180;
+    const exploredFar = Math.hypot(worldHud.playerX, worldHud.playerZ) > 8;
+    const preferX = exploredFar ? worldHud.playerX + 4 : Math.cos(angle) * 14;
+    const preferZ = exploredFar ? worldHud.playerZ + 4 : Math.sin(angle) * 14;
+    const nextPos = profile.homePos || findSpaciousHomePlot(preferX, preferZ, worldSize, otherHouses);
+
     updateProfile((current) => {
       const inv = { ...current.inventory };
       for (const [mat, qty] of Object.entries(bp.requirements)) {
         inv[mat] = (inv[mat] || 0) - qty;
         if (inv[mat] <= 0) delete inv[mat];
       }
-      // Deterministic settlement plot around clearing so online players don't overlap houses
-      let hash = 0;
-      for (let i = 0; i < current.id.length; i += 1) hash = (hash * 31 + current.id.charCodeAt(i)) % 360;
-      const angle = (hash * Math.PI) / 180;
-      const pos = current.homePos || {
-        x: Math.round(Math.cos(angle) * 11),
-        z: Math.round(Math.sin(angle) * 11),
-      };
       const nextXp = current.xp + bp.tier * 110;
       return {
         ...current,
         inventory: inv,
         homeTier: bp.tier,
-        homePos: pos,
+        homePos: current.homePos || nextPos,
         xp: nextXp,
         level: levelFromXp(nextXp),
       };
     });
-    setToast(`${bp.name} berhasil dibangun dan terlihat oleh seluruh pemain di dunia 3D!`);
+    setToast(`${bp.name} berdiri di (${nextPos.x}, ${nextPos.z}) dan terlihat oleh seluruh perintis!`);
+  };
+
+  const relocateHomeToCurrentPos = () => {
+    if (!profile || !profile.homePos) return;
+    const worldSize = social.worldMetrics.worldSize;
+    const cx = Math.round(wrapCoord(worldHud.playerX, worldSize));
+    const cz = Math.round(wrapCoord(worldHud.playerZ, worldSize));
+    if (isInRiver(cx, cz, worldSize)) {
+      setToast('Tidak bisa memindahkan rumah di tengah aliran sungai. Berjalanlah ke dataran kering.');
+      return;
+    }
+    const crowded = social.players.some(
+      (p) =>
+        p.personalId !== profile.id &&
+        p.homePos &&
+        wrappedDistance(cx, cz, p.homePos.x, p.homePos.z, worldSize) < 11,
+    );
+    if (crowded) {
+      setToast('Lahan terlalu dekat dengan rumah pemain lain (min. 11m agar pemukiman leluasa).');
+      return;
+    }
+    updateProfile((current) => ({
+      ...current,
+      homePos: { x: cx, z: cz },
+    }));
+    setToast(`Rumah dipindahkan ke koordinat baru (${cx}, ${cz})!`);
   };
 
   const craftOrToggleVehicle = (v: (typeof VEHICLE_BLUEPRINTS)[number]) => {
@@ -1117,6 +1204,7 @@ export function TechOnlineGame() {
             currentPlayerName={profile.name}
             currentEra={currentEra}
             hasFireTech={hasFireTech}
+            worldSize={social.worldMetrics.worldSize}
             localAppearance={{
               era: currentEra,
               equippedWeapon: profile.equippedWeapon,
@@ -1146,87 +1234,183 @@ export function TechOnlineGame() {
           {/* Top-Left Biome & Era Strip */}
           {!hudHidden && (
             <div className="hud-top-left">
-              <div className="hud-card hud-biome-card">
-                <div className="hud-meta-row">
-                  <span>{worldHud.biomeName}</span>
-                  <span>·</span>
-                  <span className="tabular-nums">X {worldHud.playerX}, Z {worldHud.playerZ}</span>
-                  <span>·</span>
-                  <span style={{ color: ERA_COLORS[currentEra] }}>{ERA_LABELS[currentEra]}</span>
-                </div>
-                <div className="hud-sub-row">
-                  <span>Pemain Online: {Math.max(1, social.players.length)}</span>
-                  <span>·</span>
-                  <span>
-                    {worldHud.nearestLabel
-                      ? `Dekat: ${worldHud.nearestLabel} (Tekan Spasi / 1)`
-                      : 'Klik tanah/WASD gerak · Klik kanan putar kamera'}
-                  </span>
-                </div>
-                {currentEra === 'kegelapan' && !profile.torchLit && (
-                  <div className="darkness-hint">
-                    Era Kegelapan: Kumpulkan Kayu, Batu, dan Serat di sekitarmu lalu tempa Obor Damar atau temukan Api.
+              {infoMinimized ? (
+                <div className="hud-card hud-compact-bar">
+                  <div className="hud-compact-info">
+                    <span>{worldHud.biomeName}</span>
+                    <span>·</span>
+                    <span className="tabular-nums">{worldHud.playerX},{worldHud.playerZ}</span>
+                    <span>·</span>
+                    <span
+                      className={
+                        social.connectionMode === 'ws' || social.connectionMode === 'http'
+                          ? 'hud-status-live'
+                          : 'hud-status-warn'
+                      }
+                    >
+                      {social.connectionMode === 'conflict'
+                        ? 'Konflik ID'
+                        : social.connectionMode === 'connecting'
+                          ? 'Menghubungkan'
+                          : `${social.players.length} Online`}
+                    </span>
                   </div>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    className="hud-mini-btn"
+                    onClick={() => setInfoMinimized(false)}
+                    aria-label="Perluas info wilayah"
+                    title="Perluas info wilayah"
+                  >
+                    <Maximize2 size={13} />
+                  </button>
+                </div>
+              ) : (
+                <div className="hud-card hud-biome-card">
+                  <div className="hud-card-header-row">
+                    <div className="hud-meta-row">
+                      <span>{worldHud.biomeName}</span>
+                      <span>·</span>
+                      <span className="tabular-nums">X {worldHud.playerX}, Z {worldHud.playerZ}</span>
+                      <span>·</span>
+                      <span style={{ color: ERA_COLORS[currentEra] }}>{ERA_LABELS[currentEra]}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="hud-mini-btn"
+                      onClick={() => setInfoMinimized(true)}
+                      aria-label="Minimalkan info wilayah"
+                      title="Minimalkan info wilayah"
+                    >
+                      <Minimize2 size={13} />
+                    </button>
+                  </div>
+                  <div className="hud-sub-row">
+                    <span
+                      className={
+                        social.connectionMode === 'ws' || social.connectionMode === 'http'
+                          ? 'hud-status-live'
+                          : 'hud-status-warn'
+                      }
+                    >
+                      {social.connectionMode === 'conflict'
+                        ? 'Konflik ID Perintis — ganti ID berbeda'
+                        : social.connectionMode === 'connecting'
+                          ? 'Menghubungkan ke server...'
+                          : social.connectionMode === 'http'
+                            ? `Sinkron HTTP · ${social.players.length} Pemain`
+                            : `Online · ${social.players.length} Pemain`}
+                    </span>
+                    <span>·</span>
+                    <span className="tabular-nums">
+                      Bumi {social.worldMetrics.worldSize}×{social.worldMetrics.worldSize}m (Skala {social.worldMetrics.worldTier})
+                    </span>
+                    <span>·</span>
+                    <span>
+                      {worldHud.nearestLabel
+                        ? `Dekat: ${worldHud.nearestLabel} (Tekan Spasi / 1)`
+                        : 'Keliling tanpa ujung · Klik/WASD gerak'}
+                    </span>
+                  </div>
+                  {social.connectionMode === 'conflict' && (
+                    <div className="darkness-hint">
+                      Perangkat lain memakai ID Perintis yang sama. Masuk dengan ID berbeda di HP dan Tablet agar bisa bertemu dan chat.
+                    </div>
+                  )}
+                  {currentEra === 'kegelapan' && !profile.torchLit && (
+                    <div className="darkness-hint">
+                      Era Kegelapan: Kumpulkan Kayu, Batu, dan Serat di sekitarmu lalu tempa Obor Damar atau temukan Api.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {/* Top-Right Radar Minimap & Atmosphere Switch */}
           {!hudHidden && (
             <div className="hud-top-right">
-              <div className="radar-box" aria-label="Peta Radar Dunia">
-                <div className="radar-river" style={{ top: `${50 + (riverCenterZ(worldHud.playerX) - worldHud.playerZ) * 1.1}%` }} />
-                {/* Nearby resource dots */}
-                {worldHud.nearbyNodes.slice(0, 18).map((n, idx) => {
-                  const dx = 50 + (n.x - worldHud.playerX) * 1.3;
-                  const dz = 50 + (n.z - worldHud.playerZ) * 1.3;
-                  if (dx < 6 || dx > 94 || dz < 6 || dz > 94) return null;
-                  return (
-                    <span
-                      key={idx}
-                      className="radar-dot resource"
-                      style={{ left: `${dx}%`, top: `${dz}%` }}
-                      title={RESOURCE_NAMES[n.type]}
+              {radarMinimized ? (
+                <button
+                  type="button"
+                  className="hud-chip-btn"
+                  onClick={() => setRadarMinimized(false)}
+                  aria-label="Buka peta radar"
+                  title="Buka peta radar & waktu"
+                >
+                  <Map size={14} />
+                  <span>Peta</span>
+                </button>
+              ) : (
+                <>
+                  <div className="radar-box" aria-label="Peta Radar Dunia">
+                    <button
+                      type="button"
+                      className="radar-min-btn"
+                      onClick={() => setRadarMinimized(true)}
+                      aria-label="Minimalkan peta radar"
+                      title="Minimalkan peta"
+                    >
+                      <Minimize2 size={12} />
+                    </button>
+                    <div
+                      className="radar-river"
+                      style={{
+                        top: `${Math.max(-10, Math.min(110, 50 + wrapDelta(riverCenterZ(worldHud.playerX, social.worldMetrics.worldSize), worldHud.playerZ, social.worldMetrics.worldSize) * 1.1))}%`,
+                      }}
                     />
-                  );
-                })}
-                {/* Remote player dots colored by their Era */}
-                {social.players
-                  .filter((p) => p.personalId !== profile.id)
-                  .map((p) => {
-                    const dx = 50 + (p.x - worldHud.playerX) * 1.3;
-                    const dz = 50 + (p.y - worldHud.playerZ) * 1.3;
-                    return (
-                      <span
-                        key={p.personalId}
-                        className="radar-dot player"
-                        style={{
-                          left: `${Math.max(8, Math.min(92, dx))}%`,
-                          top: `${Math.max(8, Math.min(92, dz))}%`,
-                          background: ERA_COLORS[(p.era as keyof typeof ERA_COLORS) || 'kegelapan'],
-                        }}
-                        title={`${p.playerName} (${ERA_LABELS[(p.era as keyof typeof ERA_LABELS) || 'kegelapan']})`}
-                      />
-                    );
-                  })}
-                <span className="radar-self" />
-              </div>
+                    {/* Nearby resource dots */}
+                    {worldHud.nearbyNodes.slice(0, 18).map((n, idx) => {
+                      const dx = 50 + wrapDelta(n.x, worldHud.playerX, social.worldMetrics.worldSize) * 1.3;
+                      const dz = 50 + wrapDelta(n.z, worldHud.playerZ, social.worldMetrics.worldSize) * 1.3;
+                      if (dx < 6 || dx > 94 || dz < 6 || dz > 94) return null;
+                      return (
+                        <span
+                          key={idx}
+                          className="radar-dot resource"
+                          style={{ left: `${dx}%`, top: `${dz}%` }}
+                          title={RESOURCE_NAMES[n.type]}
+                        />
+                      );
+                    })}
+                    {/* Remote player dots colored by their Era */}
+                    {social.players
+                      .filter((p) => p.personalId !== profile.id)
+                      .map((p) => {
+                        const dx = 50 + wrapDelta(p.x, worldHud.playerX, social.worldMetrics.worldSize) * 1.3;
+                        const dz = 50 + wrapDelta(p.y, worldHud.playerZ, social.worldMetrics.worldSize) * 1.3;
+                        return (
+                          <span
+                            key={p.personalId}
+                            className="radar-dot player"
+                            style={{
+                              left: `${Math.max(8, Math.min(92, dx))}%`,
+                              top: `${Math.max(8, Math.min(92, dz))}%`,
+                              background: ERA_COLORS[(p.era as keyof typeof ERA_COLORS) || 'kegelapan'],
+                            }}
+                            title={`${p.playerName} (${ERA_LABELS[(p.era as keyof typeof ERA_LABELS) || 'kegelapan']})`}
+                          />
+                        );
+                      })}
+                    <span className="radar-self" />
+                  </div>
 
-              <div className="time-switcher" role="group" aria-label="Waktu Dunia">
-                <button type="button" className={timeMode === 'auto' ? 'active' : ''} onClick={() => setTimeMode('auto')} title="Sesuai Era">
-                  <Compass size={13} /> Auto
-                </button>
-                <button type="button" className={timeMode === 'day' ? 'active' : ''} onClick={() => setTimeMode('day')} title="Siang Hari">
-                  <Sun size={13} />
-                </button>
-                <button type="button" className={timeMode === 'dusk' ? 'active' : ''} onClick={() => setTimeMode('dusk')} title="Senja">
-                  <Sunset size={13} />
-                </button>
-                <button type="button" className={timeMode === 'night' ? 'active' : ''} onClick={() => setTimeMode('night')} title="Malam">
-                  <Moon size={13} />
-                </button>
-              </div>
+                  <div className="time-switcher" role="group" aria-label="Waktu Dunia">
+                    <button type="button" className={timeMode === 'auto' ? 'active' : ''} onClick={() => setTimeMode('auto')} title="Sesuai Era">
+                      <Compass size={13} /> Auto
+                    </button>
+                    <button type="button" className={timeMode === 'day' ? 'active' : ''} onClick={() => setTimeMode('day')} title="Siang Hari">
+                      <Sun size={13} />
+                    </button>
+                    <button type="button" className={timeMode === 'dusk' ? 'active' : ''} onClick={() => setTimeMode('dusk')} title="Senja">
+                      <Sunset size={13} />
+                    </button>
+                    <button type="button" className={timeMode === 'night' ? 'active' : ''} onClick={() => setTimeMode('night')} title="Malam">
+                      <Moon size={13} />
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1309,11 +1493,16 @@ export function TechOnlineGame() {
                   </div>
                   <form
                     className="world-chat-input"
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
-                      if (!chatInput.trim()) return;
-                      social.sendChat(chatInput, chatChannel);
-                      setChatInput('');
+                      const pending = chatInput.trim();
+                      if (!pending) return;
+                      const ok = await social.sendChat(pending, chatChannel);
+                      if (ok) {
+                        setChatInput('');
+                      } else {
+                        setToast('Pesan belum terkirim. Periksa koneksi atau konflik ID akun.');
+                      }
                     }}
                   >
                     <input
@@ -1329,58 +1518,130 @@ export function TechOnlineGame() {
                 </div>
               )}
 
-              <div className="vitals-panel">
-                <div className="vitals-head">
-                  <div>
-                    <strong>{profile.name}</strong>
-                    <span className="vitals-sub">{ERA_TITLES[currentEra]} · Lv.{profile.level}</span>
+              {vitalsMinimized ? (
+                <div className="vitals-panel compact">
+                  <div className="vitals-compact-summary tabular-nums">
+                    <span className="vital-hp">HP {profile.health}</span>
+                    <span>·</span>
+                    <span className="vital-stm">STM {profile.stamina}</span>
+                    <span>·</span>
+                    <span>Lv.{profile.level}</span>
                   </div>
-                  {!chatOpen && (
-                    <button type="button" className="chat-reopen-btn" onClick={() => setChatOpen(true)}>
-                      <MessageSquare size={14} /> Chat
+                  <div className="vitals-head-actions">
+                    <button
+                      type="button"
+                      className="chat-reopen-btn"
+                      onClick={() => setChatOpen((o) => !o)}
+                      title={chatOpen ? 'Tutup chat' : 'Buka chat'}
+                    >
+                      <MessageSquare size={13} />
                     </button>
-                  )}
-                </div>
-                <div className="bars-stack">
-                  <div className="bar-row">
-                    <span>HP</span>
-                    <div className="bar-track"><div className="bar-fill hp" style={{ width: `${(profile.health / profile.maxHealth) * 100}%` }} /></div>
-                    <em className="tabular-nums">{profile.health}/{profile.maxHealth}</em>
-                  </div>
-                  <div className="bar-row">
-                    <span>STM</span>
-                    <div className="bar-track"><div className="bar-fill stm" style={{ width: `${(profile.stamina / profile.maxStamina) * 100}%` }} /></div>
-                    <em className="tabular-nums">{profile.stamina}/{profile.maxStamina}</em>
-                  </div>
-                  <div className="bar-row">
-                    <span>EXP</span>
-                    <div className="bar-track"><div className="bar-fill xp" style={{ width: `${levelProgress}%` }} /></div>
-                    <em className="tabular-nums">{levelProgress}%</em>
+                    <button
+                      type="button"
+                      className="hud-mini-btn"
+                      onClick={() => setVitalsMinimized(false)}
+                      aria-label="Perluas panel HP, STM, EXP"
+                      title="Perluas HP, STM, EXP"
+                    >
+                      <Maximize2 size={13} />
+                    </button>
                   </div>
                 </div>
-                <div className="vitals-stats">
-                  <span>ATK {activeWeapon.damage}</span>
-                  <span>·</span>
-                  <span>DEF {activeArmor.defense}</span>
-                  <span>·</span>
-                  <span>Panen x{getToolHarvestBonus(profile.equippedTool)}</span>
-                  <span>·</span>
-                  <span>Tas {Object.values(profile.inventory).reduce((a, b) => a + b, 0)}</span>
+              ) : (
+                <div className="vitals-panel">
+                  <div className="vitals-head">
+                    <div>
+                      <strong>{profile.name}</strong>
+                      <span className="vitals-sub">{ERA_TITLES[currentEra]} · Lv.{profile.level}</span>
+                    </div>
+                    <div className="vitals-head-actions">
+                      {!chatOpen && (
+                        <button type="button" className="chat-reopen-btn" onClick={() => setChatOpen(true)}>
+                          <MessageSquare size={14} /> Chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="hud-mini-btn"
+                        onClick={() => setVitalsMinimized(true)}
+                        aria-label="Minimalkan panel HP, STM, EXP"
+                        title="Minimalkan HP, STM, EXP"
+                      >
+                        <Minimize2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="bars-stack">
+                    <div className="bar-row">
+                      <span>HP</span>
+                      <div className="bar-track"><div className="bar-fill hp" style={{ width: `${(profile.health / profile.maxHealth) * 100}%` }} /></div>
+                      <em className="tabular-nums">{profile.health}/{profile.maxHealth}</em>
+                    </div>
+                    <div className="bar-row">
+                      <span>STM</span>
+                      <div className="bar-track"><div className="bar-fill stm" style={{ width: `${(profile.stamina / profile.maxStamina) * 100}%` }} /></div>
+                      <em className="tabular-nums">{profile.stamina}/{profile.maxStamina}</em>
+                    </div>
+                    <div className="bar-row">
+                      <span>EXP</span>
+                      <div className="bar-track"><div className="bar-fill xp" style={{ width: `${levelProgress}%` }} /></div>
+                      <em className="tabular-nums">{levelProgress}%</em>
+                    </div>
+                  </div>
+                  <div className="vitals-stats">
+                    <span>ATK {activeWeapon.damage}</span>
+                    <span>·</span>
+                    <span>DEF {activeArmor.defense}</span>
+                    <span>·</span>
+                    <span>Panen x{getToolHarvestBonus(profile.equippedTool)}</span>
+                    <span>·</span>
+                    <span>Tas {Object.values(profile.inventory).reduce((a, b) => a + b, 0)}</span>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
           {/* Bottom-Center Collapsible Action Hotbar */}
           <div className="hud-bottom-dock">
-            <button
-              type="button"
-              className="hud-toggle-btn"
-              onClick={() => setHudHidden((h) => !h)}
-            >
-              {hudHidden ? <Eye size={13} /> : <EyeOff size={13} />}
-              <span>{hudHidden ? 'Tampilkan HUD' : 'Mode Luas'}</span>
-            </button>
+            <div className="hud-dock-controls">
+              {!hudHidden && (
+                <button
+                  type="button"
+                  className="hud-toggle-btn"
+                  onClick={() => {
+                    const allMinimized = infoMinimized && radarMinimized && vitalsMinimized && !chatOpen;
+                    if (allMinimized) {
+                      setInfoMinimized(false);
+                      setRadarMinimized(false);
+                      setVitalsMinimized(false);
+                    } else {
+                      setInfoMinimized(true);
+                      setRadarMinimized(true);
+                      setVitalsMinimized(true);
+                      setChatOpen(false);
+                    }
+                  }}
+                >
+                  {infoMinimized && radarMinimized && vitalsMinimized && !chatOpen ? (
+                    <Maximize2 size={13} />
+                  ) : (
+                    <Minimize2 size={13} />
+                  )}
+                  <span>
+                    {infoMinimized && radarMinimized && vitalsMinimized && !chatOpen ? 'Buka Info' : 'Ringkas Info'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="hud-toggle-btn"
+                onClick={() => setHudHidden((h) => !h)}
+              >
+                {hudHidden ? <Eye size={13} /> : <EyeOff size={13} />}
+                <span>{hudHidden ? 'Tampilkan HUD' : 'Mode Luas'}</span>
+              </button>
+            </div>
 
             {!hudHidden && (
               <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
@@ -2006,13 +2267,15 @@ export function TechOnlineGame() {
               <span className="kicker">Pemukiman Nyata & Mobilitas Lintas Era</span>
               <h1>Rumah & Armada Kendaraan</h1>
               <p>
-                Rumah yang kamu bangun berdiri secara nyata di dunia 3D dan terlihat oleh seluruh pemain lain
-                sebagai penanda peradabanmu.
+                Rumah yang kamu bangun berdiri secara nyata di Bumi bulat ({social.worldMetrics.worldSize}×{social.worldMetrics.worldSize}m ·
+                Skala {social.worldMetrics.worldTier}). Setiap 10 pemain baru, luas Bumi bertambah otomatis
+                (ekspansi berikutnya di {social.worldMetrics.nextExpansionAt} pemain) agar setiap perintis punya lahan luas tanpa berdesakan.
               </p>
             </div>
             <div className="page-metrics">
               <div><strong className="tabular-nums">Tingkat {profile.homeTier}/5</strong><span>Status Rumah</span></div>
               <div><strong className="tabular-nums">{homeCapacity}</strong><span>Kapasitas Gudang</span></div>
+              <div><strong className="tabular-nums">{social.worldMetrics.worldSize}m</strong><span>Lingkar Bumi</span></div>
               <div><strong>{activeVehicleObj?.name || 'Jalan Kaki'}</strong><span>Transportasi</span></div>
             </div>
           </section>
@@ -2021,19 +2284,29 @@ export function TechOnlineGame() {
             <div className="block-head">
               <div>
                 <h2>Konstruksi Rumah Pemukiman</h2>
-                <p>Dibangun langsung dari kayu, batu, bata, baja, hingga panel surya.</p>
+                <p>Dibangun langsung dari kayu, batu, bata, baja, hingga panel surya di lahan kosong pilihanmu.</p>
               </div>
               {profile.homePos && (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    setActiveTab('dunia');
-                    window.setTimeout(() => profile.homePos && worldRef.current?.moveToHome(profile.homePos), 120);
-                  }}
-                >
-                  <Home size={15} /> Pulang ke Rumahmu
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={relocateHomeToCurrentPos}
+                    title={`Pindahkan rumah ke posisimu saat ini (${worldHud.playerX}, ${worldHud.playerZ})`}
+                  >
+                    <Compass size={15} /> Pindah ke Posisiku ({worldHud.playerX}, {worldHud.playerZ})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      setActiveTab('dunia');
+                      window.setTimeout(() => profile.homePos && worldRef.current?.moveToHome(profile.homePos), 120);
+                    }}
+                  >
+                    <Home size={15} /> Pulang ke Rumahmu
+                  </button>
+                </div>
               )}
             </div>
 

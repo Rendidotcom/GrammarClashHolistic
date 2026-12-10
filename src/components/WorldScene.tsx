@@ -10,14 +10,21 @@ import {
   createPlayerHouse,
   createResourceNodeModel,
   createWildAnimal,
-  groundHeightAt,
-  isInRiver,
-  RESOURCE_NAMES,
-  riverCenterZ,
   type AvatarAppearance,
   type ResourceType,
 } from './worldModels';
 import { ERA_COLORS, ERA_LABELS, type TechEra } from '../gameData';
+import { RESOURCE_NAMES } from './worldModels';
+import {
+  earthCurvatureDrop,
+  groundHeightAt,
+  isInRiver,
+  riverCenterZ,
+  WORLD_BASE_SIZE,
+  wrapCoord,
+  wrapDelta,
+  wrappedDistance,
+} from '../utils/worldMath';
 
 export type { ResourceType } from './worldModels';
 export type FarmStage = 'empty' | 'planted' | 'watered' | 'ready';
@@ -65,6 +72,7 @@ interface WorldSceneProps {
   currentPlayerName: string;
   currentEra: TechEra;
   hasFireTech: boolean;
+  worldSize: number;
   localAppearance: AvatarAppearance;
   localHomeTier: number;
   localHomePos: { x: number; z: number } | null;
@@ -86,7 +94,9 @@ interface WorldSceneProps {
 interface ResourceNode {
   id: string;
   type: ResourceType;
-  position: THREE.Vector3;
+  wx: number;
+  wz: number;
+  baseY: number;
   collected: boolean;
   respawnAt: number;
   group: THREE.Group;
@@ -100,7 +110,40 @@ interface WildAnimal {
   maxHealth: number;
   respawnAt: number;
   lastAttackAt: number;
-  home: THREE.Vector3;
+  homeWX: number;
+  homeWZ: number;
+  wx: number;
+  wz: number;
+}
+
+interface TreePlacement {
+  group: THREE.Group;
+  wx: number;
+  wz: number;
+  baseY: number;
+}
+
+interface GrassSpec {
+  wx: number;
+  wz: number;
+  baseY: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  scale: number;
+  colorHex: number;
+}
+
+interface BoulderSpec {
+  wx: number;
+  wz: number;
+  baseY: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  sx: number;
+  sy: number;
+  sz: number;
 }
 
 interface FloatingTag {
@@ -114,7 +157,9 @@ interface FloatingTag {
 
 interface FloatingPopup {
   id: string;
-  worldPos: THREE.Vector3;
+  wx: number;
+  wz: number;
+  baseY: number;
   text: string;
   color: string;
   createdAt: number;
@@ -128,13 +173,95 @@ const _colorA = new THREE.Color();
 const _colorB = new THREE.Color();
 const _dummy = new THREE.Object3D();
 
-function detectBiome(x: number, z: number): string {
-  const rz = riverCenterZ(x);
-  if (Math.abs(z - rz) < 7.5) return 'Tepian Sungai Jernih';
-  if (Math.hypot(x, z) < 18) return 'Lembah Pemukiman';
-  if (x > 16 && z < -8) return 'Pegunungan Mineral';
-  if (x < -14 || z > 24) return 'Hutan Tropis Nusantara';
+const TERRAIN_SPAN = 188;
+const TERRAIN_SEGMENTS = 94;
+const GRASS_TILE_SPAN = TERRAIN_SPAN / 24;
+const HORIZON_VISIBLE_RADIUS = 88;
+
+function detectBiome(wx: number, wz: number, worldSize: number): string {
+  const rz = riverCenterZ(wx, worldSize);
+  if (Math.abs(wrapDelta(wz, rz, worldSize)) < 7.5) return 'Tepian Sungai Jernih';
+  if (wrappedDistance(wx, wz, 0, 0, worldSize) < 18) return 'Lembah Pemukiman';
+  const ax = (wx / worldSize) * Math.PI * 2;
+  const az = (wz / worldSize) * Math.PI * 2;
+  if (Math.sin(ax) * -Math.sin(az) > 0.32) return 'Pegunungan Mineral';
+  if (wx < -14 || wz > 24) return 'Hutan Tropis Nusantara';
   return 'Padang Rumput Bumi';
+}
+
+function buildResourceSpecsForWorld(worldSize: number): Array<{ id: string; type: ResourceType; wx: number; wz: number }> {
+  const base: Array<{ id: string; type: ResourceType; wx: number; wz: number }> = [
+    // Starter ring around origin (accessible immediately in Era Kegelapan)
+    { id: 'start-kayu-1', type: 'kayu', wx: -5.5, wz: -4.2 },
+    { id: 'start-kayu-2', type: 'kayu', wx: 6.2, wz: -3.5 },
+    { id: 'start-batu-1', type: 'batu', wx: 4.8, wz: 4.2 },
+    { id: 'start-batu-2', type: 'batu', wx: -6.4, wz: 3.4 },
+    { id: 'start-serat-1', type: 'serat', wx: -3.5, wz: -7.5 },
+    { id: 'start-serat-2', type: 'serat', wx: 3.2, wz: -8.2 },
+    // Forest Zone
+    { id: 'core-kayu-3', type: 'kayu', wx: -18, wz: -6 },
+    { id: 'core-kayu-4', type: 'kayu', wx: -24, wz: 8 },
+    { id: 'core-kayu-5', type: 'kayu', wx: -16, wz: 28 },
+    { id: 'core-serat-3', type: 'serat', wx: -21, wz: -15 },
+    { id: 'core-serat-4', type: 'serat', wx: -28, wz: 3 },
+    { id: 'core-bibit-1', type: 'bibit', wx: -12, wz: 8 },
+    { id: 'core-bibit-2', type: 'bibit', wx: -19, wz: 32 },
+    { id: 'core-bibit-3', type: 'bibit', wx: 14, wz: 30 },
+    // Riverbank (Clay & Silica Sand)
+    { id: 'core-clay-1', type: 'tanah_liat', wx: -9, wz: riverCenterZ(-9, worldSize) - 5.2 },
+    { id: 'core-clay-2', type: 'tanah_liat', wx: 11, wz: riverCenterZ(11, worldSize) - 5.0 },
+    { id: 'core-clay-3', type: 'tanah_liat', wx: -20, wz: riverCenterZ(-20, worldSize) + 5.2 },
+    { id: 'core-sand-1', type: 'pasir_silika', wx: 18, wz: riverCenterZ(18, worldSize) + 5.2 },
+    { id: 'core-sand-2', type: 'pasir_silika', wx: -15, wz: riverCenterZ(-15, worldSize) - 5.2 },
+    { id: 'core-sand-3', type: 'pasir_silika', wx: 27, wz: riverCenterZ(27, worldSize) - 5.0 },
+    // Rocky Highlands & Mineral Veins
+    { id: 'core-batu-3', type: 'batu', wx: 18, wz: -12 },
+    { id: 'core-batu-4', type: 'batu', wx: 25, wz: -22 },
+    { id: 'core-iron-1', type: 'bijih_besi', wx: 14, wz: -14 },
+    { id: 'core-iron-2', type: 'bijih_besi', wx: 24, wz: -16 },
+    { id: 'core-iron-3', type: 'bijih_besi', wx: 32, wz: -24 },
+    { id: 'core-iron-4', type: 'bijih_besi', wx: -14, wz: -24 },
+    { id: 'core-copper-1', type: 'bijih_tembaga', wx: 20, wz: -28 },
+    { id: 'core-copper-2', type: 'bijih_tembaga', wx: 29, wz: -10 },
+    { id: 'core-copper-3', type: 'bijih_tembaga', wx: -24, wz: -22 },
+    { id: 'core-coal-1', type: 'batu_bara', wx: 26, wz: -29 },
+    { id: 'core-coal-2', type: 'batu_bara', wx: 16, wz: -26 },
+    { id: 'core-coal-3', type: 'batu_bara', wx: 35, wz: -14 },
+    { id: 'core-quartz-1', type: 'kuarsa', wx: 38, wz: -28 },
+    { id: 'core-quartz-2', type: 'kuarsa', wx: 34, wz: -36 },
+    { id: 'core-gold-1', type: 'bijih_emas', wx: 42, wz: -32 },
+    { id: 'core-gold-2', type: 'bijih_emas', wx: -32, wz: -30 },
+  ];
+
+  // Add planetary outer-ring resource veins dynamically as Earth expands per 10 players
+  const extraCount = Math.max(24, Math.min(90, Math.round(24 * Math.pow(worldSize / WORLD_BASE_SIZE, 1.45))));
+  const outerTypes: ResourceType[] = [
+    'kayu',
+    'batu',
+    'serat',
+    'bibit',
+    'bijih_besi',
+    'bijih_tembaga',
+    'batu_bara',
+    'tanah_liat',
+    'pasir_silika',
+    'kuarsa',
+    'bijih_emas',
+  ];
+  const half = worldSize / 2;
+  for (let i = 0; i < extraCount; i += 1) {
+    const type = outerTypes[i % outerTypes.length];
+    const angle = i * 2.39996 + 0.5;
+    const dist = 46 + ((i * 19.3) % Math.max(28, half - 50));
+    const wx = wrapCoord(Math.cos(angle) * dist, worldSize);
+    const wz =
+      type === 'tanah_liat' || type === 'pasir_silika'
+        ? wrapCoord(riverCenterZ(wx, worldSize) + (i % 2 === 0 ? 5.2 : -5.2), worldSize)
+        : wrapCoord(Math.sin(angle) * dist, worldSize);
+    base.push({ id: `outer-${i}`, type, wx, wz });
+  }
+
+  return base;
 }
 
 export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function WorldScene(
@@ -143,6 +270,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     currentPlayerName,
     currentEra,
     hasFireTech,
+    worldSize,
     localAppearance,
     localHomeTier,
     localHomePos,
@@ -170,6 +298,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   // Mutable refs so React UI updates never tear down WebGL
   const eraRef = useRef(currentEra);
   const hasFireRef = useRef(hasFireTech);
+  const worldSizeRef = useRef(worldSize || WORLD_BASE_SIZE);
   const appearanceRef = useRef(localAppearance);
   const localHomeTierRef = useRef(localHomeTier);
   const localHomePosRef = useRef(localHomePos);
@@ -189,6 +318,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
   useEffect(() => { eraRef.current = currentEra; }, [currentEra]);
   useEffect(() => { hasFireRef.current = hasFireTech; }, [hasFireTech]);
+  useEffect(() => { worldSizeRef.current = Math.max(WORLD_BASE_SIZE, worldSize || WORLD_BASE_SIZE); }, [worldSize]);
   useEffect(() => { appearanceRef.current = localAppearance; }, [localAppearance]);
   useEffect(() => { localHomeTierRef.current = localHomeTier; }, [localHomeTier]);
   useEffect(() => { localHomePosRef.current = localHomePos; }, [localHomePos]);
@@ -233,8 +363,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     })();
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060a0e);
-    scene.fog = new THREE.FogExp2(0x060a0e, 0.04);
+    scene.background = new THREE.Color(0x0b1218);
+    scene.fog = new THREE.FogExp2(0x0b1218, 0.028);
 
     const camera = new THREE.PerspectiveCamera(48, 1, 0.2, 220);
     camera.position.set(11, 11, 13);
@@ -261,7 +391,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
-    // Mandatory studio environment map for metallic & glass PBR surfaces
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     pmremGenerator.dispose();
@@ -288,42 +417,23 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     rimLight.position.set(-24, 18, -28);
     scene.add(rimLight);
 
-    // Vast Earth Terrain (160x160 with vertex colors & procedural grass texture)
+    // Sliding Curved-Horizon Planetary Terrain Mesh (seamless wrap-around Earth!)
     const grassTexture = createGrassTexture();
+    grassTexture.repeat.set(24, 24);
     grassTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
-    const terrainGeo = new THREE.PlaneGeometry(164, 164, 110, 110);
+    const terrainGeo = new THREE.PlaneGeometry(TERRAIN_SPAN, TERRAIN_SPAN, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS);
     terrainGeo.rotateX(-Math.PI / 2);
-    const posAttr = terrainGeo.attributes.position;
-    const colors = new Float32Array(posAttr.count * 3);
-
+    const posAttr = terrainGeo.attributes.position as THREE.BufferAttribute;
+    const baseLocalX = new Float32Array(posAttr.count);
+    const baseLocalZ = new Float32Array(posAttr.count);
     for (let i = 0; i < posAttr.count; i += 1) {
-      const vx = posAttr.getX(i);
-      const vz = posAttr.getZ(i);
-      const vy = groundHeightAt(vx, vz);
-      posAttr.setY(i, vy);
-
-      const rz = riverCenterZ(vx);
-      const rDist = Math.abs(vz - rz);
-      if (rDist < 5.2) {
-        // Sandy/clay riverbank
-        _colorA.setHex(0xb8a378);
-      } else if (vy > 2.8) {
-        // Rocky highland granite
-        _colorA.setHex(0x6b706b);
-      } else if (vy > 1.2) {
-        // Forest olive green
-        _colorA.setHex(0x47733c);
-      } else {
-        // Lush meadow green
-        _colorA.setHex(0x5b8f48);
-      }
-      colors[i * 3] = _colorA.r;
-      colors[i * 3 + 1] = _colorA.g;
-      colors[i * 3 + 2] = _colorA.b;
+      baseLocalX[i] = posAttr.getX(i);
+      baseLocalZ[i] = posAttr.getZ(i);
     }
-    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    terrainGeo.computeVertexNormals();
+    const colors = new Float32Array(posAttr.count * 3);
+    const colorAttr = new THREE.BufferAttribute(colors, 3);
+    terrainGeo.setAttribute('color', colorAttr);
 
     const terrainMesh = new THREE.Mesh(
       terrainGeo,
@@ -337,7 +447,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     terrainMesh.receiveShadow = true;
     scene.add(terrainMesh);
 
-    // Winding Clear Earth River + Bridge
+    // Endless Winding River Segment Pool around the player
     const riverMat = new THREE.MeshPhysicalMaterial({
       color: 0x26758f,
       roughness: 0.14,
@@ -346,213 +456,226 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       transparent: true,
       opacity: 0.86,
     });
-    const riverSegments: THREE.Mesh[] = [];
-    for (let rx = -76; rx <= 76; rx += 6) {
-      const rz = riverCenterZ(rx);
-      const nextZ = riverCenterZ(rx + 6);
-      const angle = Math.atan2(nextZ - rz, 6);
-      const waterSeg = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 8.2), riverMat);
-      waterSeg.rotation.x = -Math.PI / 2;
-      waterSeg.rotation.z = -angle;
-      waterSeg.position.set(rx + 3, -0.38, (rz + nextZ) * 0.5);
-      waterSeg.receiveShadow = true;
-      scene.add(waterSeg);
-      riverSegments.push(waterSeg);
+    const riverPool: THREE.Mesh[] = [];
+    const RIVER_SEG_COUNT = 36;
+    const riverSegGeo = new THREE.PlaneGeometry(6.8, 8.4);
+    for (let i = 0; i < RIVER_SEG_COUNT; i += 1) {
+      const seg = new THREE.Mesh(riverSegGeo, riverMat);
+      seg.rotation.x = -Math.PI / 2;
+      seg.receiveShadow = true;
+      scene.add(seg);
+      riverPool.push(seg);
     }
 
-    // Wooden & Stone Bridge at x = 0 across river
-    const bridgeZ = riverCenterZ(0);
+    // Wooden & Stone Bridge at canonical world x = 0 across the river
     const bridgeGroup = new THREE.Group();
     const plankMat = new THREE.MeshStandardMaterial({ color: 0x6f4b2b, roughness: 0.9 });
     const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.25, 11.4), plankMat);
-    bridgeDeck.position.set(0, 0.22, bridgeZ);
+    bridgeDeck.position.set(0, 0.22, 0);
     bridgeDeck.castShadow = true;
     bridgeDeck.receiveShadow = true;
     bridgeGroup.add(bridgeDeck);
     for (const bx of [-2.0, 2.0]) {
       for (let bz = -5; bz <= 5; bz += 2.5) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 1.35, 8), plankMat);
-        post.position.set(bx, 0.65, bridgeZ + bz);
+        post.position.set(bx, 0.65, bz);
         post.castShadow = true;
         bridgeGroup.add(post);
       }
     }
     scene.add(bridgeGroup);
 
-    // Central Discovery Stone Ring (Zero-NPC natural gathering landmark)
+    // Central Discovery Stone Ring at (0, 0)
     const plazaRing = new THREE.Mesh(
       new THREE.RingGeometry(2.6, 3.25, 48),
       new THREE.MeshStandardMaterial({ color: 0x737b77, roughness: 0.92 }),
     );
     plazaRing.rotation.x = -Math.PI / 2;
-    plazaRing.position.set(0, groundHeightAt(0, 0) + 0.03, 0);
     plazaRing.receiveShadow = true;
     scene.add(plazaRing);
 
-    // Natural Earth Flora: Trees across biomes (avoiding river & settlement core)
+    // Dynamic Ecosystem Containers (scaled automatically per 10 players!)
     const floraGroup = new THREE.Group();
-    const treePlacements: Array<{ x: number; z: number; kind: number }> = [];
-    for (let i = 0; i < 115; i += 1) {
-      const angle = i * 2.39996; // Golden angle distribution
-      const radius = 14 + Math.sqrt(i / 115) * 58;
-      const tx = Math.cos(angle) * radius;
-      const tz = Math.sin(angle) * radius;
-      if (isInRiver(tx, tz) || Math.hypot(tx, tz) < 13) continue;
-      if (Math.abs(tx) < 7 && Math.abs(tz - 2) < 9) continue; // Keep farm & bridge clear
-      treePlacements.push({ x: tx, z: tz, kind: i });
-    }
-
-    treePlacements.forEach(({ x, z, kind }) => {
-      const y = groundHeightAt(x, z);
-      let tree: THREE.Group;
-      if (y > 2.0 || Math.hypot(x, z) > 54) {
-        tree = createPineTree(kind);
-      } else if (Math.abs(z - riverCenterZ(x)) < 11) {
-        tree = createPalmTree(kind);
-      } else {
-        tree = createBroadleafTree(kind);
-      }
-      tree.position.set(x, y - 0.05, z);
-      tree.rotation.y = kind * 0.9;
-      tree.scale.setScalar(0.85 + (kind % 5) * 0.1);
-      floraGroup.add(tree);
-    });
     scene.add(floraGroup);
+    let trees: TreePlacement[] = [];
 
-    // Instanced Wild Grass Tufts & Ferns (Performance: 1 draw call for hundreds of plants!)
     const grassBladeGeo = new THREE.ConeGeometry(0.14, 0.72, 4);
     grassBladeGeo.translate(0, 0.36, 0);
     const grassBladeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
-    const grassCount = 460;
-    const grassInstances = new THREE.InstancedMesh(grassBladeGeo, grassBladeMat, grassCount);
-    let placedGrass = 0;
-    for (let i = 0; i < 700 && placedGrass < grassCount; i += 1) {
-      const a = i * 1.91;
-      const r = 4 + ((i * 17) % 62);
-      const gx = Math.cos(a) * r;
-      const gz = Math.sin(a) * r;
-      if (isInRiver(gx, gz)) continue;
-      const gy = groundHeightAt(gx, gz);
-      if (gy > 3.2) continue;
-      _dummy.position.set(gx, gy, gz);
-      _dummy.rotation.set((i % 3 - 1) * 0.12, a, (i % 2 - 0.5) * 0.1);
-      _dummy.scale.setScalar(0.75 + (i % 5) * 0.18);
-      _dummy.updateMatrix();
-      grassInstances.setMatrixAt(placedGrass, _dummy.matrix);
-      _colorA.setHex(i % 4 === 0 ? 0x5da449 : i % 3 === 0 ? 0x45853d : 0x6ea84b);
-      grassInstances.setColorAt(placedGrass, _colorA);
-      placedGrass += 1;
-    }
-    grassInstances.count = placedGrass;
-    grassInstances.instanceMatrix.needsUpdate = true;
-    if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
-    grassInstances.computeBoundingSphere();
+    const MAX_GRASS = 720;
+    const grassInstances = new THREE.InstancedMesh(grassBladeGeo, grassBladeMat, MAX_GRASS);
+    grassInstances.frustumCulled = false;
     scene.add(grassInstances);
+    let grassSpecs: GrassSpec[] = [];
 
-    // Natural Mountain Boulders
     const boulderGeo = new THREE.DodecahedronGeometry(1.0, 1);
     const boulderMat = new THREE.MeshStandardMaterial({ color: 0x676f6c, roughness: 0.94 });
-    const boulderInstances = new THREE.InstancedMesh(boulderGeo, boulderMat, 36);
-    for (let i = 0; i < 36; i += 1) {
-      const a = i * 2.13;
-      const r = 24 + (i % 6) * 7.5;
-      const bx = Math.cos(a) * r;
-      const bz = Math.sin(a) * r;
-      const by = groundHeightAt(bx, bz);
-      _dummy.position.set(bx, by + 0.35, bz);
-      _dummy.rotation.set(i * 0.4, i * 0.7, i * 0.2);
-      _dummy.scale.set(1.1 + (i % 3) * 0.45, 0.75 + (i % 2) * 0.3, 0.95 + (i % 4) * 0.35);
-      _dummy.updateMatrix();
-      boulderInstances.setMatrixAt(i, _dummy.matrix);
-    }
-    boulderInstances.instanceMatrix.needsUpdate = true;
-    boulderInstances.computeBoundingSphere();
+    const MAX_BOULDERS = 72;
+    const boulderInstances = new THREE.InstancedMesh(boulderGeo, boulderMat, MAX_BOULDERS);
+    boulderInstances.frustumCulled = false;
     boulderInstances.castShadow = true;
     boulderInstances.receiveShadow = true;
     scene.add(boulderInstances);
+    let boulderSpecs: BoulderSpec[] = [];
 
-    // Local Player Avatar (dynamically rebuilt when gear/era/vehicle/torch changes)
-    let playerKey = '';
-    let playerGroup = createPlayerAvatar(appearanceRef.current);
-    playerGroup.position.set(0, groundHeightAt(0, 0), 0);
-    scene.add(playerGroup);
+    const nodeRespawnMemory = new Map<string, number>();
+    const resourceGroup = new THREE.Group();
+    scene.add(resourceGroup);
+    let resourceNodes: ResourceNode[] = [];
 
-    // Personal Torch / Awareness Light
-    const playerLight = new THREE.PointLight(0xff9f45, 3.2, 24, 1.6);
-    playerLight.position.set(0, 2.5, 0);
-    scene.add(playerLight);
+    const animalsGroup = new THREE.Group();
+    scene.add(animalsGroup);
+    let animals: WildAnimal[] = [];
 
-    // Click-to-Move Ground Ring Target Indicator
-    const moveRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.62, 24),
-      new THREE.MeshBasicMaterial({ color: 0x25e0a1, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
-    );
-    moveRing.rotation.x = -Math.PI / 2;
-    moveRing.visible = false;
-    scene.add(moveRing);
+    const disposeGroupChildren = (grp: THREE.Group) => {
+      while (grp.children.length > 0) {
+        const child = grp.children[0];
+        grp.remove(child);
+        child.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+      }
+    };
 
-    // Resource Nodes scattered logically across Earth biomes
-    const nodeSpecs: Array<{ type: ResourceType; x: number; z: number }> = [
-      // Starter ring around origin (accessible in Era Kegelapan!)
-      { type: 'kayu', x: -5.5, z: -4.2 },
-      { type: 'kayu', x: 6.2, z: -3.5 },
-      { type: 'batu', x: 4.8, z: 4.2 },
-      { type: 'batu', x: -6.4, z: 3.4 },
-      { type: 'serat', x: -3.5, z: -7.5 },
-      { type: 'serat', x: 3.2, z: -8.2 },
-      // Forest Zone (West & South)
-      { type: 'kayu', x: -18, z: -6 },
-      { type: 'kayu', x: -24, z: 8 },
-      { type: 'kayu', x: -16, z: 28 },
-      { type: 'serat', x: -21, z: -15 },
-      { type: 'serat', x: -28, z: 3 },
-      { type: 'bibit', x: -12, z: 8 },
-      { type: 'bibit', x: -19, z: 32 },
-      { type: 'bibit', x: 14, z: 30 },
-      // Riverbank (Clay & Silica Sand)
-      { type: 'tanah_liat', x: -9, z: riverCenterZ(-9) - 5.2 },
-      { type: 'tanah_liat', x: 11, z: riverCenterZ(11) - 5.0 },
-      { type: 'tanah_liat', x: -20, z: riverCenterZ(-20) + 5.2 },
-      { type: 'pasir_silika', x: 18, z: riverCenterZ(18) + 5.2 },
-      { type: 'pasir_silika', x: -15, z: riverCenterZ(-15) - 5.2 },
-      { type: 'pasir_silika', x: 27, z: riverCenterZ(27) - 5.0 },
-      // Rocky Highlands & Mineral Veins (North & East)
-      { type: 'batu', x: 18, z: -12 },
-      { type: 'batu', x: 25, z: -22 },
-      { type: 'bijih_besi', x: 14, z: -14 },
-      { type: 'bijih_besi', x: 24, z: -16 },
-      { type: 'bijih_besi', x: 32, z: -24 },
-      { type: 'bijih_besi', x: -14, z: -24 },
-      { type: 'bijih_tembaga', x: 20, z: -28 },
-      { type: 'bijih_tembaga', x: 29, z: -10 },
-      { type: 'bijih_tembaga', x: -24, z: -22 },
-      { type: 'batu_bara', x: 26, z: -29 },
-      { type: 'batu_bara', x: 16, z: -26 },
-      { type: 'batu_bara', x: 35, z: -14 },
-      { type: 'kuarsa', x: 38, z: -28 },
-      { type: 'kuarsa', x: 34, z: -36 },
-      { type: 'bijih_emas', x: 42, z: -32 },
-      { type: 'bijih_emas', x: -32, z: -30 },
-    ];
+    let builtWorldSize = 0;
+    const rebuildEcosystemForWorldSize = (wSize: number) => {
+      builtWorldSize = wSize;
+      const scaleFactor = wSize / WORLD_BASE_SIZE;
+      const half = wSize / 2;
 
-    const resourceNodes: ResourceNode[] = nodeSpecs.map((spec, idx) => {
-      const group = createResourceNodeModel(spec.type);
-      const y = groundHeightAt(spec.x, spec.z);
-      group.position.set(spec.x, y, spec.z);
-      group.userData.nodeIndex = idx;
-      scene.add(group);
-      return {
-        id: `${spec.type}-${idx}`,
-        type: spec.type,
-        position: new THREE.Vector3(spec.x, y, spec.z),
-        collected: false,
-        respawnAt: 0,
-        group,
-      };
-    });
+      // 1. Trees proportional to planet area
+      disposeGroupChildren(floraGroup);
+      trees = [];
+      const treeTargetCount = Math.min(280, Math.round(115 * Math.pow(scaleFactor, 1.35)));
+      for (let i = 0; i < treeTargetCount; i += 1) {
+        const angle = i * 2.39996;
+        const radius = 14 + Math.sqrt(i / treeTargetCount) * Math.max(58, half - 6);
+        const tx = wrapCoord(Math.cos(angle) * radius, wSize);
+        const tz = wrapCoord(Math.sin(angle) * radius, wSize);
+        if (isInRiver(tx, tz, wSize) || wrappedDistance(tx, tz, 0, 0, wSize) < 13) continue;
+        if (Math.abs(wrapDelta(tx, 0, wSize)) < 7 && Math.abs(wrapDelta(tz, 2, wSize)) < 9) continue;
 
-    // Farm Plots near settlement
-    const farmPlotMeshes = new Map<string, THREE.Mesh>();
+        const baseY = groundHeightAt(tx, tz, wSize);
+        let tree: THREE.Group;
+        if (baseY > 2.0) tree = createPineTree(i);
+        else if (Math.abs(wrapDelta(tz, riverCenterZ(tx, wSize), wSize)) < 11) tree = createPalmTree(i);
+        else tree = createBroadleafTree(i);
+        tree.rotation.y = i * 0.9;
+        tree.scale.setScalar(0.85 + (i % 5) * 0.1);
+        floraGroup.add(tree);
+        trees.push({ group: tree, wx: tx, wz: tz, baseY });
+      }
+
+      // 2. Wild Grass Specs
+      grassSpecs = [];
+      const grassTarget = Math.min(MAX_GRASS, Math.round(460 * scaleFactor));
+      for (let i = 0; i < grassTarget * 2 && grassSpecs.length < grassTarget; i += 1) {
+        const a = i * 1.91;
+        const r = 4 + ((i * 17.7) % Math.max(62, half - 6));
+        const gx = wrapCoord(Math.cos(a) * r, wSize);
+        const gz = wrapCoord(Math.sin(a) * r, wSize);
+        if (isInRiver(gx, gz, wSize)) continue;
+        const gy = groundHeightAt(gx, gz, wSize);
+        if (gy > 3.2) continue;
+        grassSpecs.push({
+          wx: gx,
+          wz: gz,
+          baseY: gy,
+          rotX: (i % 3 - 1) * 0.12,
+          rotY: a,
+          rotZ: (i % 2 - 0.5) * 0.1,
+          scale: 0.75 + (i % 5) * 0.18,
+          colorHex: i % 4 === 0 ? 0x5da449 : i % 3 === 0 ? 0x45853d : 0x6ea84b,
+        });
+      }
+
+      // 3. Mountain Boulders
+      boulderSpecs = [];
+      const boulderTarget = Math.min(MAX_BOULDERS, Math.round(36 * scaleFactor));
+      for (let i = 0; i < boulderTarget; i += 1) {
+        const a = i * 2.13;
+        const r = 22 + ((i * 11.3) % Math.max(46, half - 8));
+        const bx = wrapCoord(Math.cos(a) * r, wSize);
+        const bz = wrapCoord(Math.sin(a) * r, wSize);
+        if (isInRiver(bx, bz, wSize)) continue;
+        boulderSpecs.push({
+          wx: bx,
+          wz: bz,
+          baseY: groundHeightAt(bx, bz, wSize),
+          rotX: i * 0.4,
+          rotY: i * 0.7,
+          rotZ: i * 0.2,
+          sx: 1.1 + (i % 3) * 0.45,
+          sy: 0.75 + (i % 2) * 0.3,
+          sz: 0.95 + (i % 4) * 0.35,
+        });
+      }
+
+      // 4. Resource Nodes across the whole Earth
+      disposeGroupChildren(resourceGroup);
+      resourceNodes = buildResourceSpecsForWorld(wSize).map((spec, idx) => {
+        const group = createResourceNodeModel(spec.type);
+        const baseY = groundHeightAt(spec.wx, spec.wz, wSize);
+        group.userData.nodeIndex = idx;
+        const rememberedRespawn = nodeRespawnMemory.get(spec.id) || 0;
+        const isCollected = rememberedRespawn > 0;
+        group.visible = !isCollected;
+        resourceGroup.add(group);
+        return {
+          id: spec.id,
+          type: spec.type,
+          wx: spec.wx,
+          wz: spec.wz,
+          baseY,
+          collected: isCollected,
+          respawnAt: rememberedRespawn,
+          group,
+        };
+      });
+
+      // 5. Wildlife proportional to world scale
+      disposeGroupChildren(animalsGroup);
+      const animalCount = Math.min(10, 4 + Math.floor((wSize - WORLD_BASE_SIZE) / 64) * 2);
+      animals = [];
+      const baseHomes = [
+        { wx: -19, wz: -12, type: 'serigala' as const },
+        { wx: -22, wz: 26, type: 'babi_hutan' as const },
+        { wx: 24, wz: -18, type: 'serigala' as const },
+        { wx: 16, wz: 32, type: 'babi_hutan' as const },
+      ];
+      for (let i = 0; i < animalCount; i += 1) {
+        const preset = baseHomes[i];
+        const type = preset ? preset.type : i % 2 === 0 ? 'serigala' : 'babi_hutan';
+        const angle = i * 2.1 + 0.4;
+        const dist = Math.min(half - 10, 46 + i * 11);
+        const homeWX = preset ? preset.wx : wrapCoord(Math.cos(angle) * dist, wSize);
+        const homeWZ = preset ? preset.wz : wrapCoord(Math.sin(angle) * dist, wSize);
+        const group = createWildAnimal(type);
+        animalsGroup.add(group);
+        animals.push({
+          id: `${type}-${i}`,
+          type,
+          group,
+          health: type === 'serigala' ? 58 : 80,
+          maxHealth: type === 'serigala' ? 58 : 80,
+          respawnAt: 0,
+          lastAttackAt: 0,
+          homeWX,
+          homeWZ,
+          wx: homeWX,
+          wz: homeWZ,
+        });
+      }
+    };
+
+    rebuildEcosystemForWorldSize(worldSizeRef.current);
+
+    // Farm Plots near settlement (0, 0)
+    const farmPlotMeshes = new Map<string, { mesh: THREE.Mesh; wx: number; wz: number; stalks: THREE.Mesh[] }>();
     const farmCoords = [
       { x: -3.2, z: 5.5 },
       { x: -1.1, z: 5.5 },
@@ -561,12 +684,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     ];
     farmPlotsRef.current.forEach((plot, idx) => {
       const c = farmCoords[idx] || farmCoords[0];
-      const y = groundHeightAt(c.x, c.z);
       const mesh = new THREE.Mesh(
         new THREE.BoxGeometry(1.65, 0.18, 1.65),
         new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.96 }),
       );
-      mesh.position.set(c.x, y + 0.06, c.z);
       mesh.receiveShadow = true;
       mesh.userData.plotId = plot.id;
 
@@ -574,7 +695,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const stalkMat = new THREE.MeshStandardMaterial({ color: 0x5ea847, roughness: 0.85 });
       for (let s = 0; s < 6; s += 1) {
         const stalk = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.72, 5), stalkMat);
-        stalk.position.set(c.x + ((s % 3) - 1) * 0.42, y + 0.42, c.z + (s < 3 ? -0.35 : 0.35));
         stalk.visible = false;
         stalk.castShadow = true;
         scene.add(stalk);
@@ -582,41 +702,49 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       }
       mesh.userData.stalks = stalks;
       scene.add(mesh);
-      farmPlotMeshes.set(plot.id, mesh);
+      farmPlotMeshes.set(plot.id, { mesh, wx: c.x, wz: c.z, stalks });
     });
 
-    // Wildlife across forests & plains
-    const animals: WildAnimal[] = [
-      { id: 'wolf-1', type: 'serigala', group: createWildAnimal('serigala'), health: 58, maxHealth: 58, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-19, 0, -12) },
-      { id: 'boar-1', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 80, maxHealth: 80, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-22, 0, 26) },
-      { id: 'wolf-2', type: 'serigala', group: createWildAnimal('serigala'), health: 58, maxHealth: 58, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(24, 0, -18) },
-      { id: 'boar-2', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 80, maxHealth: 80, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(16, 0, 32) },
-    ];
-    animals.forEach((animal) => {
-      animal.home.y = groundHeightAt(animal.home.x, animal.home.z);
-      animal.group.position.copy(animal.home);
-      scene.add(animal.group);
-    });
+    // Local Player Avatar (stays centered horizontally at (0, y, 0) in render space)
+    let playerWX = 0;
+    let playerWZ = 0;
+    let playerKey = '';
+    let playerGroup = createPlayerAvatar(appearanceRef.current);
+    playerGroup.position.set(0, groundHeightAt(playerWX, playerWZ, worldSizeRef.current), 0);
+    scene.add(playerGroup);
 
-    // Remote Players & Player Houses maps
-    const remoteAvatars = new Map<string, { group: THREE.Group; key: string; target: THREE.Vector3 }>();
-    const houseMeshes = new Map<string, { group: THREE.Group; tier: number; x: number; z: number; ownerName: string }>();
+    const playerLight = new THREE.PointLight(0xff9f45, 3.2, 24, 1.6);
+    playerLight.position.set(0, 2.5, 0);
+    scene.add(playerLight);
+
+    const moveRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.62, 24),
+      new THREE.MeshBasicMaterial({ color: 0x25e0a1, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    );
+    moveRing.rotation.x = -Math.PI / 2;
+    moveRing.visible = false;
+    scene.add(moveRing);
+
+    const remoteAvatars = new Map<string, { group: THREE.Group; key: string; wx: number; wz: number }>();
+    const houseMeshes = new Map<string, { group: THREE.Group; tier: number; wx: number; wz: number; ownerName: string }>();
 
     const popups: FloatingPopup[] = [];
-    const spawnPopup = (pos: THREE.Vector3, text: string, color: string) => {
+    const spawnPopup = (wx: number, wz: number, text: string, color: string) => {
       popups.push({
         id: `${Date.now()}-${Math.random()}`,
-        worldPos: pos.clone().add(new THREE.Vector3(0, 2.5, 0)),
+        wx,
+        wz,
+        baseY: groundHeightAt(wx, wz, worldSizeRef.current) + 2.5,
         text,
         color,
         createdAt: performance.now(),
       });
     };
 
-    // Interaction & Camera Controls (Ragnarok-style orbit + zoom + click-to-move + WASD)
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
-    const moveTarget = new THREE.Vector3();
+    let moveTargetWX = 0;
+    let moveTargetWZ = 0;
     let pendingNode: ResourceNode | null = null;
     let pendingPlotId: string | null = null;
     let pendingAnimal: WildAnimal | null = null;
@@ -628,8 +756,14 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     let cameraPitch = 0.68;
     let cameraDist = 15.5;
     let isOrbiting = false;
+    let isTouchDragCandidate = false;
+    let touchMoved = false;
+    let pointerDownX = 0;
+    let pointerDownY = 0;
     let lastPointerX = 0;
     let lastPointerY = 0;
+
+    onMoveRef.current(playerWX, playerWZ);
 
     const keys: Record<string, boolean> = {};
     const onKeyDown = (event: KeyboardEvent) => {
@@ -653,28 +787,24 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     };
 
-    const handlePointerDown = (event: PointerEvent) => {
-      if (event.button === 2) {
-        isOrbiting = true;
-        lastPointerX = event.clientX;
-        lastPointerY = event.clientY;
-        return;
-      }
-      setPointer(event);
+    const triggerTapAction = (clientX: number, clientY: number) => {
+      const wSize = worldSizeRef.current;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
       // 1. Check Remote Players
-      const remoteEntries = Array.from(remoteAvatars.entries());
-      for (const [personalId, entry] of remoteEntries) {
-        if (raycaster.intersectObject(entry.group, true).length > 0) {
+      for (const [personalId, entry] of Array.from(remoteAvatars.entries())) {
+        if (entry.group.visible && raycaster.intersectObject(entry.group, true).length > 0) {
           const found = remotePlayersRef.current.find((p) => p.personalId === personalId);
           if (found) onSelectRemoteRef.current?.(found);
           return;
         }
       }
 
-      // 2. Check Resource Nodes
-      const activeNodes = resourceNodes.filter((n) => !n.collected);
+      // 2. Check Visible Resource Nodes
+      const activeNodes = resourceNodes.filter((n) => !n.collected && n.group.visible);
       const nodeHit = raycaster.intersectObjects(activeNodes.map((n) => n.group), true)[0];
       if (nodeHit) {
         let obj: THREE.Object3D | null = nodeHit.object;
@@ -684,29 +814,35 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = node;
           pendingPlotId = null;
           pendingAnimal = null;
-          moveTarget.copy(node.position);
+          moveTargetWX = node.wx;
+          moveTargetWZ = node.wz;
           isClickMoving = true;
-          moveRing.position.set(node.position.x, node.position.y + 0.08, node.position.z);
           moveRing.visible = true;
           return;
         }
       }
 
       // 3. Check Farm Plots
-      const plotHit = raycaster.intersectObjects(Array.from(farmPlotMeshes.values()), false)[0];
+      const plotHit = raycaster.intersectObjects(
+        Array.from(farmPlotMeshes.values()).filter((p) => p.mesh.visible).map((p) => p.mesh),
+        false,
+      )[0];
       if (plotHit) {
-        pendingNode = null;
-        pendingPlotId = String(plotHit.object.userData.plotId);
-        pendingAnimal = null;
-        moveTarget.copy(plotHit.object.position);
-        isClickMoving = true;
-        moveRing.position.set(moveTarget.x, moveTarget.y + 0.14, moveTarget.z);
-        moveRing.visible = true;
-        return;
+        const entry = farmPlotMeshes.get(String(plotHit.object.userData.plotId));
+        if (entry) {
+          pendingNode = null;
+          pendingPlotId = String(plotHit.object.userData.plotId);
+          pendingAnimal = null;
+          moveTargetWX = entry.wx;
+          moveTargetWZ = entry.wz;
+          isClickMoving = true;
+          moveRing.visible = true;
+          return;
+        }
       }
 
       // 4. Check Wild Animals
-      const aliveAnimals = animals.filter((a) => a.health > 0);
+      const aliveAnimals = animals.filter((a) => a.health > 0 && a.group.visible);
       const animalHit = raycaster.intersectObjects(aliveAnimals.map((a) => a.group), true)[0];
       if (animalHit) {
         const animal = aliveAnimals.find(
@@ -716,32 +852,54 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = null;
           pendingPlotId = null;
           pendingAnimal = animal;
-          moveTarget.copy(animal.group.position);
+          moveTargetWX = animal.wx;
+          moveTargetWZ = animal.wz;
           isClickMoving = true;
-          moveRing.position.set(moveTarget.x, moveTarget.y + 0.08, moveTarget.z);
           moveRing.visible = true;
           return;
         }
       }
 
-      // 5. Click Terrain to Walk
+      // 5. Click Terrain to Walk Anywhere on the Globe
       const groundHit = raycaster.intersectObject(terrainMesh, false)[0];
       if (groundHit) {
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
-        moveTarget.set(
-          THREE.MathUtils.clamp(groundHit.point.x, -70, 70),
-          groundHit.point.y,
-          THREE.MathUtils.clamp(groundHit.point.z, -70, 70),
-        );
+        moveTargetWX = wrapCoord(playerWX + groundHit.point.x, wSize);
+        moveTargetWZ = wrapCoord(playerWZ + groundHit.point.z, wSize);
         isClickMoving = true;
-        moveRing.position.set(moveTarget.x, moveTarget.y + 0.08, moveTarget.z);
         moveRing.visible = true;
       }
     };
 
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.button === 2) {
+        isOrbiting = true;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
+        return;
+      }
+      if (event.pointerType === 'touch') {
+        isTouchDragCandidate = true;
+        touchMoved = false;
+        pointerDownX = event.clientX;
+        pointerDownY = event.clientY;
+        lastPointerX = event.clientX;
+        lastPointerY = event.clientY;
+        return;
+      }
+      setPointer(event);
+      triggerTapAction(event.clientX, event.clientY);
+    };
+
     const handlePointerMove = (event: PointerEvent) => {
+      if (isTouchDragCandidate && event.pointerType === 'touch') {
+        if (Math.hypot(event.clientX - pointerDownX, event.clientY - pointerDownY) > 10) {
+          touchMoved = true;
+          isOrbiting = true;
+        }
+      }
       if (!isOrbiting) return;
       const dx = event.clientX - lastPointerX;
       const dy = event.clientY - lastPointerY;
@@ -751,7 +909,17 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       cameraPitch = THREE.MathUtils.clamp(cameraPitch + dy * 0.006, 0.35, 1.18);
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (event: PointerEvent) => {
+      if (isTouchDragCandidate && event.pointerType === 'touch') {
+        const wasTap = !touchMoved;
+        isTouchDragCandidate = false;
+        touchMoved = false;
+        isOrbiting = false;
+        if (wasTap) {
+          triggerTapAction(event.clientX, event.clientY);
+        }
+        return;
+      }
       isOrbiting = false;
     };
 
@@ -768,14 +936,14 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     renderer.domElement.addEventListener('wheel', handleWheel, { passive: false });
     renderer.domElement.addEventListener('contextmenu', handleContextMenu);
 
-    // Expose hotbar actions to React HUD
     actionsRef.current = {
       gatherNearest: () => {
+        const wSize = worldSizeRef.current;
         let bestNode: ResourceNode | null = null;
         let bestDist = Infinity;
         for (const node of resourceNodes) {
           if (node.collected) continue;
-          const d = node.position.distanceTo(playerGroup.position);
+          const d = wrappedDistance(node.wx, node.wz, playerWX, playerWZ, wSize);
           if (d < bestDist) {
             bestDist = d;
             bestNode = node;
@@ -785,18 +953,19 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = bestNode;
           pendingPlotId = null;
           pendingAnimal = null;
-          moveTarget.copy(bestNode.position);
+          moveTargetWX = bestNode.wx;
+          moveTargetWZ = bestNode.wz;
           isClickMoving = true;
-          moveRing.position.set(bestNode.position.x, bestNode.position.y + 0.08, bestNode.position.z);
           moveRing.visible = true;
         }
       },
       attackNearest: () => {
+        const wSize = worldSizeRef.current;
         let bestAnimal: WildAnimal | null = null;
         let bestDist = Infinity;
         for (const animal of animals) {
           if (animal.health <= 0) continue;
-          const d = animal.group.position.distanceTo(playerGroup.position);
+          const d = wrappedDistance(animal.wx, animal.wz, playerWX, playerWZ, wSize);
           if (d < bestDist) {
             bestDist = d;
             bestAnimal = animal;
@@ -806,20 +975,23 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = null;
           pendingPlotId = null;
           pendingAnimal = bestAnimal;
-          moveTarget.copy(bestAnimal.group.position);
+          moveTargetWX = bestAnimal.wx;
+          moveTargetWZ = bestAnimal.wz;
           isClickMoving = true;
+          moveRing.visible = true;
         }
       },
       moveToHome: (homePos) => {
+        const wSize = worldSizeRef.current;
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
-        const hy = groundHeightAt(homePos.x, homePos.z);
-        playerGroup.position.set(homePos.x, hy, homePos.z + 3.2);
+        playerWX = wrapCoord(homePos.x, wSize);
+        playerWZ = wrapCoord(homePos.z + 3.2, wSize);
         isClickMoving = false;
         moveRing.visible = false;
-        onMoveRef.current(playerGroup.position.x, playerGroup.position.z);
-        spawnPopup(playerGroup.position, 'Pulang ke Rumah', '#25e0a1');
+        onMoveRef.current(playerWX, playerWZ);
+        spawnPopup(playerWX, playerWZ, 'Pulang ke Rumah', '#25e0a1');
       },
     };
 
@@ -841,6 +1013,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     const clock = new THREE.Clock();
     let frameId = 0;
     let lastOverlayPush = 0;
+    let lastSnapX = Infinity;
+    let lastSnapZ = Infinity;
+    let lastTerrainWorldSize = 0;
     let disposed = false;
 
     const afterDraw = (cb: () => void) => {
@@ -860,7 +1035,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       frameId = window.setTimeout(poll, 5);
     };
 
-    const syncHouse = (ownerId: string, ownerName: string, tier: number, pos: { x: number; z: number } | null) => {
+    const syncHouse = (ownerId: string, ownerName: string, tier: number, pos: { x: number; z: number } | null, wSize: number) => {
       const existing = houseMeshes.get(ownerId);
       if (!pos || tier <= 0) {
         if (existing) {
@@ -869,13 +1044,45 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
         return;
       }
-      if (!existing || existing.tier !== tier || Math.abs(existing.x - pos.x) > 0.1 || Math.abs(existing.z - pos.z) > 0.1) {
+      const hWX = wrapCoord(pos.x, wSize);
+      const hWZ = wrapCoord(pos.z, wSize);
+      if (!existing || existing.tier !== tier || Math.abs(wrapDelta(existing.wx, hWX, wSize)) > 0.1 || Math.abs(wrapDelta(existing.wz, hWZ, wSize)) > 0.1) {
         if (existing) scene.remove(existing.group);
         const mesh = createPlayerHouse(tier);
-        mesh.position.set(pos.x, groundHeightAt(pos.x, pos.z), pos.z);
         scene.add(mesh);
-        houseMeshes.set(ownerId, { group: mesh, tier, x: pos.x, z: pos.z, ownerName });
+        houseMeshes.set(ownerId, { group: mesh, tier, wx: hWX, wz: hWZ, ownerName });
       }
+    };
+
+    const updateTerrainGeometry = (snapX: number, snapZ: number, wSize: number) => {
+      for (let i = 0; i < posAttr.count; i += 1) {
+        const lx = baseLocalX[i];
+        const lz = baseLocalZ[i];
+        const wx = wrapCoord(snapX + lx, wSize);
+        const wz = wrapCoord(snapZ + lz, wSize);
+        const rawY = groundHeightAt(wx, wz, wSize);
+        const drop = earthCurvatureDrop(lx, lz, wSize);
+        posAttr.setY(i, rawY - drop);
+
+        const rz = riverCenterZ(wx, wSize);
+        const rDist = Math.abs(wrapDelta(wz, rz, wSize));
+        if (rDist < 5.2) {
+          _colorA.setHex(0xb8a378);
+        } else if (rawY > 2.8) {
+          _colorA.setHex(0x6b706b);
+        } else if (rawY > 1.2) {
+          _colorA.setHex(0x47733c);
+        } else {
+          _colorA.setHex(0x5b8f48);
+        }
+        colors[i * 3] = _colorA.r;
+        colors[i * 3 + 1] = _colorA.g;
+        colors[i * 3 + 2] = _colorA.b;
+      }
+      posAttr.needsUpdate = true;
+      colorAttr.needsUpdate = true;
+      terrainGeo.computeVertexNormals();
+      grassTexture.offset.set(snapX / GRASS_TILE_SPAN, -snapZ / GRASS_TILE_SPAN);
     };
 
     const animate = () => {
@@ -883,39 +1090,40 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
       const nowMs = performance.now();
+      const wSize = worldSizeRef.current;
+
+      if (wSize !== builtWorldSize) {
+        rebuildEcosystemForWorldSize(wSize);
+        playerWX = wrapCoord(playerWX, wSize);
+        playerWZ = wrapCoord(playerWZ, wSize);
+      }
 
       // Rebuild local avatar if equipment/era/vehicle/torch changed
       const ap = appearanceRef.current;
       const nextKey = `${ap.era}|${ap.equippedWeapon}|${ap.equippedArmor}|${ap.equippedTool}|${ap.activeVehicle || ''}|${ap.torchLit}`;
       if (nextKey !== playerKey) {
-        const savedPos = playerGroup.position.clone();
         const savedRot = playerGroup.rotation.y;
         scene.remove(playerGroup);
         playerGroup = createPlayerAvatar(ap);
-        playerGroup.position.copy(savedPos);
         playerGroup.rotation.y = savedRot;
         scene.add(playerGroup);
         playerKey = nextKey;
       }
 
-      // Sync local & remote player houses in 3D
-      syncHouse(currentPlayerId, currentPlayerName, localHomeTierRef.current, localHomePosRef.current);
-
-      // Update Lighting based on Player's Era of Darkness vs Fire Discovery / TimeMode
+      // Lighting
       const mode = timeModeRef.current;
       const inDarkness = eraRef.current === 'kegelapan' && !hasFireRef.current && mode === 'auto';
       const isNight = inDarkness || mode === 'night';
       const isDusk = mode === 'dusk';
 
       if (isNight) {
-        _colorA.setHex(0x05090e);
-        _colorB.setHex(0x162230);
-        hemisphere.color.setHex(0x283a4d);
-        hemisphere.groundColor.setHex(0x09110d);
-        hemisphere.intensity = ap.torchLit ? 0.45 : 0.24;
-        sun.color.setHex(0x7aa2d4);
-        sun.intensity = 0.22;
-        (scene.fog as THREE.FogExp2).density = ap.torchLit ? 0.028 : 0.048;
+        _colorA.setHex(0x0b1218);
+        hemisphere.color.setHex(0x3a526a);
+        hemisphere.groundColor.setHex(0x132018);
+        hemisphere.intensity = ap.torchLit ? 0.62 : 0.45;
+        sun.color.setHex(0x8bb4e6);
+        sun.intensity = 0.36;
+        (scene.fog as THREE.FogExp2).density = ap.torchLit ? 0.022 : 0.028;
       } else if (isDusk) {
         _colorA.setHex(0x3b2c35);
         hemisphere.color.setHex(0xfdba74);
@@ -936,24 +1144,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       scene.background = _colorA.clone();
       scene.fog?.color.copy(_colorA);
 
-      playerLight.position.set(playerGroup.position.x, playerGroup.position.y + 2.4, playerGroup.position.z);
-      if (ap.torchLit) {
-        playerLight.intensity = 3.8 + Math.sin(elapsed * 14) * 0.45;
-        playerLight.distance = 26;
-        playerLight.color.setHex(0xff9f45);
-      } else if (isNight) {
-        playerLight.intensity = 1.15;
-        playerLight.distance = 11;
-        playerLight.color.setHex(0x88b4cc);
-      } else {
-        playerLight.intensity = 0;
-      }
-
       // Camera rotation via Q/E
       if (keys.KeyQ) cameraYaw += delta * 1.8;
       if (keys.KeyE) cameraYaw -= delta * 1.8;
 
-      // WASD / Arrow movement
+      // WASD / Arrow movement (completely unbounded wrap-around Earth!)
       let moveX = 0;
       let moveZ = 0;
       const forwardX = -Math.sin(cameraYaw);
@@ -976,25 +1171,24 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         pendingAnimal = null;
         moveRing.visible = false;
         const len = Math.hypot(moveX, moveZ);
-        const nx = THREE.MathUtils.clamp(playerGroup.position.x + (moveX / len) * moveSpeed * delta, -70, 70);
-        const nz = THREE.MathUtils.clamp(playerGroup.position.z + (moveZ / len) * moveSpeed * delta, -70, 70);
-        playerGroup.position.set(nx, groundHeightAt(nx, nz), nz);
+        playerWX = wrapCoord(playerWX + (moveX / len) * moveSpeed * delta, wSize);
+        playerWZ = wrapCoord(playerWZ + (moveZ / len) * moveSpeed * delta, wSize);
         playerGroup.rotation.y = Math.atan2(moveX, moveZ);
         playerIsMoving = true;
       } else if (isClickMoving) {
         if (pendingAnimal && pendingAnimal.health > 0) {
-          moveTarget.copy(pendingAnimal.group.position);
+          moveTargetWX = pendingAnimal.wx;
+          moveTargetWZ = pendingAnimal.wz;
         }
-        const dx = moveTarget.x - playerGroup.position.x;
-        const dz = moveTarget.z - playerGroup.position.z;
+        const dx = wrapDelta(moveTargetWX, playerWX, wSize);
+        const dz = wrapDelta(moveTargetWZ, playerWZ, wSize);
         const dist = Math.hypot(dx, dz);
         const arriveRadius = pendingAnimal || pendingNode || pendingPlotId ? 1.85 : 0.28;
 
         if (dist > arriveRadius) {
           const step = Math.min(dist, moveSpeed * delta);
-          const nx = playerGroup.position.x + (dx / dist) * step;
-          const nz = playerGroup.position.z + (dz / dist) * step;
-          playerGroup.position.set(nx, groundHeightAt(nx, nz), nz);
+          playerWX = wrapCoord(playerWX + (dx / dist) * step, wSize);
+          playerWZ = wrapCoord(playerWZ + (dz / dist) * step, wSize);
           playerGroup.rotation.y = Math.atan2(dx, dz);
           playerIsMoving = true;
         } else {
@@ -1003,10 +1197,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           if (pendingNode && !pendingNode.collected) {
             pendingNode.collected = true;
             pendingNode.respawnAt = elapsed + 18;
+            nodeRespawnMemory.set(pendingNode.id, pendingNode.respawnAt);
             pendingNode.group.visible = false;
             swingTimer = 0.35;
-            spawnPopup(pendingNode.position, `+ ${RESOURCE_NAMES[pendingNode.type]}`, '#34d399');
-            onCollectRef.current(pendingNode.type, { x: pendingNode.position.x, z: pendingNode.position.z });
+            spawnPopup(pendingNode.wx, pendingNode.wz, `+ ${RESOURCE_NAMES[pendingNode.type]}`, '#34d399');
+            onCollectRef.current(pendingNode.type, { x: pendingNode.wx, z: pendingNode.wz });
             pendingNode = null;
           }
           if (pendingPlotId) {
@@ -1018,19 +1213,150 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             swingTimer = 0.35;
             const dmg = weaponDamageRef.current;
             pendingAnimal.health -= dmg;
-            spawnPopup(pendingAnimal.group.position, `-${dmg}`, '#f87171');
+            spawnPopup(pendingAnimal.wx, pendingAnimal.wz, `-${dmg}`, '#f87171');
             if (pendingAnimal.health <= 0) {
               pendingAnimal.group.visible = false;
               pendingAnimal.respawnAt = elapsed + 20;
-              spawnPopup(pendingAnimal.group.position, 'Buruan Didapat!', '#fbbf24');
+              spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Buruan Didapat!', '#fbbf24');
               onDefeatRef.current(pendingAnimal.type);
             } else {
-              _vec3A.copy(pendingAnimal.group.position).sub(playerGroup.position).setY(0).normalize();
-              pendingAnimal.group.position.addScaledVector(_vec3A, 0.55);
+              const pushX = wrapDelta(pendingAnimal.wx, playerWX, wSize);
+              const pushZ = wrapDelta(pendingAnimal.wz, playerWZ, wSize);
+              const pLen = Math.max(0.01, Math.hypot(pushX, pushZ));
+              pendingAnimal.wx = wrapCoord(pendingAnimal.wx + (pushX / pLen) * 0.55, wSize);
+              pendingAnimal.wz = wrapCoord(pendingAnimal.wz + (pushZ / pLen) * 0.55, wSize);
             }
             pendingAnimal = null;
           }
         }
+      }
+
+      // Position player avatar at local center (0, groundY, 0)
+      const playerGroundY = groundHeightAt(playerWX, playerWZ, wSize);
+      playerGroup.position.set(0, playerGroundY, 0);
+
+      playerLight.position.set(0, playerGroundY + 2.4, 0);
+      if (ap.torchLit) {
+        playerLight.intensity = 3.8 + Math.sin(elapsed * 14) * 0.45;
+        playerLight.distance = 26;
+        playerLight.color.setHex(0xff9f45);
+      } else if (isNight) {
+        playerLight.intensity = 1.15;
+        playerLight.distance = 11;
+        playerLight.color.setHex(0x88b4cc);
+      } else {
+        playerLight.intensity = 0;
+      }
+
+      // Slide curved terrain smoothly under the player (re-sample every 2.0m step)
+      const snapX = Math.floor(playerWX / 2) * 2;
+      const snapZ = Math.floor(playerWZ / 2) * 2;
+      if (snapX !== lastSnapX || snapZ !== lastSnapZ || wSize !== lastTerrainWorldSize) {
+        lastSnapX = snapX;
+        lastSnapZ = snapZ;
+        lastTerrainWorldSize = wSize;
+        updateTerrainGeometry(snapX, snapZ, wSize);
+      }
+      terrainMesh.position.set(snapX - playerWX, 0, snapZ - playerWZ);
+
+      // Update continuous endless river & bridge
+      const baseRiverX = Math.floor(playerWX / 5) * 5;
+      for (let i = 0; i < RIVER_SEG_COUNT; i += 1) {
+        const k = i - RIVER_SEG_COUNT / 2;
+        const wx = wrapCoord(baseRiverX + k * 5, wSize);
+        const wz = riverCenterZ(wx, wSize);
+        const nextWX = wrapCoord(wx + 5, wSize);
+        const nextWZ = riverCenterZ(nextWX, wSize);
+        const dzMid = wrapDelta(nextWZ, wz, wSize);
+        const rx = wrapDelta(wx + 2.5, playerWX, wSize);
+        const rz = wrapDelta(wz + dzMid * 0.5, playerWZ, wSize);
+        const seg = riverPool[i];
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          seg.visible = false;
+        } else {
+          seg.visible = true;
+          seg.rotation.z = -Math.atan2(dzMid, 5);
+          seg.position.set(rx, -0.38 - earthCurvatureDrop(rx, rz, wSize), rz);
+        }
+      }
+
+      const bridgeWX = 0;
+      const bridgeWZ = riverCenterZ(0, wSize);
+      const brX = wrapDelta(bridgeWX, playerWX, wSize);
+      const brZ = wrapDelta(bridgeWZ, playerWZ, wSize);
+      if (Math.hypot(brX, brZ) < HORIZON_VISIBLE_RADIUS) {
+        bridgeGroup.visible = true;
+        bridgeGroup.position.set(brX, -earthCurvatureDrop(brX, brZ, wSize), brZ);
+      } else {
+        bridgeGroup.visible = false;
+      }
+
+      const ringX = wrapDelta(0, playerWX, wSize);
+      const ringZ = wrapDelta(0, playerWZ, wSize);
+      if (Math.hypot(ringX, ringZ) < HORIZON_VISIBLE_RADIUS) {
+        plazaRing.visible = true;
+        plazaRing.position.set(ringX, groundHeightAt(0, 0, wSize) + 0.03 - earthCurvatureDrop(ringX, ringZ, wSize), ringZ);
+      } else {
+        plazaRing.visible = false;
+      }
+
+      // Position trees relative to player with curvature drop
+      for (const t of trees) {
+        const rx = wrapDelta(t.wx, playerWX, wSize);
+        const rz = wrapDelta(t.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          t.group.visible = false;
+        } else {
+          t.group.visible = true;
+          t.group.position.set(rx, t.baseY - 0.05 - earthCurvatureDrop(rx, rz, wSize), rz);
+        }
+      }
+
+      // Position instanced wild grass tufts
+      let grassIdx = 0;
+      for (let i = 0; i < grassSpecs.length; i += 1) {
+        const g = grassSpecs[i];
+        const rx = wrapDelta(g.wx, playerWX, wSize);
+        const rz = wrapDelta(g.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > 74) continue;
+        _dummy.position.set(rx, g.baseY - earthCurvatureDrop(rx, rz, wSize), rz);
+        _dummy.rotation.set(g.rotX, g.rotY, g.rotZ);
+        _dummy.scale.setScalar(g.scale);
+        _dummy.updateMatrix();
+        grassInstances.setMatrixAt(grassIdx, _dummy.matrix);
+        _colorA.setHex(g.colorHex);
+        grassInstances.setColorAt(grassIdx, _colorA);
+        grassIdx += 1;
+      }
+      grassInstances.count = grassIdx;
+      grassInstances.instanceMatrix.needsUpdate = true;
+      if (grassInstances.instanceColor) grassInstances.instanceColor.needsUpdate = true;
+
+      // Position instanced boulders
+      let boulderIdx = 0;
+      for (let i = 0; i < boulderSpecs.length; i += 1) {
+        const b = boulderSpecs[i];
+        const rx = wrapDelta(b.wx, playerWX, wSize);
+        const rz = wrapDelta(b.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) continue;
+        _dummy.position.set(rx, b.baseY + 0.35 - earthCurvatureDrop(rx, rz, wSize), rz);
+        _dummy.rotation.set(b.rotX, b.rotY, b.rotZ);
+        _dummy.scale.set(b.sx, b.sy, b.sz);
+        _dummy.updateMatrix();
+        boulderInstances.setMatrixAt(boulderIdx, _dummy.matrix);
+        boulderIdx += 1;
+      }
+      boulderInstances.count = boulderIdx;
+      boulderInstances.instanceMatrix.needsUpdate = true;
+
+      // Move ring indicator
+      if (moveRing.visible) {
+        const mrX = wrapDelta(moveTargetWX, playerWX, wSize);
+        const mrZ = wrapDelta(moveTargetWZ, playerWZ, wSize);
+        const mrY = groundHeightAt(moveTargetWX, moveTargetWZ, wSize) + 0.08 - earthCurvatureDrop(mrX, mrZ, wSize);
+        moveRing.position.set(mrX, mrY, mrZ);
+        const pulse = 1 + Math.sin(elapsed * 6) * 0.12;
+        moveRing.scale.setScalar(pulse);
       }
 
       // Animate walking & tool swing
@@ -1042,7 +1368,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         if (u.armLeft) u.armLeft.rotation.x = ap.torchLit ? -0.45 : -walk * 0.35;
         if (u.armRight && swingTimer <= 0) u.armRight.rotation.x = walk * 0.35;
         if (elapsed - lastMoveSent > 0.14) {
-          onMoveRef.current(playerGroup.position.x, playerGroup.position.z);
+          onMoveRef.current(playerWX, playerWZ);
           lastMoveSent = elapsed;
         }
       } else {
@@ -1059,24 +1385,37 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      if (moveRing.visible) {
-        const pulse = 1 + Math.sin(elapsed * 6) * 0.12;
-        moveRing.scale.setScalar(pulse);
-      }
-
-      // Respawn resources & gentle highlight hover
-      resourceNodes.forEach((node) => {
+      // Respawn & position resource nodes
+      for (const node of resourceNodes) {
         if (node.collected && node.respawnAt && elapsed >= node.respawnAt) {
           node.collected = false;
           node.respawnAt = 0;
-          node.group.visible = true;
+          nodeRespawnMemory.delete(node.id);
         }
-      });
+        if (node.collected) {
+          node.group.visible = false;
+          continue;
+        }
+        const rx = wrapDelta(node.wx, playerWX, wSize);
+        const rz = wrapDelta(node.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          node.group.visible = false;
+        } else {
+          node.group.visible = true;
+          node.group.position.set(rx, node.baseY - earthCurvatureDrop(rx, rz, wSize), rz);
+        }
+      }
 
-      // Update farm plots
-      farmPlotMeshes.forEach((mesh) => {
-        const plot = farmPlotsRef.current.find((item) => item.id === mesh.userData.plotId);
-        const mat = mesh.material as THREE.MeshStandardMaterial;
+      // Farm plots
+      farmPlotMeshes.forEach((entry) => {
+        const plot = farmPlotsRef.current.find((item) => item.id === entry.mesh.userData.plotId);
+        const rx = wrapDelta(entry.wx, playerWX, wSize);
+        const rz = wrapDelta(entry.wz, playerWZ, wSize);
+        const vis = Math.hypot(rx, rz) < HORIZON_VISIBLE_RADIUS;
+        entry.mesh.visible = vis;
+        const baseY = groundHeightAt(entry.wx, entry.wz, wSize) - earthCurvatureDrop(rx, rz, wSize);
+        entry.mesh.position.set(rx, baseY + 0.06, rz);
+        const mat = entry.mesh.material as THREE.MeshStandardMaterial;
         mat.color.setHex(
           plot?.stage === 'ready'
             ? 0x6f9e3d
@@ -1086,57 +1425,77 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
                 ? 0x5c462b
                 : 0x67462b,
         );
-        const stalks = mesh.userData.stalks as THREE.Mesh[];
-        stalks.forEach((stalk, idx) => {
-          stalk.visible = Boolean(plot && plot.stage !== 'empty');
-          stalk.scale.setScalar(plot?.stage === 'ready' ? 1.35 : plot?.stage === 'watered' ? 0.9 : 0.48);
-          stalk.rotation.z = Math.sin(elapsed * 2 + idx) * 0.06;
+        entry.stalks.forEach((stalk, idx) => {
+          stalk.visible = vis && Boolean(plot && plot.stage !== 'empty');
+          if (stalk.visible) {
+            stalk.position.set(rx + ((idx % 3) - 1) * 0.42, baseY + 0.42, rz + (idx < 3 ? -0.35 : 0.35));
+            stalk.scale.setScalar(plot?.stage === 'ready' ? 1.35 : plot?.stage === 'watered' ? 0.9 : 0.48);
+            stalk.rotation.z = Math.sin(elapsed * 2 + idx) * 0.06;
+          }
         });
       });
 
-      // Wildlife AI
-      animals.forEach((animal) => {
+      // Wildlife AI (wrapped planetary coordinates)
+      for (const animal of animals) {
         if (animal.health <= 0) {
           if (animal.respawnAt && elapsed >= animal.respawnAt) {
             animal.health = animal.maxHealth;
             animal.respawnAt = 0;
-            animal.group.visible = true;
-            animal.group.position.copy(animal.home);
+            animal.wx = animal.homeWX;
+            animal.wz = animal.homeWZ;
           }
-          return;
+          animal.group.visible = false;
+          continue;
         }
-        const dPlayer = animal.group.position.distanceTo(playerGroup.position);
+        const dxPlayer = wrapDelta(playerWX, animal.wx, wSize);
+        const dzPlayer = wrapDelta(playerWZ, animal.wz, wSize);
+        const dPlayer = Math.hypot(dxPlayer, dzPlayer);
         if (dPlayer < 7.5) {
-          _vec3A.copy(playerGroup.position).sub(animal.group.position).setY(0);
           if (dPlayer > 1.5) {
-            _vec3A.normalize();
-            const nx = animal.group.position.x + _vec3A.x * delta * (animal.type === 'serigala' ? 1.8 : 1.3);
-            const nz = animal.group.position.z + _vec3A.z * delta * (animal.type === 'serigala' ? 1.8 : 1.3);
-            animal.group.position.set(nx, groundHeightAt(nx, nz), nz);
-            animal.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z) - Math.PI / 2;
+            const speed = delta * (animal.type === 'serigala' ? 1.8 : 1.3);
+            animal.wx = wrapCoord(animal.wx + (dxPlayer / dPlayer) * speed, wSize);
+            animal.wz = wrapCoord(animal.wz + (dzPlayer / dPlayer) * speed, wSize);
+            animal.group.rotation.y = Math.atan2(dxPlayer, dzPlayer) - Math.PI / 2;
             animal.group.userData.legs.forEach((leg: THREE.Mesh, idx: number) => {
               leg.rotation.x = Math.sin(elapsed * 8 + idx * Math.PI) * 0.45;
             });
           } else if (elapsed - animal.lastAttackAt > 1.4) {
             animal.lastAttackAt = elapsed;
             const dmg = Math.max(3, Math.round((animal.type === 'serigala' ? 14 : 20) - armorDefenseRef.current * 0.25));
-            spawnPopup(playerGroup.position, `-${dmg} HP`, '#ef4444');
+            spawnPopup(playerWX, playerWZ, `-${dmg} HP`, '#ef4444');
             onDamageRef.current(dmg);
           }
         } else {
-          _vec3A.copy(animal.home).sub(animal.group.position).setY(0);
-          if (_vec3A.length() > 0.5) {
-            _vec3A.normalize();
-            const nx = animal.group.position.x + _vec3A.x * delta * 0.6;
-            const nz = animal.group.position.z + _vec3A.z * delta * 0.6;
-            animal.group.position.set(nx, groundHeightAt(nx, nz), nz);
-            animal.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z) - Math.PI / 2;
+          const dxHome = wrapDelta(animal.homeWX, animal.wx, wSize);
+          const dzHome = wrapDelta(animal.homeWZ, animal.wz, wSize);
+          const dHome = Math.hypot(dxHome, dzHome);
+          if (dHome > 0.5) {
+            const speed = delta * 0.6;
+            animal.wx = wrapCoord(animal.wx + (dxHome / dHome) * speed, wSize);
+            animal.wz = wrapCoord(animal.wz + (dzHome / dHome) * speed, wSize);
+            animal.group.rotation.y = Math.atan2(dxHome, dzHome) - Math.PI / 2;
           }
           animal.group.userData.legs.forEach((leg: THREE.Mesh) => { leg.rotation.x *= 0.85; });
         }
-      });
 
-      // Remote Multiplayer Players (Era, Gear, Vehicle, House all visible!)
+        const rx = wrapDelta(animal.wx, playerWX, wSize);
+        const rz = wrapDelta(animal.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          animal.group.visible = false;
+        } else {
+          animal.group.visible = true;
+          animal.group.position.set(
+            rx,
+            groundHeightAt(animal.wx, animal.wz, wSize) - earthCurvatureDrop(rx, rz, wSize),
+            rz,
+          );
+        }
+      }
+
+      // Local & remote player houses
+      syncHouse(currentPlayerId, currentPlayerName, localHomeTierRef.current, localHomePosRef.current, wSize);
+
+      // Remote Multiplayer Players (wrap-smooth interpolation)
       const activeRemoteIds = new Set<string>();
       remotePlayersRef.current.forEach((remote) => {
         if (remote.personalId === currentPlayerId) return;
@@ -1145,9 +1504,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const rKey = `${remote.era || 'kegelapan'}|${remote.equippedWeapon || ''}|${remote.equippedArmor || ''}|${remote.equippedTool || ''}|${remote.activeVehicle || ''}|${Boolean(remote.torchLit)}`;
         let entry = remoteAvatars.get(remote.personalId);
         if (!entry || entry.key !== rKey) {
-          const prevPos = entry
-            ? entry.group.position.clone()
-            : new THREE.Vector3(remote.x, groundHeightAt(remote.x, remote.y), remote.y);
+          const initWX = entry ? entry.wx : wrapCoord(remote.x, wSize);
+          const initWZ = entry ? entry.wz : wrapCoord(remote.y, wSize);
           if (entry) scene.remove(entry.group);
           const group = createPlayerAvatar({
             era: remote.era || 'kegelapan',
@@ -1157,30 +1515,46 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             activeVehicle: remote.activeVehicle || null,
             torchLit: Boolean(remote.torchLit),
           });
-          group.position.copy(prevPos);
           scene.add(group);
-          entry = { group, key: rKey, target: new THREE.Vector3(remote.x, groundHeightAt(remote.x, remote.y), remote.y) };
+          entry = { group, key: rKey, wx: initWX, wz: initWZ };
           remoteAvatars.set(remote.personalId, entry);
         }
 
-        entry.target.set(remote.x, groundHeightAt(remote.x, remote.y), remote.y);
-        _vec3A.copy(entry.target).sub(entry.group.position);
-        const dist = Math.hypot(_vec3A.x, _vec3A.z);
+        const dx = wrapDelta(remote.x, entry.wx, wSize);
+        const dz = wrapDelta(remote.y, entry.wz, wSize);
+        const dist = Math.hypot(dx, dz);
+        const alpha = 1 - Math.exp(-8 * delta);
+        entry.wx = wrapCoord(entry.wx + dx * alpha, wSize);
+        entry.wz = wrapCoord(entry.wz + dz * alpha, wSize);
+
         if (dist > 0.08) {
-          entry.group.rotation.y = Math.atan2(_vec3A.x, _vec3A.z);
+          entry.group.rotation.y = Math.atan2(dx, dz);
           entry.group.userData.legLeft.rotation.x = Math.sin(elapsed * 9) * 0.48;
           entry.group.userData.legRight.rotation.x = -Math.sin(elapsed * 9) * 0.48;
         } else {
           entry.group.userData.legLeft.rotation.x *= 0.8;
           entry.group.userData.legRight.rotation.x *= 0.8;
         }
-        entry.group.position.lerp(entry.target, 1 - Math.exp(-8 * delta));
+
+        const rx = wrapDelta(entry.wx, playerWX, wSize);
+        const rz = wrapDelta(entry.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          entry.group.visible = false;
+        } else {
+          entry.group.visible = true;
+          entry.group.position.set(
+            rx,
+            groundHeightAt(entry.wx, entry.wz, wSize) - earthCurvatureDrop(rx, rz, wSize),
+            rz,
+          );
+        }
 
         syncHouse(
           remote.personalId,
           remote.playerName,
           remote.homeTier || 0,
           remote.homePos || null,
+          wSize,
         );
       });
 
@@ -1196,22 +1570,34 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       });
 
-      // Smooth exponential camera follow (Ragnarok-style angled third-person)
+      // Position all active houses relative to player with curvature drop
+      houseMeshes.forEach((house) => {
+        const rx = wrapDelta(house.wx, playerWX, wSize);
+        const rz = wrapDelta(house.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+          house.group.visible = false;
+        } else {
+          house.group.visible = true;
+          house.group.position.set(
+            rx,
+            groundHeightAt(house.wx, house.wz, wSize) - earthCurvatureDrop(rx, rz, wSize),
+            rz,
+          );
+        }
+      });
+
+      // Smooth exponential camera follow around centered player
       const camOffsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
       const camOffsetY = Math.sin(cameraPitch) * cameraDist + 1.4;
       const camOffsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
-      _vec3B.set(
-        playerGroup.position.x + camOffsetX,
-        playerGroup.position.y + camOffsetY,
-        playerGroup.position.z + camOffsetZ,
-      );
+      _vec3B.set(camOffsetX, playerGroundY + camOffsetY, camOffsetZ);
       const dampAlpha = 1 - Math.exp(-9 * delta);
       camera.position.lerp(_vec3B, dampAlpha);
-      camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.35, playerGroup.position.z);
+      camera.lookAt(0, playerGroundY + 1.35, 0);
 
       renderer.render(scene, camera);
 
-      // Update projected HTML tags & HUD snapshot at ~12fps to keep React lightweight
+      // Update projected HTML tags & HUD snapshot at ~12fps
       if (nowMs - lastOverlayPush > 85) {
         lastOverlayPush = nowMs;
         const w = mount.clientWidth;
@@ -1220,13 +1606,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         const projectToTag = (
           id: string,
-          worldPos: THREE.Vector3,
+          pos: THREE.Vector3,
           yOffset: number,
           label: string,
           sublabel?: string,
           color?: string,
         ) => {
-          _vec3C.set(worldPos.x, worldPos.y + yOffset, worldPos.z).project(camera);
+          _vec3C.set(pos.x, pos.y + yOffset, pos.z).project(camera);
           if (_vec3C.z > 1) return;
           const sx = ((_vec3C.x + 1) / 2) * w;
           const sy = ((-_vec3C.y + 1) / 2) * h;
@@ -1234,11 +1620,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           nextTags.push({ id, x: sx, y: sy, label, sublabel, color });
         };
 
-        // Remote player overhead nameplates showing their Era & Level
         remotePlayersRef.current.forEach((remote) => {
           if (remote.personalId === currentPlayerId) return;
           const entry = remoteAvatars.get(remote.personalId);
-          if (!entry) return;
+          if (!entry || !entry.group.visible) return;
           const rEra = (remote.era as TechEra) || 'kegelapan';
           projectToTag(
             `plr-${remote.personalId}`,
@@ -1250,9 +1635,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           );
         });
 
-        // Houses nameplates
         houseMeshes.forEach((house, ownerId) => {
-          if (house.group.position.distanceTo(playerGroup.position) < 28) {
+          if (house.group.visible && Math.hypot(house.group.position.x, house.group.position.z) < 28) {
             projectToTag(
               `house-${ownerId}`,
               house.group.position,
@@ -1264,14 +1648,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
         });
 
-        // Nearest resource label
         let nearestLabel: string | null = null;
         let nearestDist = 5.5;
         const nearbyNodes: Array<{ x: number; z: number; type: ResourceType }> = [];
         for (const node of resourceNodes) {
           if (node.collected) continue;
-          const d = node.position.distanceTo(playerGroup.position);
-          if (d < 36) nearbyNodes.push({ x: node.position.x, z: node.position.z, type: node.type });
+          const d = wrappedDistance(node.wx, node.wz, playerWX, playerWZ, wSize);
+          if (d < 36) nearbyNodes.push({ x: node.wx, z: node.wz, type: node.type });
           if (d < nearestDist) {
             nearestDist = d;
             nearestLabel = RESOURCE_NAMES[node.type];
@@ -1280,7 +1663,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         setProjectedTags(nextTags);
 
-        // Floating combat / gather popups
         const nextPopups: Array<{ id: string; x: number; y: number; text: string; color: string; opacity: number }> = [];
         for (let i = popups.length - 1; i >= 0; i -= 1) {
           const p = popups[i];
@@ -1289,7 +1671,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             popups.splice(i, 1);
             continue;
           }
-          _vec3C.set(p.worldPos.x, p.worldPos.y + age * 1.4, p.worldPos.z).project(camera);
+          const prx = wrapDelta(p.wx, playerWX, wSize);
+          const prz = wrapDelta(p.wz, playerWZ, wSize);
+          const pry = p.baseY - earthCurvatureDrop(prx, prz, wSize) + age * 1.4;
+          _vec3C.set(prx, pry, prz).project(camera);
           if (_vec3C.z <= 1) {
             nextPopups.push({
               id: p.id,
@@ -1304,9 +1689,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         setProjectedPopups(nextPopups);
 
         onHudUpdateRef.current?.({
-          playerX: Math.round(playerGroup.position.x),
-          playerZ: Math.round(playerGroup.position.z),
-          biomeName: detectBiome(playerGroup.position.x, playerGroup.position.z),
+          playerX: Math.round(playerWX),
+          playerZ: Math.round(playerWZ),
+          biomeName: detectBiome(playerWX, playerWZ, wSize),
           nearestLabel,
           nearbyNodes,
         });
@@ -1353,7 +1738,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         </div>
       )}
 
-      {/* Projected Overhead Nameplates & House Signs */}
       <div className="world-tags-layer" aria-hidden="true">
         {projectedTags.map((tag) => (
           <div

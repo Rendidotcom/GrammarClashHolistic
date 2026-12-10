@@ -27,51 +27,11 @@ export const RESOURCE_NAMES: Record<ResourceType, string> = {
   bijih_emas: 'Bijih Emas',
 };
 
-export function riverCenterZ(x: number): number {
-  return 18 + Math.sin(x * 0.065) * 8.5 + Math.cos(x * 0.032) * 3.5;
-}
-
-export function isInRiver(x: number, z: number): boolean {
-  const rz = riverCenterZ(x);
-  return Math.abs(z - rz) < 4.2;
-}
-
-export function groundHeightAt(x: number, z: number): number {
-  const distFromCenter = Math.hypot(x, z);
-  const rz = riverCenterZ(x);
-  const riverDist = Math.abs(z - rz);
-
-  // Gentle flat settlement basin near origin
-  const settlementFlat = THREE.MathUtils.smoothstep(distFromCenter, 10, 26);
-
-  // Multi-octave natural Earth hills
-  let hill =
-    (Math.sin(x * 0.055) * Math.cos(z * 0.055) * 1.8 +
-      Math.sin(x * 0.12 + 1.3) * Math.sin(z * 0.11 + 0.7) * 0.65) *
-    settlementFlat;
-
-  // Northern-eastern rocky highlands
-  const highlandFactor =
-    THREE.MathUtils.smoothstep(x, 18, 56) * THREE.MathUtils.smoothstep(-z, 8, 52);
-  hill += highlandFactor * 5.2;
-
-  // Outer perimeter natural mountain ridge beyond playable radius 62
-  const rim = THREE.MathUtils.smoothstep(distFromCenter, 58, 78);
-  hill += rim * 7.5;
-
-  // Riverbed carving
-  if (riverDist < 6.8) {
-    const t = 1 - THREE.MathUtils.smoothstep(riverDist, 1.5, 6.8);
-    hill -= t * 1.65;
-  }
-
-  // Bridge flattening around x = 0 across the river
-  if (Math.abs(x) < 4.5 && riverDist < 6.5) {
-    return Math.max(-1.25, hill);
-  }
-
-  return hill;
-}
+export {
+  groundHeightAt,
+  isInRiver,
+  riverCenterZ,
+} from '../utils/worldMath';
 
 export function createGrassTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');

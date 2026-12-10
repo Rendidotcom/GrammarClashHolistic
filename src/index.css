@@ -477,6 +477,68 @@ button:disabled {
   padding: 10px 13px;
 }
 
+.hud-card-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-compact-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+}
+
+.hud-compact-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.hud-mini-btn {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+.hud-mini-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.hud-chip-btn {
+  pointer-events: auto;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: rgba(11, 21, 18, 0.93);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.hud-chip-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .hud-meta-row {
   display: flex;
   flex-wrap: wrap;
@@ -497,6 +559,16 @@ button:disabled {
   color: var(--muted);
 }
 
+.hud-status-live {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.hud-status-warn {
+  color: var(--gold);
+  font-weight: 700;
+}
+
 .darkness-hint {
   margin-top: 8px;
   padding-top: 7px;
@@ -515,6 +587,11 @@ button:disabled {
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
+  pointer-events: none;
+}
+
+.hud-top-right > * {
+  pointer-events: auto;
 }
 
 .radar-box {
@@ -526,6 +603,26 @@ button:disabled {
   background: rgba(10, 22, 17, 0.93);
   border: 1px solid var(--line-strong);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.radar-min-btn {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 4;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: rgba(10, 19, 16, 0.92);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+.radar-min-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .radar-river {
@@ -673,6 +770,11 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  pointer-events: none;
+}
+
+.hud-bottom-left > * {
+  pointer-events: auto;
 }
 
 .world-chat-box {
@@ -769,12 +871,44 @@ button:disabled {
   padding: 10px 12px;
 }
 
+.vitals-panel.compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+}
+
+.vitals-compact-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.vital-hp {
+  color: #f38885;
+}
+
+.vital-stm {
+  color: #5ee0b2;
+}
+
 .vitals-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.vitals-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .vitals-head strong {
@@ -876,10 +1010,22 @@ button:disabled {
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  pointer-events: none;
+}
+
+.hud-bottom-dock > * {
+  pointer-events: auto;
+}
+
+.hud-dock-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
 
 .hud-toggle-btn {
-  height: 26px;
+  height: 28px;
   padding: 0 11px;
   border-radius: 6px;
   border: 1px solid var(--line);
@@ -890,6 +1036,7 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 
 .hud-toggle-btn:hover {
@@ -1726,9 +1873,31 @@ button:disabled {
   .mmo-nav.open {
     display: flex;
   }
+  .hud-top-left {
+    max-width: calc(100vw - 134px);
+  }
+  .hud-mini-btn {
+    width: 34px;
+    height: 34px;
+  }
+  .hud-chip-btn {
+    height: 36px;
+  }
+  .radar-box {
+    width: 104px;
+    height: 104px;
+  }
+  .radar-min-btn {
+    width: 28px;
+    height: 28px;
+  }
   .hud-bottom-left {
-    bottom: 84px;
-    width: min(290px, calc(100vw - 24px));
+    bottom: 112px;
+    width: auto;
+    max-width: min(296px, calc(100vw - 24px));
+  }
+  .world-chat-feed {
+    max-height: 82px;
   }
   .hud-bottom-dock {
     width: calc(100vw - 16px);

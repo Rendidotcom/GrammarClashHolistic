@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorldPlayer } from '../components/WorldScene';
+import { computeWorldMetrics, type WorldMetrics } from '../utils/worldMath';
 
 export type ChatChannel = 'dunia' | 'bursa' | 'area';
+export type ConnectionMode = 'connecting' | 'ws' | 'http' | 'conflict';
 
 export interface ChatMessage {
   id: string;
@@ -77,7 +79,12 @@ export function useWorldSocial(
   const socketRef = useRef<WebSocket | null>(null);
   const economyRef = useRef(economy);
   const visualRef = useRef(visualProfile);
-  const [connected, setConnected] = useState(false);
+  const posRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const conflictRef = useRef(false);
+
+  const [wsConnected, setWsConnected] = useState(false);
+  const [httpConnected, setHttpConnected] = useState(false);
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('connecting');
   const [players, setPlayers] = useState<WorldPlayer[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [tradeOffers, setTradeOffers] = useState<TradeOffer[]>([]);
@@ -85,6 +92,9 @@ export function useWorldSocial(
   const [parcels, setParcels] = useState<Parcel[]>([]);
   const [notice, setNotice] = useState('');
   const [economyUpdate, setEconomyUpdate] = useState<EconomyUpdate | null>(null);
+  const [worldMetrics, setWorldMetrics] = useState<WorldMetrics>(() => computeWorldMetrics(1, 1));
+
+  const connected = wsConnected || httpConnected;
 
   useEffect(() => {
     economyRef.current = economy;
@@ -95,28 +105,112 @@ export function useWorldSocial(
   }, [visualProfile]);
 
   useEffect(() => {
-    if (!playerId || !playerName) return;
+    if (!playerId || !playerName || !accountSecret) return;
     let disposed = false;
     let reconnectTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let httpPollTimer: number | null = null;
+    conflictRef.current = false;
+    setConnectionMode('connecting');
+
+    const runHttpSync = async () => {
+      if (disposed || conflictRef.current) return;
+      try {
+        const res = await fetch('/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: playerId,
+            playerName,
+            accountSecret,
+            x: posRef.current.x,
+            y: posRef.current.y,
+            inventory: economyRef.current.inventory,
+            ...visualRef.current,
+          }),
+        });
+        if (res.status === 403) {
+          conflictRef.current = true;
+          setHttpConnected(false);
+          setWsConnected(false);
+          setConnectionMode('conflict');
+          setNotice('ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.');
+          return;
+        }
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          players?: WorldPlayer[];
+          chatHistory?: ChatMessage[];
+          marketListings?: MarketListing[];
+          economy?: EconomyUpdate;
+          worldMetrics?: WorldMetrics;
+        };
+        if (disposed) return;
+        setHttpConnected(true);
+        setConnectionMode((prev) => (prev === 'ws' ? 'ws' : 'http'));
+        if (Array.isArray(data.players)) setPlayers(data.players);
+        if (Array.isArray(data.chatHistory)) setMessages(data.chatHistory);
+        if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
+        if (data.economy) setEconomyUpdate(data.economy);
+        if (data.worldMetrics) setWorldMetrics(data.worldMetrics);
+      } catch {
+        setHttpConnected(false);
+      }
+    };
+
+    const startHttpFallback = () => {
+      if (httpPollTimer || disposed || conflictRef.current) return;
+      void runHttpSync();
+      httpPollTimer = window.setInterval(() => {
+        if (!disposed && socketRef.current?.readyState !== WebSocket.OPEN) {
+          void runHttpSync();
+        }
+      }, 1300);
+    };
+
+    const stopHttpFallback = () => {
+      if (httpPollTimer) {
+        window.clearInterval(httpPollTimer);
+        httpPollTimer = null;
+      }
+      setHttpConnected(false);
+    };
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || conflictRef.current) return;
       const configuredUrl = import.meta.env.VITE_WORLD_WS_URL?.trim();
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const socketUrl = configuredUrl || `${protocol}//${window.location.host}/ws`;
       const socket = new WebSocket(socketUrl);
       socketRef.current = socket;
 
+      const fallbackGuard = window.setTimeout(() => {
+        if (!disposed && socket.readyState !== WebSocket.OPEN) {
+          startHttpFallback();
+        }
+      }, 2200);
+
       socket.addEventListener('open', () => {
-        setConnected(true);
+        window.clearTimeout(fallbackGuard);
+        stopHttpFallback();
+        setWsConnected(true);
+        setConnectionMode('ws');
         socket.send(JSON.stringify({
           type: 'lobby:join',
           personalId: playerId,
           playerName,
           accountSecret,
+          x: posRef.current.x,
+          y: posRef.current.y,
           inventory: economyRef.current.inventory,
           ...visualRef.current,
         }));
+        if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+        heartbeatTimer = window.setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: 'ping' }));
+          }
+        }, 15000);
       });
 
       socket.addEventListener('message', (event) => {
@@ -126,11 +220,15 @@ export function useWorldSocial(
         } catch {
           return;
         }
+        if (message.type === 'pong') return;
         if (message.type === 'lobby:state') {
           setPlayers((message.players || []) as WorldPlayer[]);
           setMessages((message.chatHistory || []) as ChatMessage[]);
           if (Array.isArray(message.marketListings)) {
             setMarketListings(message.marketListings as MarketListing[]);
+          }
+          if (message.worldMetrics) {
+            setWorldMetrics(message.worldMetrics as WorldMetrics);
           }
         } else if (message.type === 'market:state') {
           setMarketListings((message.listings || []) as MarketListing[]);
@@ -165,20 +263,37 @@ export function useWorldSocial(
           setNotice(String(message.text || ''));
         } else if (message.type === 'lobby:zone_full') {
           setNotice(String(message.text || 'Zona penuh.'));
-          setConnected(false);
+          setWsConnected(false);
         } else if (message.type === 'lobby:zone') {
-          setNotice(`Terhubung ke Bumi Nusantara (${String(message.current || 1)}/${String(message.capacity || 40)} penjelajah).`);
+          if (message.worldMetrics) {
+            setWorldMetrics(message.worldMetrics as WorldMetrics);
+          }
+          setNotice(`Terhubung ke Bumi Nusantara (${String(message.current || 1)}/${String(message.capacity || 200)} penjelajah).`);
         }
       });
 
-      socket.addEventListener('close', () => {
-        setConnected(false);
+      socket.addEventListener('close', (ev) => {
+        window.clearTimeout(fallbackGuard);
+        if (heartbeatTimer) {
+          window.clearInterval(heartbeatTimer);
+          heartbeatTimer = null;
+        }
+        setWsConnected(false);
+        if (ev.code === 1008) {
+          conflictRef.current = true;
+          setConnectionMode('conflict');
+          stopHttpFallback();
+          setNotice('ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.');
+          return;
+        }
         if (!disposed) {
-          reconnectTimer = window.setTimeout(connect, 2800);
+          startHttpFallback();
+          reconnectTimer = window.setTimeout(connect, 5000);
         }
       });
       socket.addEventListener('error', () => {
-        setConnected(false);
+        setWsConnected(false);
+        startHttpFallback();
       });
     };
 
@@ -187,27 +302,29 @@ export function useWorldSocial(
     return () => {
       disposed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (heartbeatTimer) window.clearInterval(heartbeatTimer);
+      stopHttpFallback();
       socketRef.current?.close();
       socketRef.current = null;
     };
   }, [playerId, playerName, accountSecret]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!wsConnected) return;
     socketRef.current?.send(JSON.stringify({
       type: 'economy:sync',
       inventory: economy.inventory,
     }));
-  }, [connected, economy.inventory]);
+  }, [wsConnected, economy.inventory]);
 
   useEffect(() => {
-    if (!connected) return;
+    if (!wsConnected) return;
     socketRef.current?.send(JSON.stringify({
       type: 'player:profile_update',
       ...visualProfile,
     }));
   }, [
-    connected,
+    wsConnected,
     visualProfile.era,
     visualProfile.level,
     visualProfile.equippedWeapon,
@@ -228,12 +345,42 @@ export function useWorldSocial(
   }, []);
 
   const sendMove = useCallback((x: number, y: number) => {
+    posRef.current = { x, y };
     send({ type: 'lobby:move', x, y });
   }, [send]);
 
-  const sendChat = useCallback((text: string, channel: ChatChannel = 'dunia') => {
-    return send({ type: 'chat:send', text, channel });
-  }, [send]);
+  const sendChat = useCallback(async (text: string, channel: ChatChannel = 'dunia'): Promise<boolean> => {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    if (send({ type: 'chat:send', text: trimmed, channel })) {
+      return true;
+    }
+    try {
+      const res = await fetch('/api/world/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          personalId: playerId,
+          playerName,
+          accountSecret,
+          text: trimmed,
+          channel,
+        }),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { message?: ChatMessage };
+      if (data.message) {
+        const incoming = data.message;
+        setMessages((current) => {
+          if (current.some((item) => item.id === incoming.id)) return current;
+          return [...current.slice(-59), incoming];
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, [send, playerId, playerName, accountSecret]);
 
   const listMarketItem = useCallback((item: string, quantity: number, pricePerUnit: number) => {
     return send({ type: 'market:list', item, quantity, pricePerUnit });
@@ -277,6 +424,7 @@ export function useWorldSocial(
 
   return {
     connected,
+    connectionMode,
     players,
     messages,
     tradeOffers,
@@ -284,6 +432,7 @@ export function useWorldSocial(
     parcels,
     notice,
     economyUpdate,
+    worldMetrics,
     sendMove,
     sendChat,
     listMarketItem,
