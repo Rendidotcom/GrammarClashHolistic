@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 
-export type ResourceType = 'kayu' | 'batu' | 'serat';
+export type ResourceType = 'kayu' | 'batu' | 'serat' | 'bijih_besi' | 'batu_bara' | 'kristal';
 export type FarmStage = 'empty' | 'planted' | 'watered' | 'ready';
 
 export interface WorldPlayer {
@@ -23,9 +23,13 @@ interface WorldSceneProps {
   remotePlayers: WorldPlayer[];
   currentPlayerId: string;
   farmPlots: FarmPlotState[];
+  weaponDamage: number;
+  armorDefense: number;
   onCollect: (type: ResourceType) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
+  onDamage: (damage: number) => void;
+  onDefeat: (type: 'serigala' | 'babi_hutan') => void;
 }
 
 interface ResourceNode {
@@ -35,16 +39,33 @@ interface ResourceNode {
   collected: boolean;
 }
 
+interface WildAnimal {
+  id: string;
+  type: 'serigala' | 'babi_hutan';
+  group: THREE.Group;
+  health: number;
+  maxHealth: number;
+  respawnAt: number;
+  lastAttackAt: number;
+  home: THREE.Vector3;
+}
+
 const RESOURCE_COLORS: Record<ResourceType, number> = {
   kayu: 0x8d5b35,
   batu: 0x82908b,
   serat: 0x77c66b,
+  bijih_besi: 0xb6a38f,
+  batu_bara: 0x252729,
+  kristal: 0x6cdcff,
 };
 
 const RESOURCE_NAMES: Record<ResourceType, string> = {
   kayu: 'Kayu',
   batu: 'Batu',
   serat: 'Serat',
+  bijih_besi: 'Bijih Besi',
+  batu_bara: 'Batu Bara',
+  kristal: 'Kristal',
 };
 
 function createHuman(color: number, name: string): THREE.Group {
@@ -76,6 +97,17 @@ function createHuman(color: number, name: string): THREE.Group {
   hairCap.castShadow = true;
   human.add(hairCap);
 
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0x191b19 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 8), eyeMaterial);
+    eye.position.set(side * 0.105, 2.27, 0.285);
+    human.add(eye);
+  }
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 8), skin);
+  nose.position.set(0, 2.19, 0.32);
+  nose.rotation.x = Math.PI / 2;
+  human.add(nose);
+
   const limbGeometry = new THREE.CapsuleGeometry(0.105, 0.58, 5, 10);
   const armLeft = new THREE.Mesh(limbGeometry, skin);
   const armRight = new THREE.Mesh(limbGeometry, skin);
@@ -96,6 +128,13 @@ function createHuman(color: number, name: string): THREE.Group {
   legRight.castShadow = true;
   human.add(legLeft, legRight);
 
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.39, 0.39, 0.12, 16),
+    new THREE.MeshStandardMaterial({ color: 0x6d4b2b, roughness: 0.9 }),
+  );
+  belt.position.y = 1.04;
+  human.add(belt);
+
   const shoeGeometry = new THREE.BoxGeometry(0.25, 0.16, 0.43);
   const shoeMaterial = new THREE.MeshStandardMaterial({ color: 0x161b1a, roughness: 0.9 });
   const shoeLeft = new THREE.Mesh(shoeGeometry, shoeMaterial);
@@ -105,6 +144,14 @@ function createHuman(color: number, name: string): THREE.Group {
   shoeLeft.castShadow = true;
   shoeRight.castShadow = true;
   human.add(shoeLeft, shoeRight);
+
+  const handGeometry = new THREE.SphereGeometry(0.13, 12, 10);
+  for (const x of [-0.47, 0.47]) {
+    const hand = new THREE.Mesh(handGeometry, skin);
+    hand.position.set(x, 0.99, 0);
+    hand.castShadow = true;
+    human.add(hand);
+  }
 
   human.userData = { armLeft, armRight, legLeft, legRight, name };
   human.scale.setScalar(0.94);
@@ -132,29 +179,100 @@ function createTree(seed: number): THREE.Group {
   return tree;
 }
 
+function createWildAnimal(type: 'serigala' | 'babi_hutan'): THREE.Group {
+    const animal = new THREE.Group();
+    const fur = new THREE.MeshStandardMaterial({
+      color: type === 'serigala' ? 0x6d7169 : 0x4f3729,
+      roughness: 0.96,
+    });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x29251f, roughness: 1 });
+    const body = new THREE.Mesh(
+      new THREE.CapsuleGeometry(type === 'serigala' ? 0.42 : 0.55, 0.85, 8, 12),
+      fur,
+    );
+    body.rotation.z = Math.PI / 2;
+    body.position.y = 0.68;
+    body.castShadow = true;
+    animal.add(body);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(type === 'serigala' ? 0.36 : 0.44, 16, 12), fur);
+    head.position.set(0.68, 0.78, 0);
+    head.scale.set(1.1, 0.82, 0.95);
+    head.castShadow = true;
+    animal.add(head);
+
+    const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xffb04a });
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeMaterial);
+      eye.position.set(0.91, 0.86, side * 0.19);
+      animal.add(eye);
+    }
+
+    const legGeometry = new THREE.CylinderGeometry(0.08, 0.11, 0.55, 8);
+    for (const x of [-0.45, 0.42]) {
+      for (const z of [-0.28, 0.28]) {
+        const leg = new THREE.Mesh(legGeometry, dark);
+        leg.position.set(x, 0.28, z);
+        leg.castShadow = true;
+        animal.add(leg);
+      }
+    }
+
+    if (type === 'serigala') {
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.75, 8), fur);
+      tail.position.set(-0.82, 0.75, 0);
+      tail.rotation.z = -Math.PI / 2.8;
+      tail.castShadow = true;
+      animal.add(tail);
+    } else {
+      const tuskGeometry = new THREE.ConeGeometry(0.07, 0.32, 8);
+      for (const side of [-1, 1]) {
+        const tusk = new THREE.Mesh(tuskGeometry, dark);
+        tusk.position.set(0.92, 0.56, side * 0.22);
+        tusk.rotation.z = -Math.PI / 2.5;
+        animal.add(tusk);
+      }
+    }
+
+  animal.userData.type = type;
+  return animal;
+}
+
 export function WorldScene({
   collectedResources,
   remotePlayers,
   currentPlayerId,
   farmPlots,
+  weaponDamage,
+  armorDefense,
   onCollect,
   onMove,
   onFarmPlot,
+  onDamage,
+  onDefeat,
 }: WorldSceneProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const collectedResourcesRef = useRef(collectedResources);
   const remotePlayersRef = useRef(remotePlayers);
   const farmPlotsRef = useRef(farmPlots);
+  const weaponDamageRef = useRef(weaponDamage);
+  const armorDefenseRef = useRef(armorDefense);
   const onCollectRef = useRef(onCollect);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
+  const onDamageRef = useRef(onDamage);
+  const onDefeatRef = useRef(onDefeat);
 
   useEffect(() => { collectedResourcesRef.current = collectedResources; }, [collectedResources]);
   useEffect(() => { remotePlayersRef.current = remotePlayers; }, [remotePlayers]);
   useEffect(() => { farmPlotsRef.current = farmPlots; }, [farmPlots]);
+  useEffect(() => { weaponDamageRef.current = weaponDamage; }, [weaponDamage]);
+  useEffect(() => { armorDefenseRef.current = armorDefense; }, [armorDefense]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
+  useEffect(() => { onDamageRef.current = onDamage; }, [onDamage]);
+  useEffect(() => { onDefeatRef.current = onDefeat; }, [onDefeat]);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -231,6 +349,17 @@ export function WorldScene({
     const player = createHuman(0x25e0a1, currentPlayerId);
     scene.add(player);
 
+    const animals: WildAnimal[] = [
+      { id: 'wolf-1', type: 'serigala', group: createWildAnimal('serigala'), health: 56, maxHealth: 56, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(-8, 0, -7) },
+      { id: 'boar-1', type: 'babi_hutan', group: createWildAnimal('babi_hutan'), health: 74, maxHealth: 74, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(8, 0, 6) },
+      { id: 'wolf-2', type: 'serigala', group: createWildAnimal('serigala'), health: 56, maxHealth: 56, respawnAt: 0, lastAttackAt: 0, home: new THREE.Vector3(7, 0, -9) },
+    ];
+    animals.forEach((animal) => {
+      animal.group.position.copy(animal.home);
+      animal.group.rotation.y = animal.home.x > 0 ? -Math.PI / 2 : Math.PI / 2;
+      scene.add(animal.group);
+    });
+
     const remoteGroups = new Map<string, THREE.Group>();
     const resourceNodes: ResourceNode[] = [
       { id: 'kayu-1', type: 'kayu', position: new THREE.Vector3(-5, 0, -4), collected: false },
@@ -239,6 +368,9 @@ export function WorldScene({
       { id: 'kayu-2', type: 'kayu', position: new THREE.Vector3(6, 0, 2), collected: false },
       { id: 'batu-2', type: 'batu', position: new THREE.Vector3(1, 0, 7), collected: false },
       { id: 'serat-2', type: 'serat', position: new THREE.Vector3(-2, 0, -8), collected: false },
+      { id: 'bijih-1', type: 'bijih_besi', position: new THREE.Vector3(-10, 0, -2), collected: false },
+      { id: 'batu-bara-1', type: 'batu_bara', position: new THREE.Vector3(10, 0, -1), collected: false },
+      { id: 'kristal-1', type: 'kristal', position: new THREE.Vector3(9, 0, 10), collected: false },
     ];
 
     const resourceMeshes: THREE.Mesh[] = [];
@@ -248,7 +380,11 @@ export function WorldScene({
         ? new THREE.CylinderGeometry(0.22, 0.32, 1.25, 8)
         : node.type === 'batu'
           ? new THREE.DodecahedronGeometry(0.55, 1)
-          : new THREE.OctahedronGeometry(0.55, 1);
+            : node.type === 'bijih_besi'
+              ? new THREE.DodecahedronGeometry(0.58, 1)
+              : node.type === 'batu_bara'
+                ? new THREE.DodecahedronGeometry(0.48, 0)
+                : new THREE.OctahedronGeometry(0.55, 1);
       const mesh = new THREE.Mesh(
         geometry,
         new THREE.MeshStandardMaterial({ color: RESOURCE_COLORS[node.type], roughness: 0.85 }),
@@ -285,6 +421,7 @@ export function WorldScene({
     const target = new THREE.Vector3();
     let pendingNode: ResourceNode | null = null;
     let pendingPlotId: string | null = null;
+    let pendingAnimal: WildAnimal | null = null;
     let isMoving = false;
     let lastMoveSent = 0;
 
@@ -303,6 +440,7 @@ export function WorldScene({
         if (!node || node.collected) return;
         pendingNode = node;
         pendingPlotId = null;
+        pendingAnimal = null;
         target.copy(node.position);
         isMoving = true;
         return;
@@ -312,6 +450,7 @@ export function WorldScene({
       if (plotHit) {
         pendingNode = null;
         pendingPlotId = String(plotHit.object.userData.plotId);
+        pendingAnimal = null;
         target.copy(plotHit.object.position);
         isMoving = true;
         return;
@@ -321,8 +460,20 @@ export function WorldScene({
       if (groundHit) {
         pendingNode = null;
         pendingPlotId = null;
+        pendingAnimal = null;
         target.copy(groundHit.point);
         target.y = 0;
+        isMoving = true;
+      }
+
+      const animalHit = raycaster.intersectObjects(animals.map((animal) => animal.group), true)[0];
+      if (animalHit) {
+        const animal = animals.find((item) => item.group === animalHit.object.parent || item.group === animalHit.object.parent?.parent);
+        if (!animal || animal.health <= 0) return;
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = animal;
+        target.copy(animal.group.position);
         isMoving = true;
       }
     };
@@ -364,6 +515,38 @@ export function WorldScene({
         const material = mesh.material as THREE.MeshStandardMaterial;
         material.color.set(plot?.stage === 'ready' ? 0x77aa48 : plot?.stage === 'watered' ? 0x4f6541 : plot?.stage === 'planted' ? 0x5d4b31 : 0x6f4b2d);
         mesh.scale.y = plot?.stage === 'ready' ? 1.3 : 1;
+      });
+
+      animals.forEach((animal) => {
+        if (animal.health <= 0) {
+          if (animal.respawnAt && elapsed >= animal.respawnAt) {
+            animal.health = animal.maxHealth;
+            animal.respawnAt = 0;
+            animal.group.visible = true;
+            animal.group.position.copy(animal.home);
+          }
+          return;
+        }
+        const distanceToPlayer = animal.group.position.distanceTo(player.position);
+        if (distanceToPlayer < 7) {
+          const direction = player.position.clone().sub(animal.group.position);
+          direction.y = 0;
+          if (distanceToPlayer > 1.35) {
+            direction.normalize();
+            animal.group.position.addScaledVector(direction, delta * (animal.type === 'serigala' ? 1.45 : 1.05));
+            animal.group.rotation.y = Math.atan2(direction.x, direction.z);
+          } else if (elapsed - animal.lastAttackAt > 1.25) {
+            animal.lastAttackAt = elapsed;
+            const incomingDamage = Math.max(4, Math.round((animal.type === 'serigala' ? 15 : 21) - armorDefenseRef.current * 0.22));
+            onDamageRef.current(incomingDamage);
+          }
+        } else {
+          const direction = animal.home.clone().sub(animal.group.position);
+          if (direction.length() > 0.3) {
+            direction.normalize();
+            animal.group.position.addScaledVector(direction, delta * 0.35);
+          }
+        }
       });
 
       const activeRemoteIds = new Set(remotePlayersRef.current.map((item) => item.personalId));
@@ -425,6 +608,17 @@ export function WorldScene({
             onFarmPlotRef.current(pendingPlotId);
             pendingPlotId = null;
           }
+          if (pendingAnimal && pendingAnimal.health > 0) {
+            pendingAnimal.health -= weaponDamageRef.current;
+            if (pendingAnimal.health <= 0) {
+              pendingAnimal.group.visible = false;
+              pendingAnimal.respawnAt = elapsed + 18;
+              onDefeatRef.current(pendingAnimal.type);
+            } else {
+              pendingAnimal.group.position.add(new THREE.Vector3(0.35, 0, 0.2));
+            }
+            pendingAnimal = null;
+          }
         }
       }
 
@@ -454,7 +648,7 @@ export function WorldScene({
 
   return (
     <div className="world-scene" ref={mountRef}>
-      <div className="world-instruction">Klik/tap tanah untuk berjalan • Tap pohon, batu, atau plot pertanian</div>
+      <div className="world-instruction">Klik/tap untuk berjalan • Tap sumber daya, plot, atau hewan buas untuk berinteraksi</div>
     </div>
   );
 }

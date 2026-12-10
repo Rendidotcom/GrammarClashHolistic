@@ -13,6 +13,9 @@ MMORPG berbasis web tentang perjalanan teknologi dari era tradisional hingga kec
 - Dunia 3D interaktif dengan kontrol klik/tap
 - Eksplorasi sumber daya dan proses bertani bertahap
 - Multiplayer, chat, perdagangan, dan kantor pos melalui WebSocket
+- Hewan buas, pertarungan, loot, kesehatan, dan respawn
+- Senjata bertahap dari tongkat batu hingga laser
+- Pakaian dan armor dengan nilai pertahanan
 
 ## Menjalankan
 

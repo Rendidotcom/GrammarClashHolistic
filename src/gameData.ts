@@ -63,6 +63,24 @@ export interface Vehicle {
   icon: LucideIcon;
 }
 
+export interface Weapon {
+  id: string;
+  name: string;
+  damage: number;
+  era: TechEra;
+  description: string;
+  requirements: Record<string, number>;
+}
+
+export interface Armor {
+  id: string;
+  name: string;
+  defense: number;
+  era: TechEra;
+  description: string;
+  requirements: Record<string, number>;
+}
+
 export interface PlayerProfile {
   id: string;
   name: string;
@@ -76,6 +94,10 @@ export interface PlayerProfile {
   ownedVehicles: string[];
   activeVehicle: string | null;
   completedJobs: number;
+  health: number;
+  maxHealth: number;
+  equippedWeapon: string;
+  equippedArmor: string;
   farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;
   createdAt: string;
   lastSavedAt: string;
@@ -205,6 +227,14 @@ export const SHOP_ITEMS: ShopItem[] = [
     icon: Wrench,
   },
   {
+    id: 'mesin_kecil',
+    name: 'Komponen Mesin',
+    category: 'gadget',
+    cost: 280,
+    description: 'Rangkaian mekanis untuk senjata bertekanan uap.',
+    icon: Wrench,
+  },
+  {
     id: 'baterai',
     name: 'Baterai Portabel',
     category: 'gadget',
@@ -227,6 +257,92 @@ export const SHOP_ITEMS: ShopItem[] = [
     cost: 1800,
     description: 'Asisten otomatis yang membantu aktivitas harian.',
     icon: Bot,
+  },
+];
+
+export const WEAPONS: Weapon[] = [
+  {
+    id: 'tongkat-batu',
+    name: 'Tongkat Batu',
+    damage: 10,
+    era: 'tradisional',
+    description: 'Senjata sederhana untuk menjaga jarak dari hewan liar.',
+    requirements: { kayu: 2, batu: 1 },
+  },
+  {
+    id: 'pedang-tajam',
+    name: 'Pedang Tajam',
+    damage: 24,
+    era: 'pertanian',
+    description: 'Bilah baja yang dibuat dari bijih yang ditempa dengan hati-hati.',
+    requirements: { bijih_besi: 4, kayu: 2, batu: 1 },
+  },
+  {
+    id: 'senapan-uap',
+    name: 'Senapan Uap',
+    damage: 42,
+    era: 'industri',
+    description: 'Senjata mekanis bertekanan untuk menghadapi ancaman besar.',
+    requirements: { bijih_besi: 8, mesin_kecil: 2, batu_bara: 3 },
+  },
+  {
+    id: 'blaster-plasma',
+    name: 'Blaster Plasma',
+    damage: 68,
+    era: 'listrik',
+    description: 'Energi terkontrol yang mampu menembus pelindung berat.',
+    requirements: { baterai: 3, chip: 2, bijih_besi: 5 },
+  },
+  {
+    id: 'senjata-laser',
+    name: 'Senjata Laser',
+    damage: 96,
+    era: 'digital',
+    description: 'Laser presisi dengan pemrosesan energi dan pendinginan aktif.',
+    requirements: { chip: 5, baterai: 4, kristal: 2 },
+  },
+];
+
+export const ARMORS: Armor[] = [
+  {
+    id: 'pakaian-rami',
+    name: 'Pakaian Rami',
+    defense: 4,
+    era: 'tradisional',
+    description: 'Pakaian sederhana yang melindungi dari luka ringan.',
+    requirements: { serat: 4 },
+  },
+  {
+    id: 'jubah-kulit',
+    name: 'Jubah Kulit',
+    defense: 10,
+    era: 'pertanian',
+    description: 'Kulit hewan yang dijahit menjadi pelindung fleksibel.',
+    requirements: { kulit: 3, serat: 2 },
+  },
+  {
+    id: 'zirah-baja',
+    name: 'Zirah Baja',
+    defense: 22,
+    era: 'industri',
+    description: 'Pelat logam yang menahan serangan dan benturan berat.',
+    requirements: { bijih_besi: 6, batu_bara: 2 },
+  },
+  {
+    id: 'armor-plasma',
+    name: 'Armor Plasma',
+    defense: 38,
+    era: 'listrik',
+    description: 'Lapisan energi aktif yang meredam dampak berbahaya.',
+    requirements: { baterai: 3, bijih_besi: 4, chip: 1 },
+  },
+  {
+    id: 'exo-armor',
+    name: 'Exo-Armor',
+    defense: 58,
+    era: 'digital',
+    description: 'Rangka eksoskeleton dengan sensor dan perlindungan adaptif.',
+    requirements: { chip: 6, baterai: 5, kristal: 3 },
   },
 ];
 
