@@ -109,12 +109,34 @@ export async function initializeDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS player_accounts (
         personal_id TEXT PRIMARY KEY,
         player_name TEXT NOT NULL,
-        secret_hash TEXT NOT NULL,
+        secret_hash TEXT NOT NULL DEFAULT '',
         pin_salt TEXT,
         pin_hash TEXT,
         profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS secret_hash TEXT NOT NULL DEFAULT '';
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_salt TEXT;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_hash TEXT;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+      DO $$
+      BEGIN
+        IF EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'player_accounts'
+            AND column_name = 'profile'
+        ) THEN
+          UPDATE player_accounts
+          SET profile_snapshot = profile
+          WHERE profile_snapshot = '{}'::jsonb
+            AND profile IS NOT NULL;
+        END IF;
+      END $$;
     `);
 
     databaseEnabled = true;
