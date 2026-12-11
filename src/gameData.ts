@@ -1598,3 +1598,131 @@ export const VEHICLE_ICONS = {
   laptop: Laptop,
   rocket: Rocket,
 };
+
+export type ElementalSkillId = 'fire' | 'ice' | 'lightning' | 'heal';
+
+export interface SkillMaterialOption {
+  itemId: string;
+  qty: number;
+  healAmount?: number;
+}
+
+export interface ElementalSkillSpec {
+  id: ElementalSkillId;
+  shortLabel: string;
+  name: string;
+  hotkey: string;
+  requiredTech: string;
+  staminaCost: number;
+  materialOptions: SkillMaterialOption[];
+  scienceNote: string;
+}
+
+export const ELEMENTAL_SKILLS: Record<ElementalSkillId, ElementalSkillSpec> = {
+  fire: {
+    id: 'fire',
+    shortLabel: 'Api',
+    name: 'Bola Api Nusantara',
+    hotkey: 'Z',
+    requiredTech: 'api',
+    staminaCost: 8,
+    materialOptions: [
+      { itemId: 'arang', qty: 1 },
+      { itemId: 'kayu', qty: 1 },
+    ],
+    scienceNote:
+      'Memerlukan penemuan Pengendalian Api serta bahan bakar nyata di tas (1x Arang atau 1x Kayu).',
+  },
+  ice: {
+    id: 'ice',
+    shortLabel: 'Es',
+    name: 'Embun Beku Termodinamika',
+    hotkey: 'X',
+    requiredTech: 'mesin-uap',
+    staminaCost: 10,
+    materialOptions: [
+      { itemId: 'kuarsa', qty: 1 },
+      { itemId: 'pasir_silika', qty: 2 },
+    ],
+    scienceNote:
+      'Memerlukan penemuan Mesin Uap (prinsip pendinginan termodinamika) dan media penyerap panas (1x Kristal Kuarsa atau 2x Pasir Silika).',
+  },
+  lightning: {
+    id: 'lightning',
+    shortLabel: 'Petir',
+    name: 'Halilintar Induksi',
+    hotkey: 'C',
+    requiredTech: 'listrik',
+    staminaCost: 14,
+    materialOptions: [
+      { itemId: 'baterai', qty: 1 },
+      { itemId: 'belut_listrik', qty: 1 },
+      { itemId: 'tembaga_murni', qty: 1 },
+    ],
+    scienceNote:
+      'Memerlukan penemuan Induksi Listrik & Baterai serta sumber muatan (1x Baterai, 1x Belut Voltase, atau 1x Kawat Tembaga).',
+  },
+  heal: {
+    id: 'heal',
+    shortLabel: 'Sembuh',
+    name: 'Pemulihan Survival',
+    hotkey: 'V',
+    requiredTech: 'api',
+    staminaCost: 6,
+    materialOptions: [
+      { itemId: 'sup_ikan_herbal', qty: 1, healAmount: 85 },
+      { itemId: 'nasi_hangat', qty: 1, healAmount: 60 },
+      { itemId: 'ikan_bakar', qty: 1, healAmount: 55 },
+      { itemId: 'daging_bakar', qty: 1, healAmount: 45 },
+      { itemId: 'serat', qty: 2, healAmount: 28 },
+    ],
+    scienceNote:
+      'Memerlukan Pengendalian Api serta bekal pangan matang atau 2x Serat untuk perban steril.',
+  },
+};
+
+export interface SkillAvailabilityResult {
+  spec: ElementalSkillSpec;
+  unlocked: boolean;
+  hasMaterial: boolean;
+  hasStamina: boolean;
+  ready: boolean;
+  matchedMaterial: SkillMaterialOption | null;
+  lockReason: string | null;
+}
+
+export function evaluateSkillAvailability(
+  skillId: ElementalSkillId,
+  profile: Pick<PlayerProfile, 'unlockedTechs' | 'inventory' | 'stamina'>,
+): SkillAvailabilityResult {
+  const spec = ELEMENTAL_SKILLS[skillId];
+  const unlocked = profile.unlockedTechs.includes(spec.requiredTech);
+  const techMeta = TECHNOLOGIES.find((t) => t.id === spec.requiredTech);
+  const matchedMaterial =
+    spec.materialOptions.find((opt) => (profile.inventory[opt.itemId] || 0) >= opt.qty) || null;
+  const hasMaterial = matchedMaterial !== null;
+  const hasStamina = profile.stamina >= spec.staminaCost;
+
+  let lockReason: string | null = null;
+  if (!unlocked) {
+    lockReason = `Jurus ${spec.shortLabel} terkunci! Temukan teknologi "${techMeta?.name || spec.requiredTech}" di tab Peradaban terlebih dahulu.`;
+  } else if (!hasMaterial) {
+    const optionsText = spec.materialOptions
+      .map((opt) => `${opt.qty}x ${ITEMS[opt.itemId]?.name || opt.itemId}`)
+      .join(' / ');
+    lockReason = `Bahan untuk jurus ${spec.shortLabel} habis! Siapkan di tas: ${optionsText}.`;
+  } else if (!hasStamina) {
+    lockReason = `Stamina tidak cukup untuk jurus ${spec.shortLabel} (butuh ${spec.staminaCost} STM).`;
+  }
+
+  return {
+    spec,
+    unlocked,
+    hasMaterial,
+    hasStamina,
+    ready: unlocked && hasMaterial && hasStamina,
+    matchedMaterial,
+    lockReason,
+  };
+}
+

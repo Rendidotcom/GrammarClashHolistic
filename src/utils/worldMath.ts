@@ -265,3 +265,36 @@ export function earthCurvatureDrop(rx: number, rz: number, worldSize = WORLD_BAS
   const curveRadius = Math.max(150, worldSize * 0.95);
   return (rx * rx + rz * rz) / (2 * curveRadius);
 }
+
+export interface SavePointTarget {
+  x: number;
+  z: number;
+  isHome: boolean;
+  label: string;
+}
+
+/**
+ * Menentukan titik kebangkitan (Save Point) saat HP pemain habis:
+ * Jika pemain sudah membangun rumah sendiri (homeTier > 0), kembali ke rumah tersebut;
+ * jika belum, kembali ke titik awal Desa Damai Nusantara (0, 0).
+ */
+export function resolveRespawnSavePoint(
+  homeTier: number,
+  homePos: { x: number; z: number } | null | undefined,
+): SavePointTarget {
+  if (homeTier > 0 && homePos && Number.isFinite(homePos.x) && Number.isFinite(homePos.z)) {
+    return {
+      x: homePos.x,
+      z: homePos.z,
+      isHome: true,
+      label: 'Rumah Pribadi (Save Point)',
+    };
+  }
+  return {
+    x: 0,
+    z: 0,
+    isHome: false,
+    label: 'Titik Awal Desa Damai Nusantara',
+  };
+}
+

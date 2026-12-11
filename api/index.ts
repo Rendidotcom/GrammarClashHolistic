@@ -289,7 +289,7 @@ async function loadChatHistory(limit = 40): Promise<PlazaChatMessage[]> {
       senderId: row.sender_id,
       senderName: row.sender_name,
       channel: 'dunia' as const,
-      text: row.text,
+      text: sanitizeChatDisplay(row.text),
       timestamp: row.created_at.toISOString(),
     }));
   } catch {
@@ -455,6 +455,102 @@ function isValidPersonalId(personalId: string): boolean {
 
 function hashSecret(secret: string): string {
   return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+const V_PROFANITY_WORDS = new Set([
+  'fuck', 'fucking', 'fucker', 'fucked', 'motherfucker', 'mf', 'shit', 'bullshit',
+  'bitch', 'bitches', 'asshole', 'bastard', 'dick', 'cock', 'pussy', 'whore', 'slut',
+  'cunt', 'porn', 'porno', 'hentai', 'bokep', 'ngentot', 'entot', 'ngentod', 'kentot',
+  'kontol', 'kntl', 'memek', 'mmk', 'pepek', 'puki', 'pukimak', 'kimak', 'pantek',
+  'panteq', 'jancok', 'jancuk', 'dancok', 'cok', 'cuk', 'jembut', 'itil', 'toket',
+  'tetek', 'coli', 'colmek', 'ngaceng', 'sange', 'lonte', 'perek', 'pecun', 'jablay',
+  'pelacur', 'anjing', 'anjir', 'anjrit', 'anjg', 'njir', 'njing', 'asu', 'asuu',
+  'bangsat', 'bgst', 'bajingan', 'keparat', 'kampret', 'brengsek', 'tai', 'taik', 'tae',
+  'goblok', 'gblk', 'tolol', 'tll', 'bego', 'idiot', 'dungu', 'bacot', 'bacod', 'bcot',
+  'babi', 'monyet', 'kunyuk', 'setan', 'kys',
+]);
+const V_BULLYING_PHRASES = [
+  'mati aja', 'mati aj', 'mati lo', 'mati lu', 'mati kau', 'bunuh diri',
+  'kill yourself', 'go die', 'sampah masyarakat', 'anak haram', 'dasar bodoh',
+  'dasar tolol', 'dasar goblok', 'dasar bego', 'dasar cupu', 'pecundang',
+  'gak guna', 'ga guna', 'tidak berguna', 'muka jelek', 'bapak kau', 'emak kau', 'mak lo',
+];
+const V_COMPACT_BAD = [
+  'fuck', 'shit', 'bitch', 'asshole', 'pussy', 'porno', 'bokep', 'ngentot',
+  'ngentod', 'kontol', 'memek', 'pepek', 'pukimak', 'pantek', 'jancok', 'jancuk',
+  'jembut', 'lonte', 'pelacur', 'bangsat', 'bajingan', 'goblok', 'anjing',
+  'bunuhdiri', 'killyourself',
+];
+const V_LEET: Record<string, string> = {
+  '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '@': 'a', '$': 's', '!': 'i',
+};
+const V_PROFANITY_SINGLE = new Set(Array.from(V_PROFANITY_WORDS).map((w) => w.replace(/(.)\1+/g, '$1')));
+
+function detectUnsafeChat(rawText: string): 'profanity' | 'bullying' | null {
+  const stripped = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase();
+  let mapped = '';
+  for (let i = 0; i < stripped.length; i += 1) {
+    mapped += V_LEET[stripped[i]] ?? stripped[i];
+  }
+  const normalized = mapped.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized) return null;
+  for (const phrase of V_BULLYING_PHRASES) {
+    if (normalized.includes(phrase)) return 'bullying';
+  }
+  for (const w of normalized.split(' ').filter(Boolean)) {
+    const c2 = w.replace(/(.)\1{2,}/g, '$1$1');
+    const c1 = w.replace(/(.)\1+/g, '$1');
+    if (V_PROFANITY_WORDS.has(w) || V_PROFANITY_WORDS.has(c2) || V_PROFANITY_SINGLE.has(c1)) {
+      return 'profanity';
+    }
+    if (V_COMPACT_BAD.some((root) => w.includes(root) || c2.includes(root))) {
+      return 'profanity';
+    }
+  }
+  const rawTokens = stripped.split(/[^a-z0-9@$!]+/).filter(Boolean);
+  let shortRun = '';
+  for (let i = 0; i <= rawTokens.length; i += 1) {
+    const tok = rawTokens[i] || '';
+    if (tok.length > 0 && tok.length <= 2) {
+      for (let j = 0; j < tok.length; j += 1) shortRun += V_LEET[tok[j]] ?? tok[j];
+    } else {
+      if (shortRun.length >= 3) {
+        const s1 = shortRun.replace(/(.)\1+/g, '$1');
+        if (V_COMPACT_BAD.some((bw) => shortRun.includes(bw) || s1.includes(bw.replace(/(.)\1+/g, '$1')))) {
+          return 'profanity';
+        }
+      }
+      shortRun = '';
+    }
+  }
+  return null;
+}
+
+function moderateVercelChat(rawText: string): { allowed: boolean; cleanText: string; reason?: string } {
+  const cleanText = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!cleanText) return { allowed: false, cleanText: '', reason: 'Pesan masih kosong.' };
+  const issue = detectUnsafeChat(cleanText);
+  if (issue === 'bullying') {
+    return {
+      allowed: false,
+      cleanText,
+      reason: 'Pesan ditahan: Mari jaga adab, budaya saling menghormati, dan hindari perundungan.',
+    };
+  }
+  if (issue === 'profanity') {
+    return {
+      allowed: false,
+      cleanText,
+      reason: 'Pesan ditahan: Mohon gunakan bahasa sopan dan ramah anak demi kenyamanan bersama.',
+    };
+  }
+  return { allowed: true, cleanText };
+}
+
+function sanitizeChatDisplay(rawText: string): string {
+  const t = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!t) return '';
+  return detectUnsafeChat(t) ? '[Pesan disaring demi menjaga adab & kenyamanan anak]' : t;
 }
 
 function timingSafeCompareString(a: string, b: string): boolean {
@@ -973,15 +1069,21 @@ app.post('/api/world/chat', async (req, res) => {
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
     const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
-    const text = String(body.text || '').trim().slice(0, 160);
+    const rawText = String(body.text || '').trim().slice(0, 160);
     const rawChannel = String(body.channel || 'dunia');
     const channel: 'dunia' | 'bursa' | 'area' =
       rawChannel === 'bursa' ? 'bursa' : rawChannel === 'area' ? 'area' : 'dunia';
 
-    if (!personalId || accountSecret.length < 16 || !text) {
+    if (!personalId || accountSecret.length < 16 || !rawText) {
       res.status(400).json({ error: 'Pesan atau sesi tidak valid.' });
       return;
     }
+    const mod = moderateVercelChat(rawText);
+    if (!mod.allowed) {
+      res.status(400).json({ error: mod.reason || 'Mohon gunakan bahasa sopan dan ramah anak.' });
+      return;
+    }
+    const text = mod.cleanText;
     const secretHash = hashSecret(accountSecret);
     if (sessionToken && !verifySignedSessionToken(sessionToken, personalId, secretHash)) {
       res.status(403).json({ error: 'Sesi chat kedaluwarsa. Muat ulang halaman.' });

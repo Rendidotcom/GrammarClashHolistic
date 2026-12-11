@@ -40,6 +40,7 @@ import {
   wrapCoord,
   wrappedDistance,
 } from './src/utils/worldMath.ts';
+import { moderateChatMessage, sanitizeDisplayChatText } from './src/utils/chatModeration.ts';
 
 dotenv.config();
 
@@ -877,6 +878,7 @@ async function startServer() {
     const storedChat = await loadChatHistory();
     chatHistory.push(...storedChat.map((item) => ({
       ...item,
+      text: sanitizeDisplayChatText(item.text),
       channel: item.channel || 'dunia',
     })));
   }
@@ -1487,15 +1489,21 @@ async function startServer() {
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
     const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
-    const text = String(body.text || '').trim().slice(0, 160);
+    const rawText = String(body.text || '').trim().slice(0, 160);
     const rawChannel = String(body.channel || 'dunia');
     const channel: 'dunia' | 'bursa' | 'area' =
       rawChannel === 'bursa' ? 'bursa' : rawChannel === 'area' ? 'area' : 'dunia';
 
-    if (!personalId || accountSecret.length < 16 || !text) {
+    if (!personalId || accountSecret.length < 16 || !rawText) {
       res.status(400).json({ error: 'Pesan atau sesi tidak valid.' });
       return;
     }
+    const mod = moderateChatMessage(rawText);
+    if (!mod.allowed) {
+      res.status(400).json({ error: mod.reason || 'Mohon gunakan bahasa yang sopan dan ramah anak.' });
+      return;
+    }
+    const text = mod.cleanText;
     const secretHash = hashSecret(accountSecret);
     const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
     const registeredHash = accountSecretHashes.get(personalId);
@@ -1933,18 +1941,26 @@ async function startServer() {
       if (type === 'chat:send') {
         if (Date.now() - lastChatAt < 400) return;
         lastChatAt = Date.now();
-        const text = String(msg.text || '').trim().slice(0, 160);
+        const rawText = String(msg.text || '').trim().slice(0, 160);
         const rawChannel = String(msg.channel || 'dunia');
         const channel: 'dunia' | 'bursa' | 'area' =
           rawChannel === 'bursa' ? 'bursa' : rawChannel === 'area' ? 'area' : 'dunia';
-        if (!text) return;
+        if (!rawText) return;
+        const mod = moderateChatMessage(rawText);
+        if (!mod.allowed) {
+          sendEconomyNotice(
+            currentPlayer,
+            mod.reason || 'Mohon gunakan bahasa yang sopan dan ramah anak di obrolan dunia.',
+          );
+          return;
+        }
         const chatMsg: PlazaChatMessage = {
           id: `msg_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
           senderId: currentPlayer.personalId,
           senderName: currentPlayer.playerName,
           senderEra: currentPlayer.era,
           channel,
-          text,
+          text: mod.cleanText,
           timestamp: new Date().toISOString(),
         };
         chatHistory.push(chatMsg);

@@ -1,6 +1,17 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { VignetteShader } from 'three/addons/shaders/VignetteShader.js';
+import {
+  createVisualEffectsSystem,
+  type SkillType,
+  type WeatherMode,
+} from './worldEffects';
 import {
   createBroadleafTree,
   createGrassTexture,
@@ -48,6 +59,7 @@ import {
 } from '../utils/worldMath';
 
 export type { ResourceType } from './worldModels';
+export type { SkillType, WeatherMode } from './worldEffects';
 export type FarmStage = 'empty' | 'planted' | 'watered' | 'ready';
 
 export interface WorldPlayer {
@@ -92,6 +104,8 @@ export interface WorldSceneHandle {
   attackNearest: () => void;
   castFishingNearest: () => void;
   moveToHome: (homePos: { x: number; z: number }) => void;
+  respawnToSafePoint: (savePos: { x: number; z: number }, label?: string) => void;
+  castSkill: (skill: SkillType) => void;
 }
 
 interface WorldSceneProps {
@@ -110,6 +124,8 @@ interface WorldSceneProps {
   armorDefense: number;
   fishingRod: 'pancing_bambu' | 'pancing_logam' | null;
   timeMode: 'auto' | 'day' | 'dusk' | 'night';
+  weatherMode?: WeatherMode;
+  bloomEnabled?: boolean;
   onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
@@ -117,6 +133,9 @@ interface WorldSceneProps {
   onDefeat: (type: WildBeastId) => void;
   onCatchFish: (fishId: StrangeFishId, pondName: string) => void;
   onFishingBlocked: (reason: string) => void;
+  onMeleeHit?: (isCritical: boolean) => void;
+  onGatherSfx?: () => void;
+  onBeastSound?: (beastId: WildBeastId, mood: 'aggro' | 'attack' | 'hurt' | 'defeat') => void;
   onSelectRemotePlayer?: (player: WorldPlayer) => void;
   onHudUpdate?: (snapshot: WorldHudSnapshot) => void;
 }
@@ -143,6 +162,8 @@ interface WildAnimal {
   moveSpeed: number;
   respawnAt: number;
   lastAttackAt: number;
+  isAggro: boolean;
+  lastSoundAt: number;
   homeWX: number;
   homeWZ: number;
   wx: number;
@@ -361,6 +382,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     armorDefense,
     fishingRod,
     timeMode,
+    weatherMode = 'auto',
+    bloomEnabled = true,
     onCollect,
     onMove,
     onFarmPlot,
@@ -368,6 +391,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     onDefeat,
     onCatchFish,
     onFishingBlocked,
+    onMeleeHit,
+    onGatherSfx,
+    onBeastSound,
     onSelectRemotePlayer,
     onHudUpdate,
   },
@@ -392,6 +418,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const armorDefenseRef = useRef(armorDefense);
   const fishingRodRef = useRef(fishingRod);
   const timeModeRef = useRef(timeMode);
+  const weatherModeRef = useRef<WeatherMode>(weatherMode);
+  const bloomEnabledRef = useRef<boolean>(bloomEnabled);
   const onCollectRef = useRef(onCollect);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
@@ -399,6 +427,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const onDefeatRef = useRef(onDefeat);
   const onCatchFishRef = useRef(onCatchFish);
   const onFishingBlockedRef = useRef(onFishingBlocked);
+  const onMeleeHitRef = useRef(onMeleeHit);
+  const onGatherSfxRef = useRef(onGatherSfx);
+  const onBeastSoundRef = useRef(onBeastSound);
   const onSelectRemoteRef = useRef(onSelectRemotePlayer);
   const onHudUpdateRef = useRef(onHudUpdate);
 
@@ -415,6 +446,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { armorDefenseRef.current = armorDefense; }, [armorDefense]);
   useEffect(() => { fishingRodRef.current = fishingRod; }, [fishingRod]);
   useEffect(() => { timeModeRef.current = timeMode; }, [timeMode]);
+  useEffect(() => { weatherModeRef.current = weatherMode; }, [weatherMode]);
+  useEffect(() => { bloomEnabledRef.current = bloomEnabled; }, [bloomEnabled]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
@@ -422,6 +455,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { onDefeatRef.current = onDefeat; }, [onDefeat]);
   useEffect(() => { onCatchFishRef.current = onCatchFish; }, [onCatchFish]);
   useEffect(() => { onFishingBlockedRef.current = onFishingBlocked; }, [onFishingBlocked]);
+  useEffect(() => { onMeleeHitRef.current = onMeleeHit; }, [onMeleeHit]);
+  useEffect(() => { onGatherSfxRef.current = onGatherSfx; }, [onGatherSfx]);
+  useEffect(() => { onBeastSoundRef.current = onBeastSound; }, [onBeastSound]);
   useEffect(() => { onSelectRemoteRef.current = onSelectRemotePlayer; }, [onSelectRemotePlayer]);
   useEffect(() => { onHudUpdateRef.current = onHudUpdate; }, [onHudUpdate]);
 
@@ -430,6 +466,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     attackNearest: () => {},
     castFishingNearest: () => {},
     moveToHome: () => {},
+    respawnToSafePoint: () => {},
+    castSkill: () => {},
   });
 
   useImperativeHandle(ref, () => ({
@@ -437,6 +475,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     attackNearest: () => actionsRef.current.attackNearest(),
     castFishingNearest: () => actionsRef.current.castFishingNearest(),
     moveToHome: (pos) => actionsRef.current.moveToHome(pos),
+    respawnToSafePoint: (pos, label) => actionsRef.current.respawnToSafePoint(pos, label),
+    castSkill: (skill) => actionsRef.current.castSkill(skill),
   }));
 
   useEffect(() => {
@@ -511,6 +551,29 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.35);
     rimLight.position.set(-24, 18, -28);
     scene.add(rimLight);
+
+    // Tahap 2: Sistem Efek Visual Prosedural (Sky Dome, Parallax, Partikel, Skill VFX)
+    const visualEffects = createVisualEffectsSystem(scene);
+
+    // Post-processing GPU (Bloom halus + Vignette + Tone Mapping) — dilewati otomatis di software WebGL
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isSoftwareGl) {
+      try {
+        composer = new EffectComposer(renderer);
+        composer.addPass(new RenderPass(scene, camera));
+        bloomPass = new UnrealBloomPass(new THREE.Vector2(320, 180), 0.24, 0.38, 0.88);
+        composer.addPass(bloomPass);
+        const vignettePass = new ShaderPass(VignetteShader);
+        vignettePass.uniforms['offset'].value = 0.86;
+        vignettePass.uniforms['darkness'].value = 0.98;
+        composer.addPass(vignettePass);
+        composer.addPass(new OutputPass());
+      } catch {
+        composer = null;
+        bloomPass = null;
+      }
+    }
 
     // Sliding Curved-Horizon Planetary Terrain Mesh (seamless wrap-around Earth!)
     const grassTexture = createGrassTexture();
@@ -613,26 +676,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       y: 0,
       until: 0,
     };
-
-    // Dusk / Night Fireflies drifting around village & ponds
-    const FIREFLY_COUNT = 26;
-    const fireflyBase = Array.from({ length: FIREFLY_COUNT }, (_, idx) => ({
-      angle: idx * 2.1,
-      radius: 4 + (idx % 7) * 3.1,
-      speed: 0.45 + (idx % 4) * 0.16,
-      phase: idx * 0.7,
-    }));
-    const fireflyPositions = new Float32Array(FIREFLY_COUNT * 3);
-    const fireflyGeo = new THREE.BufferGeometry();
-    fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
-    const fireflyMat = new THREE.PointsMaterial({
-      color: 0xd9f99d,
-      size: 0.24,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const fireflyPoints = new THREE.Points(fireflyGeo, fireflyMat);
-    scene.add(fireflyPoints);
 
     // Dynamic Ecosystem Containers (scaled automatically per 10 players!)
     const floraGroup = new THREE.Group();
@@ -896,6 +939,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           moveSpeed: species.moveSpeed,
           respawnAt: 0,
           lastAttackAt: 0,
+          isAggro: false,
+          lastSoundAt: -10,
           homeWX: spawn.wx,
           homeWZ: spawn.wz,
           wx: spawn.wx,
@@ -1283,6 +1328,79 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         onMoveRef.current(playerWX, playerWZ);
         spawnPopup(playerWX, playerWZ, 'Pulang ke Rumah', '#25e0a1');
       },
+      respawnToSafePoint: (savePos, label) => {
+        const wSize = worldSizeRef.current;
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        pendingPond = null;
+        isClickMoving = false;
+        moveRing.visible = false;
+        for (const beast of animals) {
+          beast.isAggro = false;
+          beast.lastAttackAt = clock.elapsedTime;
+        }
+        const isOrigin = savePos.x === 0 && savePos.z === 0;
+        playerWX = wrapCoord(savePos.x, wSize);
+        playerWZ = wrapCoord(isOrigin ? 0 : savePos.z + 3.2, wSize);
+        onMoveRef.current(playerWX, playerWZ);
+        spawnPopup(playerWX, playerWZ, label || 'Pulih di Titik Aman', '#34d399');
+      },
+      castSkill: (skill) => {
+        const wSize = worldSizeRef.current;
+        swingTimer = 0.35;
+        let targetWX = playerWX;
+        let targetWZ = playerWZ;
+        let targetBeast: WildAnimal | null = null;
+        if (skill !== 'heal') {
+          let bestDist = 9.5;
+          for (const animal of animals) {
+            if (animal.health <= 0) continue;
+            const d = wrappedDistance(animal.wx, animal.wz, playerWX, playerWZ, wSize);
+            if (d < bestDist) {
+              bestDist = d;
+              targetBeast = animal;
+            }
+          }
+          if (targetBeast) {
+            targetWX = targetBeast.wx;
+            targetWZ = targetBeast.wz;
+            const faceX = wrapDelta(targetWX, playerWX, wSize);
+            const faceZ = wrapDelta(targetWZ, playerWZ, wSize);
+            playerGroup.rotation.y = Math.atan2(faceX, faceZ);
+          } else {
+            const forwardAngle = playerGroup.rotation.y;
+            targetWX = wrapCoord(playerWX + Math.sin(forwardAngle) * 3.2, wSize);
+            targetWZ = wrapCoord(playerWZ + Math.cos(forwardAngle) * 3.2, wSize);
+          }
+        }
+        const gy = groundHeightAt(targetWX, targetWZ, wSize);
+        visualEffects.castSkill(skill, targetWX, targetWZ, gy);
+
+        if (skill === 'heal') {
+          spawnPopup(playerWX, playerWZ, '+ Pemulihan Alam', '#34d399');
+        } else if (targetBeast) {
+          const skillDmg = Math.round(weaponDamageRef.current * (skill === 'lightning' ? 1.45 : skill === 'fire' ? 1.3 : 1.15) + 8);
+          targetBeast.health -= skillDmg;
+          const color = skill === 'fire' ? '#fb923c' : skill === 'ice' ? '#38bdf8' : '#c084fc';
+          spawnPopup(targetBeast.wx, targetBeast.wz, `-${skillDmg} (${skill.toUpperCase()})`, color);
+          onMeleeHitRef.current?.(skill === 'lightning');
+          if (targetBeast.health <= 0) {
+            targetBeast.group.visible = false;
+            targetBeast.respawnAt = clock.elapsedTime + 22;
+            targetBeast.isAggro = false;
+            spawnPopup(targetBeast.wx, targetBeast.wz, 'Buruan Didapat!', '#fbbf24');
+            onBeastSoundRef.current?.(targetBeast.type, 'defeat');
+            onDefeatRef.current(targetBeast.type);
+          } else {
+            onBeastSoundRef.current?.(targetBeast.type, 'hurt');
+          }
+        } else {
+          const label = skill === 'fire' ? 'Bola Api!' : skill === 'ice' ? 'Embun Beku!' : 'Halilintar!';
+          const color = skill === 'fire' ? '#fb923c' : skill === 'ice' ? '#38bdf8' : '#c084fc';
+          spawnPopup(targetWX, targetWZ, label, color);
+        }
+      },
     };
 
     const resize = () => {
@@ -1291,6 +1409,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
       renderer.setSize(width, height, false);
+      if (composer && bloomPass) {
+        composer.setSize(width, height);
+        bloomPass.resolution.set(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)));
+      }
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(mount);
@@ -1406,39 +1528,12 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         playerKey = nextKey;
       }
 
-      // Lighting
+      // Dynamic Lighting & Atmosphere Mode
       const mode = timeModeRef.current;
       const inDarkness = eraRef.current === 'kegelapan' && !hasFireRef.current && mode === 'auto';
       const isNight = inDarkness || mode === 'night';
       const isDusk = mode === 'dusk';
-
-      if (isNight) {
-        _colorA.setHex(0x0b1218);
-        hemisphere.color.setHex(0x3a526a);
-        hemisphere.groundColor.setHex(0x132018);
-        hemisphere.intensity = ap.torchLit ? 0.62 : 0.45;
-        sun.color.setHex(0x8bb4e6);
-        sun.intensity = 0.36;
-        (scene.fog as THREE.FogExp2).density = ap.torchLit ? 0.022 : 0.028;
-      } else if (isDusk) {
-        _colorA.setHex(0x3b2c35);
-        hemisphere.color.setHex(0xfdba74);
-        hemisphere.groundColor.setHex(0x1f2d22);
-        hemisphere.intensity = 0.65;
-        sun.color.setHex(0xfb923c);
-        sun.intensity = 1.1;
-        (scene.fog as THREE.FogExp2).density = 0.015;
-      } else {
-        _colorA.setHex(0x8bc3df);
-        hemisphere.color.setHex(0xbae6fd);
-        hemisphere.groundColor.setHex(0x2f4d2d);
-        hemisphere.intensity = 0.85;
-        sun.color.setHex(0xfff4dc);
-        sun.intensity = 1.65;
-        (scene.fog as THREE.FogExp2).density = 0.0085;
-      }
-      scene.background = _colorA.clone();
-      scene.fog?.color.copy(_colorA);
+      const resolvedTimePhase = isNight ? 'night' : isDusk ? 'dusk' : 'day';
 
       // Camera rotation via Q/E
       if (keys.KeyQ) cameraYaw += delta * 1.8;
@@ -1498,6 +1593,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             pendingNode.group.visible = false;
             swingTimer = 0.35;
             spawnPopup(pendingNode.wx, pendingNode.wz, `+ ${RESOURCE_NAMES[pendingNode.type]}`, '#34d399');
+            onGatherSfxRef.current?.();
             onCollectRef.current(pendingNode.type, { x: pendingNode.wx, z: pendingNode.wz });
             pendingNode = null;
           }
@@ -1538,15 +1634,21 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
           if (pendingAnimal && pendingAnimal.health > 0) {
             swingTimer = 0.35;
-            const dmg = weaponDamageRef.current;
+            const baseDmg = weaponDamageRef.current;
+            const isCrit = Math.random() < 0.22;
+            const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
             pendingAnimal.health -= dmg;
-            spawnPopup(pendingAnimal.wx, pendingAnimal.wz, `-${dmg}`, '#f87171');
+            spawnPopup(pendingAnimal.wx, pendingAnimal.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+            onMeleeHitRef.current?.(isCrit);
             if (pendingAnimal.health <= 0) {
               pendingAnimal.group.visible = false;
               pendingAnimal.respawnAt = elapsed + 22;
+              pendingAnimal.isAggro = false;
               spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Buruan Didapat!', '#fbbf24');
+              onBeastSoundRef.current?.(pendingAnimal.type, 'defeat');
               onDefeatRef.current(pendingAnimal.type);
             } else {
+              onBeastSoundRef.current?.(pendingAnimal.type, 'hurt');
               const pushX = wrapDelta(pendingAnimal.wx, playerWX, wSize);
               const pushZ = wrapDelta(pendingAnimal.wz, playerWZ, wSize);
               const pLen = Math.max(0.01, Math.hypot(pushX, pushZ));
@@ -1687,22 +1789,34 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         fishingBobber.visible = false;
       }
 
-      // Dusk/Night Fireflies drifting gracefully around the peaceful center
-      fireflyPoints.visible = isNight || isDusk;
-      if (fireflyPoints.visible) {
-        for (let i = 0; i < FIREFLY_COUNT; i += 1) {
-          const ff = fireflyBase[i];
-          const wx = Math.cos(ff.angle + elapsed * ff.speed * 0.12) * ff.radius;
-          const wz = Math.sin(ff.angle + elapsed * ff.speed * 0.12) * ff.radius;
-          const rx = wrapDelta(wx, playerWX, wSize);
-          const rz = wrapDelta(wz, playerWZ, wSize);
-          const baseY = groundHeightAt(wx, wz, wSize) - earthCurvatureDrop(rx, rz, wSize);
-          fireflyPositions[i * 3] = rx;
-          fireflyPositions[i * 3 + 1] = baseY + 1.1 + Math.sin(elapsed * 2.4 + ff.phase) * 0.45;
-          fireflyPositions[i * 3 + 2] = rz;
-        }
-        (fireflyGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-      }
+      // Tahap 2: Update Sky Dome, Parallax Horizon, Palet Area, Partikel (Kelopak, Kunang-kunang, Debu Cahaya, Salju, Hujan) & Skill VFX
+      const curBiomeName = detectBiome(playerWX, playerWZ, wSize);
+      const nearMineOrCave = resourceNodes.some(
+        (n) =>
+          !n.collected &&
+          (n.type === 'kuarsa' || n.type === 'bijih_emas' || n.type === 'batu_bara') &&
+          wrappedDistance(n.wx, n.wz, playerWX, playerWZ, wSize) < 12,
+      );
+      visualEffects.update({
+        delta,
+        elapsed,
+        playerWX,
+        playerWZ,
+        playerGroundY,
+        biomeName: curBiomeName,
+        timePhase: resolvedTimePhase,
+        weatherMode: weatherModeRef.current,
+        torchLit: Boolean(ap.torchLit),
+        nearMineOrCave,
+        worldSize: wSize,
+        hemisphere,
+        sun,
+        rimLight,
+        scene,
+        groundHeightAt,
+        wrapDelta,
+        earthCurvatureDrop,
+      });
 
       // Position trees & wildflowers relative to player with curvature drop
       for (const t of trees) {
@@ -1868,6 +1982,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const distFromHome = wrappedDistance(animal.wx, animal.wz, animal.homeWX, animal.homeWZ, wSize);
 
         if (!playerSafe && dPlayer < 8.5 && distFromHome < 18) {
+          if (!animal.isAggro) {
+            animal.isAggro = true;
+            if (elapsed - animal.lastSoundAt > 5.5) {
+              animal.lastSoundAt = elapsed;
+              onBeastSoundRef.current?.(animal.type, 'aggro');
+            }
+          }
           if (dPlayer > 1.55) {
             const speed = delta * animal.moveSpeed;
             const candX = wrapCoord(animal.wx + (dxPlayer / dPlayer) * speed, wSize);
@@ -1885,9 +2006,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             animal.lastAttackAt = elapsed;
             const dmg = Math.max(4, Math.round(animal.attackDamage - armorDefenseRef.current * 0.25));
             spawnPopup(playerWX, playerWZ, `-${dmg} HP`, '#ef4444');
+            onBeastSoundRef.current?.(animal.type, 'attack');
             onDamageRef.current(dmg);
           }
         } else {
+          if (playerSafe || dPlayer > 11.5) animal.isAggro = false;
           const dxHome = wrapDelta(animal.homeWX, animal.wx, wSize);
           const dzHome = wrapDelta(animal.homeWZ, animal.wz, wSize);
           const dHome = Math.hypot(dxHome, dzHome);
@@ -2017,7 +2140,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       camera.position.lerp(_vec3B, dampAlpha);
       camera.lookAt(0, playerGroundY + 1.35, 0);
 
-      renderer.render(scene, camera);
+      if (composer && bloomEnabledRef.current) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // Update projected HTML tags & HUD snapshot at ~12fps
       if (nowMs - lastOverlayPush > 85) {
@@ -2178,6 +2305,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       renderer.domElement.removeEventListener('contextmenu', handleContextMenu);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+      visualEffects.dispose();
+      composer?.dispose();
       renderer.dispose();
       scene.traverse((object) => {
         if (object instanceof THREE.Mesh) {

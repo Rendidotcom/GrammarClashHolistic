@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  CloudRain,
   Coins,
   Compass,
   Eye,
@@ -16,6 +17,7 @@ import {
   Heart,
   Home,
   KeyRound,
+  Lock,
   LogOut,
   Map,
   Maximize2,
@@ -28,6 +30,8 @@ import {
   Rocket,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
+  Snowflake,
   Sparkles,
   Store,
   Sun,
@@ -43,14 +47,17 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AudioMixerPanel } from './AudioMixerPanel';
 import {
   ARMORS,
   CRAFTING_RECIPES,
   DISCOVERY_EXPERIMENTS,
+  ELEMENTAL_SKILLS,
   ERA_COLORS,
   ERA_LABELS,
   ERA_ORDER,
   ERA_TITLES,
+  evaluateSkillAvailability,
   FISH_SPECIES,
   getBestFishingRod,
   getPlayerEra,
@@ -63,6 +70,7 @@ import {
   WEAPONS,
   WILD_BEAST_SPECIES,
   type CraftingRecipe,
+  type ElementalSkillId,
   type PlayerProfile,
   type StrangeFishId,
   type Technology,
@@ -71,6 +79,8 @@ import {
 import {
   WorldScene,
   type ResourceType,
+  type SkillType,
+  type WeatherMode,
   type WorldHudSnapshot,
   type WorldPlayer,
   type WorldSceneHandle,
@@ -81,6 +91,7 @@ import { serverApiUrl } from '../services/serverApi';
 import { RESOURCE_NAMES } from './worldModels';
 import {
   isInRiver,
+  resolveRespawnSavePoint,
   riverCenterZ,
   wrapCoord,
   wrapDelta,
@@ -720,6 +731,14 @@ export function TechOnlineGame() {
   const [chatChannel, setChatChannel] = useState<ChatChannel>('dunia');
   const [chatInput, setChatInput] = useState('');
   const [timeMode, setTimeMode] = useState<'auto' | 'day' | 'dusk' | 'night'>('auto');
+  const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
+  const [bloomEnabled, setBloomEnabled] = useState(true);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
+  const [combatState, setCombatState] = useState<{ active: boolean; boss: boolean }>({
+    active: false,
+    boss: false,
+  });
+  const combatResetTimerRef = useRef<number | null>(null);
   const [selectedRemote, setSelectedRemote] = useState<WorldPlayer | null>(null);
   const [worldHud, setWorldHud] = useState<WorldHudSnapshot>({
     playerX: 0,
@@ -807,6 +826,58 @@ export function TechOnlineGame() {
     visualProfile,
   );
   const audio = useGameAudio();
+
+  const markCombatActivity = (isBoss = false) => {
+    setCombatState((prev) => ({ active: true, boss: prev.boss || isBoss }));
+    if (combatResetTimerRef.current) window.clearTimeout(combatResetTimerRef.current);
+    combatResetTimerRef.current = window.setTimeout(() => {
+      setCombatState({ active: false, boss: false });
+    }, 8500);
+  };
+
+  useEffect(() => {
+    const hour = new Date().getHours();
+    const resolvedTime: 'day' | 'dusk' | 'night' =
+      timeMode === 'auto'
+        ? hour >= 19 || hour < 5
+          ? 'night'
+          : hour >= 17 || hour === 5
+            ? 'dusk'
+            : 'day'
+        : timeMode;
+    const distToVillageFire = Math.hypot(worldHud.playerX - 0, worldHud.playerZ - -4.4);
+    const nearMine =
+      worldHud.nearestLabel?.toLowerCase().includes('emas') ||
+      worldHud.nearestLabel?.toLowerCase().includes('batu bara') ||
+      worldHud.nearestLabel?.toLowerCase().includes('kuarsa');
+
+    audio.updateWorldContext({
+      inLoginScreen: !profile,
+      inCombat: Boolean(profile && (combatState.active || worldHud.zoneSafety === 'danger')),
+      isBossCombat: Boolean(profile && combatState.boss),
+      activeTab,
+      zoneSafety: worldHud.zoneSafety,
+      timeOfDay: resolvedTime,
+      playerX: worldHud.playerX,
+      playerZ: worldHud.playerZ,
+      nearestPondDist: worldHud.nearestPondDist,
+      torchLit: Boolean(profile?.torchLit),
+      nearCampfire: distToVillageFire <= 9,
+      nearCaveOrMine: Boolean(nearMine),
+    });
+  }, [
+    profile,
+    activeTab,
+    timeMode,
+    combatState.active,
+    combatState.boss,
+    worldHud.zoneSafety,
+    worldHud.playerX,
+    worldHud.playerZ,
+    worldHud.nearestPondDist,
+    worldHud.nearestLabel,
+    audio.updateWorldContext,
+  ]);
 
   const savedProfilesList = useMemo(
     () =>
@@ -1250,26 +1321,53 @@ export function TechOnlineGame() {
     setToast('Panen berhasil: +4 Gabah Padi, +1 Bibit, dan +55 XP!');
   };
 
+  const isRespawningRef = useRef(false);
   const takeDamage = (damage: number) => {
-    audio.playCombatSound();
+    if (isRespawningRef.current) return;
+    markCombatActivity(damage >= 18 || worldHud.zoneSafety === 'danger');
+    audio.playCombatSound(damage >= 24);
     updateProfile((current) => {
       const nextHealth = Math.max(0, current.health - damage);
-      if (nextHealth === 0) {
+      if (nextHealth === 0 && !isRespawningRef.current) {
+        isRespawningRef.current = true;
+        const savePoint = resolveRespawnSavePoint(current.homeTier, current.homePos);
         window.setTimeout(() => {
-          setProfile((latest) => (latest ? { ...latest, health: latest.maxHealth, stamina: latest.maxStamina } : latest));
-          setToast('Kamu pingsan dan pulih kembali di titik aman.');
-        }, 700);
+          setProfile((latest) =>
+            latest
+              ? {
+                  ...latest,
+                  health: latest.maxHealth,
+                  stamina: latest.maxStamina,
+                }
+              : latest,
+          );
+          worldRef.current?.respawnToSafePoint(
+            { x: savePoint.x, z: savePoint.z },
+            savePoint.isHome ? 'Kembali ke Rumah (Save Point)' : 'Kembali ke Desa Damai (0,0)',
+          );
+          setCombatState({ active: false, boss: false });
+          audio.playSfx('heal');
+          setToast(
+            `HP habis! Kamu dibawa kembali ke ${savePoint.label} (${Math.round(savePoint.x)}, ${Math.round(savePoint.z)}) dalam kondisi pulih.`,
+          );
+          isRespawningRef.current = false;
+        }, 650);
       }
       return { ...current, health: nextHealth };
     });
   };
 
   const defeatWildAnimal = (type: WildBeastId) => {
-    audio.playCombatSound();
+    const isBossBeast = type === 'macan_kabut' || type === 'beruang_cadas';
+    markCombatActivity(isBossBeast);
+    audio.playSfx(isBossBeast ? 'critical' : 'hit');
     const spec = WILD_BEAST_SPECIES.find((b) => b.id === type) || WILD_BEAST_SPECIES[0];
     let firstCatch = false;
     updateProfile((current) => {
       const nextXp = current.xp + spec.xp;
+      const prevLevel = current.level;
+      const nextLevel = levelFromXp(nextXp);
+      if (nextLevel > prevLevel) audio.playSfx('level_up');
       const inv = { ...current.inventory };
       for (const [dropId, qty] of Object.entries(spec.drops)) {
         inv[dropId] = (inv[dropId] || 0) + qty;
@@ -1279,7 +1377,7 @@ export function TechOnlineGame() {
       return {
         ...current,
         xp: nextXp,
-        level: levelFromXp(nextXp),
+        level: nextLevel,
         inventory: inv,
         discoveredBeasts: firstCatch ? [...prevBeasts, spec.id] : prevBeasts,
         completedDiscoveries: current.completedDiscoveries + (firstCatch ? 1 : 0),
@@ -1294,16 +1392,19 @@ export function TechOnlineGame() {
   };
 
   const catchStrangeFish = (fishId: StrangeFishId, pondName: string) => {
+    audio.playSfx('fish_catch');
     const spec = FISH_SPECIES.find((f) => f.id === fishId) || FISH_SPECIES[0];
     let isNewDiscovery = false;
     updateProfile((current) => {
       const nextXp = current.xp + spec.xp;
+      const nextLevel = levelFromXp(nextXp);
+      if (nextLevel > current.level) audio.playSfx('level_up');
       const prevFish = current.discoveredFish || [];
       isNewDiscovery = !prevFish.includes(spec.id);
       return {
         ...current,
         xp: nextXp,
-        level: levelFromXp(nextXp),
+        level: nextLevel,
         stamina: Math.max(5, current.stamina - 3),
         inventory: {
           ...current.inventory,
@@ -1372,6 +1473,7 @@ export function TechOnlineGame() {
         torchLit: recipe.outputId === 'obor' ? true : current.torchLit,
       };
     });
+    audio.playSfx('craft');
     setToast(`${recipe.outputAmount}x ${recipe.outputName} berhasil ditempa!`);
   };
 
@@ -1633,7 +1735,7 @@ export function TechOnlineGame() {
         level: levelFromXp(nextXp),
       };
     });
-    setToast(`${bp.name} berdiri di (${nextPos.x}, ${nextPos.z}) dan terlihat oleh seluruh perintis!`);
+    setToast(`${bp.name} berdiri di (${nextPos.x}, ${nextPos.z}) sebagai Save Point barumu dan terlihat oleh seluruh perintis!`);
   };
 
   const relocateHomeToCurrentPos = () => {
@@ -1659,7 +1761,7 @@ export function TechOnlineGame() {
       ...current,
       homePos: { x: cx, z: cz },
     }));
-    setToast(`Rumah dipindahkan ke koordinat baru (${cx}, ${cz})!`);
+    setToast(`Rumah & Save Point dipindahkan ke koordinat baru (${cx}, ${cz})!`);
   };
 
   const craftOrToggleVehicle = (v: (typeof VEHICLE_BLUEPRINTS)[number]) => {
@@ -1756,6 +1858,7 @@ export function TechOnlineGame() {
       setToast('Menyantap Daging Panggang (+45 HP, +30 Stamina).');
       return;
     }
+    audio.playSfx('heal');
     updateProfile((current) => ({
       ...current,
       health: Math.min(current.maxHealth, current.health + 20),
@@ -1783,6 +1886,73 @@ export function TechOnlineGame() {
       ...current,
       activeVehicle: current.activeVehicle ? null : current.ownedVehicles[current.ownedVehicles.length - 1],
     }));
+  };
+
+  const lastSkillCastAtRef = useRef(0);
+  const castElementalSkill = (skill: SkillType) => {
+    if (!profile) return;
+    const check = evaluateSkillAvailability(skill, profile);
+    if (!check.ready || !check.matchedMaterial) {
+      audio.playSfx('ui_click');
+      setToast(check.lockReason || 'Jurus survival belum memenuhi syarat.');
+      return;
+    }
+
+    const now = performance.now();
+    if (now - lastSkillCastAtRef.current < 650) return;
+    lastSkillCastAtRef.current = now;
+
+    const consumed = check.matchedMaterial;
+    const staminaCost = check.spec.staminaCost;
+    const healGain = skill === 'heal' ? consumed.healAmount || 28 : 0;
+
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      inv[consumed.itemId] = (inv[consumed.itemId] || 0) - consumed.qty;
+      if (inv[consumed.itemId] <= 0) delete inv[consumed.itemId];
+      return {
+        ...current,
+        inventory: inv,
+        stamina: Math.max(0, current.stamina - staminaCost),
+        health:
+          skill === 'heal'
+            ? Math.min(current.maxHealth, current.health + healGain)
+            : current.health,
+      };
+    });
+
+    worldRef.current?.castSkill(skill);
+    if (skill === 'fire') {
+      audio.playSfx('spell_fire');
+      if (worldHud.zoneSafety === 'danger') markCombatActivity(false);
+      setToast(`Bola Api (-${consumed.qty}x ${itemLabel(consumed.itemId)}, -${staminaCost} STM)`);
+    } else if (skill === 'ice') {
+      audio.playSfx('spell_ice');
+      if (worldHud.zoneSafety === 'danger') markCombatActivity(false);
+      setToast(`Embun Beku (-${consumed.qty}x ${itemLabel(consumed.itemId)}, -${staminaCost} STM)`);
+    } else if (skill === 'lightning') {
+      audio.playSfx('spell_lightning');
+      if (worldHud.zoneSafety === 'danger') markCombatActivity(false);
+      setToast(`Halilintar (-${consumed.qty}x ${itemLabel(consumed.itemId)}, -${staminaCost} STM)`);
+    } else {
+      audio.playSfx('heal');
+      setToast(`Pemulihan Survival (+${healGain} HP, pakai ${consumed.qty}x ${itemLabel(consumed.itemId)})`);
+    }
+  };
+
+  const WEATHER_SEQUENCE: WeatherMode[] = ['auto', 'petals', 'rain', 'snow', 'clear'];
+  const WEATHER_LABELS: Record<WeatherMode, string> = {
+    auto: 'Cuaca Auto',
+    petals: 'Kelopak',
+    rain: 'Hujan',
+    snow: 'Salju',
+    clear: 'Cerah',
+  };
+  const cycleWeatherMode = () => {
+    setWeatherMode((prev) => {
+      const idx = WEATHER_SEQUENCE.indexOf(prev);
+      return WEATHER_SEQUENCE[(idx + 1) % WEATHER_SEQUENCE.length];
+    });
   };
 
   const inventoryKeys = profile ? Object.keys(profile.inventory).filter((k) => (profile.inventory[k] || 0) > 0) : [];
@@ -1818,13 +1988,21 @@ export function TechOnlineGame() {
         }
       } else if (e.key === '7') {
         worldRef.current?.castFishingNearest();
+      } else if (e.key === 'z' || e.key === 'Z') {
+        castElementalSkill('fire');
+      } else if (e.key === 'x' || e.key === 'X') {
+        castElementalSkill('ice');
+      } else if (e.key === 'c' || e.key === 'C') {
+        castElementalSkill('lightning');
+      } else if (e.key === 'v' || e.key === 'V') {
+        castElementalSkill('heal');
       } else if (e.key === 'h' || e.key === 'H') {
         setHudHidden((h) => !h);
       }
     };
     window.addEventListener('keydown', onHotkey);
     return () => window.removeEventListener('keydown', onHotkey);
-  }, [profile, activeTab, activeQuizTech]);
+  }, [profile, activeTab, activeQuizTech, worldHud.zoneSafety]);
 
   if (!profile) {
     return (
@@ -1897,7 +2075,7 @@ export function TechOnlineGame() {
           ))}
         </nav>
 
-        <div className="mmo-header-actions">
+        <div className="mmo-header-actions" style={{ position: 'relative' }}>
           <div className="header-stat-readout" title="Koin perdagangan antar-pemain">
             <Coins size={15} />
             <span className="tabular-nums">{formatCoins(profile.coins)}</span>
@@ -1906,10 +2084,19 @@ export function TechOnlineGame() {
             type="button"
             className="header-icon-btn"
             onClick={() => audio.setMusicEnabled((e) => !e)}
-            aria-label={audio.musicEnabled ? 'Matikan musik' : 'Nyalakan musik'}
-            title={audio.musicEnabled ? 'Musik aktif' : 'Musik nonaktif'}
+            aria-label={audio.musicEnabled ? 'Bisukan musik dan suara' : 'Nyalakan musik dan suara'}
+            title={audio.musicEnabled ? `Musik: ${audio.currentTrack.title}` : 'Musik dibisukan'}
           >
             {audio.musicEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
+          <button
+            type="button"
+            className={audioMixerOpen ? 'header-icon-btn active-mixer' : 'header-icon-btn'}
+            onClick={() => setAudioMixerOpen((o) => !o)}
+            aria-label="Buka mixer musik & volume"
+            title="Mixer BGM, SFX & Suara Alam"
+          >
+            <SlidersHorizontal size={15} />
           </button>
           <button
             type="button"
@@ -1923,6 +2110,19 @@ export function TechOnlineGame() {
             <span>{profile.name}</span>
             <LogOut size={14} />
           </button>
+
+          <AudioMixerPanel
+            open={audioMixerOpen}
+            onClose={() => setAudioMixerOpen(false)}
+            volumes={audio.volumes}
+            onSetMuted={audio.setMuted}
+            onSetVolume={audio.setChannelVolume}
+            currentTrack={audio.currentTrack}
+            manualTrack={audio.manualTrack}
+            combatIntensity={audio.combatIntensity}
+            tracks={audio.tracks}
+            onSelectTrack={audio.selectTrack}
+          />
         </div>
       </header>
 
@@ -1954,6 +2154,8 @@ export function TechOnlineGame() {
             armorDefense={activeArmor.defense}
             fishingRod={activeFishingRod}
             timeMode={timeMode}
+            weatherMode={weatherMode}
+            bloomEnabled={bloomEnabled}
             onCollect={collectResource}
             onMove={social.sendMove}
             onFarmPlot={interactWithFarmPlot}
@@ -1961,6 +2163,9 @@ export function TechOnlineGame() {
             onDefeat={defeatWildAnimal}
             onCatchFish={catchStrangeFish}
             onFishingBlocked={(reason) => setToast(reason)}
+            onMeleeHit={(isCrit) => audio.playCombatSound(isCrit)}
+            onGatherSfx={() => audio.playSfx('gather')}
+            onBeastSound={(beastId, mood) => audio.playAnimalSfx(beastId, mood)}
             onSelectRemotePlayer={(p) => setSelectedRemote(p)}
             onHudUpdate={setWorldHud}
           />
@@ -2195,6 +2400,32 @@ export function TechOnlineGame() {
                       <Moon size={13} />
                     </button>
                   </div>
+
+                  <div className="weather-bloom-bar" role="group" aria-label="Cuaca dan Efek Visual">
+                    <button
+                      type="button"
+                      className={weatherMode !== 'auto' ? 'active' : ''}
+                      onClick={cycleWeatherMode}
+                      title="Ganti partikel cuaca dunia (Auto / Kelopak / Hujan / Salju / Cerah)"
+                    >
+                      {weatherMode === 'rain' ? (
+                        <CloudRain size={12} />
+                      ) : weatherMode === 'snow' ? (
+                        <Snowflake size={12} />
+                      ) : (
+                        <Sparkles size={12} />
+                      )}
+                      <span>{WEATHER_LABELS[weatherMode]}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={bloomEnabled ? 'active' : ''}
+                      onClick={() => setBloomEnabled((b) => !b)}
+                      title="Aktifkan/nonaktifkan efek cahaya Bloom & Vignette"
+                    >
+                      <span>{bloomEnabled ? 'Bloom On' : 'Ringan'}</span>
+                    </button>
+                  </div>
                 </>
               )}
             </div>
@@ -2295,7 +2526,7 @@ export function TechOnlineGame() {
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       maxLength={160}
-                      placeholder={`Pesan ke kanal ${chatChannel}...`}
+                      placeholder={`Sapa sopan & beradab di kanal ${chatChannel}...`}
                     />
                     <button type="submit" aria-label="Kirim pesan">
                       <Send size={14} />
@@ -2430,7 +2661,42 @@ export function TechOnlineGame() {
             </div>
 
             {!hudHidden && (
-              <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
+              <>
+                <div className="skill-strip" role="toolbar" aria-label="Jurus Elemen & Pemulihan Survival">
+                  {(['fire', 'ice', 'lightning', 'heal'] as ElementalSkillId[]).map((skillId) => {
+                    const availability = evaluateSkillAvailability(skillId, profile);
+                    const spec = ELEMENTAL_SKILLS[skillId];
+                    const IconComp =
+                      skillId === 'fire'
+                        ? Flame
+                        : skillId === 'ice'
+                          ? Snowflake
+                          : skillId === 'lightning'
+                            ? Zap
+                            : Sparkles;
+                    const tooltip = availability.ready && availability.matchedMaterial
+                      ? `${spec.name} (${spec.hotkey}) · Pakai ${availability.matchedMaterial.qty}x ${itemLabel(availability.matchedMaterial.itemId)} & ${spec.staminaCost} STM`
+                      : `${spec.name} (${spec.hotkey}) · ${availability.lockReason || spec.scienceNote}`;
+                    return (
+                      <button
+                        key={skillId}
+                        type="button"
+                        className={`skill-${skillId} ${!availability.ready ? 'locked' : ''}`}
+                        onClick={() => castElementalSkill(skillId)}
+                        title={tooltip}
+                      >
+                        {!availability.unlocked ? (
+                          <Lock size={12} className="skill-lock-icon" />
+                        ) : (
+                          <IconComp size={13} />
+                        )}
+                        <span>{spec.shortLabel}</span>
+                        <kbd>{spec.hotkey}</kbd>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
                 <button type="button" onClick={() => worldRef.current?.gatherNearest()} title="Kumpulkan sumber daya terdekat (Spasi)">
                   <Pickaxe size={17} />
                   <span>Kumpul</span>
@@ -2486,6 +2752,7 @@ export function TechOnlineGame() {
                   <kbd>7</kbd>
                 </button>
               </div>
+              </>
             )}
           </div>
         </main>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorldPlayer } from '../components/WorldScene';
 import { serverApiUrl, serverWsUrl } from '../services/serverApi';
+import { moderateChatMessage, sanitizeDisplayChatText } from '../utils/chatModeration';
 import { computeWorldMetrics, type WorldMetrics } from '../utils/worldMath';
 
 export type ChatChannel = 'dunia' | 'bursa' | 'area';
@@ -181,7 +182,14 @@ export function useWorldSocial(
         setHttpConnected(true);
         setConnectionMode((prev) => (prev === 'ws' ? 'ws' : 'http'));
         if (Array.isArray(data.players)) setPlayers(data.players);
-        if (Array.isArray(data.chatHistory)) setMessages(data.chatHistory);
+        if (Array.isArray(data.chatHistory)) {
+          setMessages(
+            data.chatHistory.map((m) => ({
+              ...m,
+              text: sanitizeDisplayChatText(m.text),
+            })),
+          );
+        }
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (data.economy) setEconomyUpdate(data.economy);
         if (data.worldMetrics) setWorldMetrics(data.worldMetrics);
@@ -254,7 +262,8 @@ export function useWorldSocial(
         if (message.type === 'pong') return;
         if (message.type === 'lobby:state') {
           setPlayers((message.players || []) as WorldPlayer[]);
-          setMessages((message.chatHistory || []) as ChatMessage[]);
+          const rawHist = (message.chatHistory || []) as ChatMessage[];
+          setMessages(rawHist.map((m) => ({ ...m, text: sanitizeDisplayChatText(m.text) })));
           if (Array.isArray(message.marketListings)) {
             setMarketListings(message.marketListings as MarketListing[]);
           }
@@ -264,7 +273,8 @@ export function useWorldSocial(
         } else if (message.type === 'market:state') {
           setMarketListings((message.listings || []) as MarketListing[]);
         } else if (message.type === 'chat:message') {
-          const incoming = message.message as ChatMessage;
+          const incomingRaw = message.message as ChatMessage;
+          const incoming = { ...incomingRaw, text: sanitizeDisplayChatText(incomingRaw.text) };
           setMessages((current) => {
             if (current.some((item) => item.id === incoming.id)) return current;
             return [...current.slice(-59), incoming];
@@ -388,8 +398,11 @@ export function useWorldSocial(
 
   const sendChat = useCallback(
     async (text: string, channel: ChatChannel = 'dunia'): Promise<{ ok: boolean; error?: string }> => {
-      const trimmed = text.trim();
-      if (!trimmed) return { ok: false, error: 'Pesan masih kosong.' };
+      const mod = moderateChatMessage(text);
+      if (!mod.allowed) {
+        return { ok: false, error: mod.reason || 'Pesan tidak sesuai ketentuan adab obrolan.' };
+      }
+      const trimmed = mod.cleanText;
       if (conflictRef.current) {
         return {
           ok: false,

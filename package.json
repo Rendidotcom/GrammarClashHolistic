@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "verify": "npm run lint && npm run build && tsx scripts/verify-foundation.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
