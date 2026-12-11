@@ -1,51 +1,118 @@
-import crypto from 'crypto';
-import dotenv from 'dotenv';
+import crypto from 'node:crypto';
 import express from 'express';
-import {
-  FALLBACK_QUESTIONS,
-} from '../src/data/questions';
-import {
-  ARMORS,
-  ERA_ORDER,
-  ITEMS,
-  TOOL_ORDER,
-  VEHICLE_BLUEPRINTS,
-  WEAPONS,
-} from '../src/gameData';
-import type { QuestionItem } from '../src/types/game';
-import {
-  databaseEnabled,
-  initializeDatabase,
-  loadAccount,
-  loadChatHistory,
-  loadEconomy,
-  saveChatMessage,
-  upsertAccount,
-  upsertEconomy,
-} from '../src/server/database';
-import {
-  computeWorldMetrics,
-  wrapCoord,
-  wrappedDistance,
-} from '../src/utils/worldMath';
+import pg from 'pg';
 
-dotenv.config();
+const { Pool } = pg;
+
+const WORLD_BASE_SIZE = 160;
+const WORLD_EXPAND_STEP = 64;
+const PLAYERS_PER_EXPANSION = 10;
+
+const VALID_ERA_SET = new Set<string>([
+  'kegelapan',
+  'batu',
+  'pertanian',
+  'logam',
+  'industri',
+  'listrik',
+  'digital',
+  'mutakhir',
+]);
+
+const VALID_WEAPON_SET = new Set<string>([
+  'tangan-kosong',
+  'tongkat-batu',
+  'pedang-tajam',
+  'senapan-uap',
+  'blaster-plasma',
+  'senjata-laser',
+]);
+
+const VALID_ARMOR_SET = new Set<string>([
+  'kain-lusuh',
+  'pakaian-rami',
+  'jubah-kulit',
+  'zirah-baja',
+  'armor-plasma',
+  'exo-armor',
+]);
+
+const VALID_TOOL_SET = new Set<string>([
+  'tangan',
+  'obor',
+  'pancing_bambu',
+  'kapak_batu',
+  'cangkul',
+  'beliung_besi',
+  'pancing_logam',
+  'bor_uap',
+  'pemindai_kuantum',
+]);
+
+const VALID_VEHICLE_SET = new Set<string>(['sepeda', 'kereta', 'mobil', 'pesawat']);
 
 const VALID_ITEM_IDS = new Set<string>([
-  ...Object.keys(ITEMS),
-  ...WEAPONS.map((w) => w.id),
-  ...ARMORS.map((a) => a.id),
+  'kayu',
+  'batu',
+  'serat',
+  'tanah_liat',
+  'bibit',
+  'bijih_besi',
+  'bijih_tembaga',
+  'batu_bara',
+  'pasir_silika',
+  'kuarsa',
+  'bijih_emas',
+  'kulit',
+  'taring_buas',
+  'cakar_gunung',
+  'daging',
+  'padi',
+  'ikan_lentera',
+  'lele_kaca',
+  'ikan_gergaji',
+  'nautilus_pelangi',
+  'belut_listrik',
+  'koi_kristal',
+  'arang',
+  'bata',
+  'besi_tempa',
+  'tembaga_murni',
+  'baja',
+  'kaca_silikon',
+  'mesin_kecil',
+  'baterai',
+  'chip',
+  'panel_surya',
+  'daging_bakar',
+  'ikan_bakar',
+  'sup_ikan_herbal',
+  'nasi_hangat',
+  ...VALID_TOOL_SET,
+  ...VALID_WEAPON_SET,
+  ...VALID_ARMOR_SET,
 ]);
-const VALID_ERA_SET = new Set<string>(ERA_ORDER);
-const VALID_WEAPON_SET = new Set<string>(WEAPONS.map((w) => w.id));
-const VALID_ARMOR_SET = new Set<string>(ARMORS.map((a) => a.id));
-const VALID_TOOL_SET = new Set<string>(TOOL_ORDER);
-const VALID_VEHICLE_SET = new Set<string>(VEHICLE_BLUEPRINTS.map((v) => v.id));
 
-const SESSION_SECRET =
-  process.env.ADMIN_SESSION_SECRET?.trim() ||
-  process.env.WORLD_SESSION_SECRET?.trim() ||
-  crypto.createHash('sha256').update(process.env.DATABASE_URL || 'techonline-vercel-default-secret').digest('hex');
+const FALLBACK_QUESTION_COUNT = 28;
+
+interface QuestionItem {
+  id: string;
+  deck: string;
+  topic: string;
+  prompt: string;
+  options: [string, string, string, string];
+  correct: number;
+  rationale: string;
+  source?: string;
+}
+
+interface WorldMetrics {
+  worldTier: number;
+  worldSize: number;
+  halfSize: number;
+  worldPopulation: number;
+  nextExpansionAt: number;
+}
 
 interface RegisteredAccount {
   personalId: string;
@@ -94,6 +161,259 @@ interface PlazaChatMessage {
   timestamp: string;
 }
 
+function computeWorldMetrics(effectivePlayers: number, activeCount = effectivePlayers): WorldMetrics {
+  const safeCount = Math.max(1, Math.floor(effectivePlayers));
+  const worldTier = Math.max(1, Math.ceil(safeCount / PLAYERS_PER_EXPANSION));
+  const worldSize = WORLD_BASE_SIZE + (worldTier - 1) * WORLD_EXPAND_STEP;
+  return {
+    worldTier,
+    worldSize,
+    halfSize: worldSize / 2,
+    worldPopulation: Math.max(1, Math.floor(activeCount)),
+    nextExpansionAt: worldTier * PLAYERS_PER_EXPANSION + 1,
+  };
+}
+
+function wrapCoord(value: number, worldSize = WORLD_BASE_SIZE): number {
+  const half = worldSize / 2;
+  let v = (value + half) % worldSize;
+  if (v < 0) v += worldSize;
+  return v - half;
+}
+
+function wrapDelta(target: number, origin: number, worldSize = WORLD_BASE_SIZE): number {
+  let d = target - origin;
+  const half = worldSize / 2;
+  if (d > half) d -= Math.ceil((d - half) / worldSize) * worldSize;
+  if (d < -half) d += Math.ceil((-d - half) / worldSize) * worldSize;
+  return d;
+}
+
+function wrappedDistance(x1: number, z1: number, x2: number, z2: number, worldSize = WORLD_BASE_SIZE): number {
+  return Math.hypot(wrapDelta(x1, x2, worldSize), wrapDelta(z1, z2, worldSize));
+}
+
+// --- Self-contained Serverless PostgreSQL layer (with clean memory fallback) ---
+let pool: pg.Pool | null = null;
+let databaseEnabled = false;
+
+async function disablePool(reason: string): Promise<void> {
+  const activePool = pool;
+  pool = null;
+  databaseEnabled = false;
+  if (activePool) {
+    try {
+      await activePool.end();
+    } catch {
+      // ignore cleanup error
+    }
+  }
+  console.info(`[TechOnline Vercel] ${reason}`);
+}
+
+async function initializeDatabase(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL?.trim();
+  if (!connectionString) {
+    databaseEnabled = false;
+    return;
+  }
+
+  try {
+    pool = new Pool({
+      connectionString,
+      ssl: process.env.PGSSLMODE === 'disable' ? false : { rejectUnauthorized: false },
+      max: 3,
+      connectionTimeoutMillis: 3000,
+      idleTimeoutMillis: 15000,
+    });
+
+    pool.on('error', () => {
+      void disablePool('Koneksi PostgreSQL terputus, beralih ke penyimpanan lokal.');
+    });
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS player_economies (
+        personal_id TEXT PRIMARY KEY,
+        player_name TEXT NOT NULL,
+        coins BIGINT NOT NULL CHECK (coins >= 0),
+        inventory JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE TABLE IF NOT EXISTS world_chat (
+        id TEXT PRIMARY KEY,
+        sender_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS player_accounts (
+        personal_id TEXT PRIMARY KEY,
+        player_name TEXT NOT NULL,
+        secret_hash TEXT NOT NULL DEFAULT '',
+        pin_salt TEXT,
+        pin_hash TEXT,
+        profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS secret_hash TEXT NOT NULL DEFAULT '';
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_salt TEXT;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_hash TEXT;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
+      ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    `);
+
+    databaseEnabled = true;
+  } catch {
+    await disablePool('PostgreSQL tidak terjangkau — menggunakan penyimpanan lokal in-memory.');
+  }
+}
+
+async function loadChatHistory(limit = 40): Promise<PlazaChatMessage[]> {
+  if (!pool) return [];
+  try {
+    const result = await pool.query<{
+      id: string;
+      sender_id: string;
+      sender_name: string;
+      text: string;
+      created_at: Date;
+    }>(
+      `SELECT id, sender_id, sender_name, text, created_at FROM world_chat ORDER BY created_at DESC LIMIT $1`,
+      [limit],
+    );
+    return result.rows.reverse().map((row) => ({
+      id: row.id,
+      senderId: row.sender_id,
+      senderName: row.sender_name,
+      channel: 'dunia' as const,
+      text: row.text,
+      timestamp: row.created_at.toISOString(),
+    }));
+  } catch {
+    await disablePool('Gagal membaca riwayat chat PostgreSQL — beralih ke in-memory.');
+    return [];
+  }
+}
+
+async function saveChatMessage(message: PlazaChatMessage): Promise<void> {
+  if (!pool) return;
+  try {
+    await pool.query(
+      `INSERT INTO world_chat (id, sender_id, sender_name, text, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`,
+      [message.id, message.senderId, message.senderName, message.text, message.timestamp],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan chat PostgreSQL — beralih ke in-memory.');
+  }
+}
+
+async function loadEconomy(personalId: string): Promise<EconomyState | null> {
+  if (!pool) return null;
+  try {
+    const result = await pool.query<{ coins: string; inventory: Record<string, number> }>(
+      `SELECT coins, inventory FROM player_economies WHERE personal_id = $1`,
+      [personalId],
+    );
+    if (result.rows.length === 0) return null;
+    return {
+      coins: Number(result.rows[0].coins),
+      inventory: result.rows[0].inventory || {},
+    };
+  } catch {
+    await disablePool('Gagal memuat ekonomi PostgreSQL — beralih ke in-memory.');
+    return null;
+  }
+}
+
+async function upsertEconomy(personalId: string, playerName: string, economy: EconomyState): Promise<void> {
+  if (!pool) return;
+  try {
+    await pool.query(
+      `
+      INSERT INTO player_economies (personal_id, player_name, coins, inventory)
+      VALUES ($1, $2, $3, $4::jsonb)
+      ON CONFLICT (personal_id) DO UPDATE SET
+        player_name = EXCLUDED.player_name,
+        coins = EXCLUDED.coins,
+        inventory = EXCLUDED.inventory,
+        updated_at = NOW()
+      `,
+      [personalId, playerName, economy.coins, JSON.stringify(economy.inventory)],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan ekonomi PostgreSQL — beralih ke in-memory.');
+  }
+}
+
+async function loadAccount(personalId: string): Promise<RegisteredAccount | null> {
+  if (!pool) return null;
+  try {
+    const result = await pool.query<{
+      personal_id: string;
+      player_name: string;
+      secret_hash: string;
+      pin_salt: string | null;
+      pin_hash: string | null;
+      profile_snapshot: Record<string, unknown> | null;
+    }>(
+      `SELECT personal_id, player_name, secret_hash, pin_salt, pin_hash, profile_snapshot FROM player_accounts WHERE personal_id = $1`,
+      [personalId],
+    );
+    if (result.rows.length === 0) return null;
+    const row = result.rows[0];
+    return {
+      personalId: row.personal_id,
+      playerName: row.player_name,
+      secretHash: row.secret_hash,
+      pinSalt: row.pin_salt,
+      pinHash: row.pin_hash,
+      profileSnapshot: row.profile_snapshot || {},
+      updatedAt: new Date().toISOString(),
+    };
+  } catch {
+    await disablePool('Gagal memuat akun PostgreSQL — beralih ke in-memory.');
+    return null;
+  }
+}
+
+async function upsertAccount(account: RegisteredAccount): Promise<void> {
+  if (!pool) return;
+  try {
+    await pool.query(
+      `
+      INSERT INTO player_accounts (personal_id, player_name, secret_hash, pin_salt, pin_hash, profile_snapshot)
+      VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+      ON CONFLICT (personal_id) DO UPDATE SET
+        player_name = EXCLUDED.player_name,
+        secret_hash = EXCLUDED.secret_hash,
+        pin_salt = EXCLUDED.pin_salt,
+        pin_hash = EXCLUDED.pin_hash,
+        profile_snapshot = EXCLUDED.profile_snapshot,
+        updated_at = NOW()
+      `,
+      [
+        account.personalId,
+        account.playerName,
+        account.secretHash,
+        account.pinSalt,
+        account.pinHash,
+        JSON.stringify(account.profileSnapshot || {}),
+      ],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan akun PostgreSQL — beralih ke in-memory.');
+  }
+}
+
+// --- Session & Auth helpers ---
+const SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() ||
+  process.env.WORLD_SESSION_SECRET?.trim() ||
+  crypto.createHash('sha256').update(process.env.DATABASE_URL || 'techonline-vercel-default-secret').digest('hex');
+
 const players = new Map<string, ActivePlayerState>();
 const registeredAccounts = new Map<string, RegisteredAccount>();
 const economies = new Map<string, EconomyState>();
@@ -113,15 +433,7 @@ async function ensureReady(): Promise<void> {
       if (databaseEnabled && chatHistory.length === 0) {
         const stored = await loadChatHistory(40);
         for (const msg of stored) {
-          chatHistory.push({
-            id: msg.id,
-            senderId: msg.senderId,
-            senderName: msg.senderName,
-            senderEra: msg.senderEra,
-            channel: msg.channel || 'dunia',
-            text: msg.text,
-            timestamp: msg.timestamp,
-          });
+          chatHistory.push(msg);
         }
       }
     })();
@@ -319,17 +631,8 @@ async function getAccount(personalId: string): Promise<RegisteredAccount | null>
   if (databaseEnabled) {
     const dbAcc = await loadAccount(personalId);
     if (dbAcc) {
-      const loaded: RegisteredAccount = {
-        personalId: dbAcc.personalId,
-        playerName: dbAcc.playerName,
-        secretHash: dbAcc.secretHash,
-        pinSalt: dbAcc.pinSalt,
-        pinHash: dbAcc.pinHash,
-        profileSnapshot: dbAcc.profileSnapshot || {},
-        updatedAt: new Date().toISOString(),
-      };
-      registeredAccounts.set(personalId, loaded);
-      return loaded;
+      registeredAccounts.set(personalId, dbAcc);
+      return dbAcc;
     }
   }
   return null;
@@ -357,7 +660,7 @@ app.get('/api/health', async (_req, res) => {
     database: databaseEnabled ? 'postgresql' : 'memory',
     onlinePlayers: players.size,
     worldMetrics: getWorldMetrics(),
-    fallbackQuestions: FALLBACK_QUESTIONS.length,
+    fallbackQuestions: FALLBACK_QUESTION_COUNT,
   });
 });
 
@@ -787,6 +1090,13 @@ app.post('/api/arena/questions', (req, res) => {
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ code: 'API_NOT_FOUND', error: 'Endpoint server game tidak ditemukan.' });
+});
+
+app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('[Vercel API] unhandled error:', err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Terjadi kesalahan internal server.' });
+  }
 });
 
 export default app;
