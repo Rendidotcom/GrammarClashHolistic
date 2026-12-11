@@ -108,7 +108,20 @@ function runFoundationChecks() {
   assert.ok(BGM_TRACKS.pertempuran_boss.bpm <= 122, 'BPM boss harus terkendali');
 
   // 4. Kontrak Moderasi Obrolan Ramah Anak & Anti-Perundungan
-  for (const unsafe of ['fuck', 'ngentot', 'f u c k', 'ng3nt0t', 'k0nt0l', 'dasar bodoh', 'mati aja']) {
+  for (const unsafe of [
+    'fuck',
+    'ngentot',
+    'ngewe',
+    'ewe',
+    'kanjut',
+    'heunceut',
+    'jancuk',
+    'f u c k',
+    'ng3nt0t',
+    'k0nt0l',
+    'dasar bodoh',
+    'mati aja',
+  ]) {
     assert.equal(moderateChatMessage(unsafe).allowed, false, `Harus memblokir: ${unsafe}`);
   }
   for (const safe of [
