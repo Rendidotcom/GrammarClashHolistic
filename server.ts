@@ -393,6 +393,22 @@ function issuePlayerSession(personalId: string): string {
   return token;
 }
 
+function releaseAccountSession(personalId: string, reason: string): void {
+  activeSessions.delete(personalId);
+  for (const [key, player] of players.entries()) {
+    if (player.personalId !== personalId) continue;
+    players.delete(key);
+    if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+      try {
+        player.ws.close(1000, reason);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  broadcastLobbyState();
+}
+
 function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
@@ -1059,18 +1075,17 @@ async function startServer() {
       return;
     }
 
-    if (isAccountCurrentlyActive(personalId)) {
-      res.status(409).json({
-        code: 'ACCOUNT_ACTIVE',
-        error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
-      });
-      return;
-    }
-
     const secretHash = hashSecret(accountSecret);
     const existing = await getRegisteredAccount(personalId);
 
     if (mode === 'create') {
+      if (isAccountCurrentlyActive(personalId)) {
+        res.status(409).json({
+          code: 'ACCOUNT_ACTIVE',
+          error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+        });
+        return;
+      }
       if (existing) {
         res.status(409).json({
           code: 'ID_TAKEN',
@@ -1115,6 +1130,13 @@ async function startServer() {
 
     // Login or Resume existing/legacy account
     if (!existing) {
+      if (isAccountCurrentlyActive(personalId)) {
+        res.status(409).json({
+          code: 'ACCOUNT_ACTIVE',
+          error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+        });
+        return;
+      }
       // Restore or initialize legacy player cleanly when server memory restarted or migrating from earlier version
       const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
       const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
@@ -1158,6 +1180,18 @@ async function startServer() {
         error: 'PIN Pemulihan salah untuk ID Perintis ini.',
       });
       return;
+    }
+
+    const accountIsActive = isAccountCurrentlyActive(personalId);
+    if (accountIsActive && !secretMatches) {
+      res.status(409).json({
+        code: 'ACCOUNT_ACTIVE',
+        error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+      });
+      return;
+    }
+    if (accountIsActive) {
+      releaseAccountSession(personalId, 'Replaced by account re-login');
     }
 
     // Bind device secret on legacy/unpinned recovery or valid PIN login
@@ -1235,20 +1269,7 @@ async function startServer() {
     const tokenOk = Boolean(sess && sessionToken && timingSafeCompareString(sess.tokenHash, hashSecret(sessionToken)));
     const secretOk = Boolean(acc && accountSecret && timingSafeCompareString(acc.secretHash, hashSecret(accountSecret)));
     if (tokenOk || secretOk) {
-      activeSessions.delete(personalId);
-      for (const [key, plr] of players.entries()) {
-        if (plr.personalId === personalId) {
-          players.delete(key);
-          if (plr.ws && plr.ws.readyState === WebSocket.OPEN) {
-            try {
-              plr.ws.close(1000, 'Logged out');
-            } catch {
-              // ignore
-            }
-          }
-        }
-      }
-      broadcastLobbyState();
+      releaseAccountSession(personalId, 'Logged out');
     }
     res.json({ ok: true });
   });
