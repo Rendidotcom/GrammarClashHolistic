@@ -9,6 +9,7 @@ import {
   Car,
   Compass,
   Cpu,
+  Fish,
   Flame,
   Hammer,
   Home,
@@ -92,6 +93,189 @@ export interface ItemMeta {
   baseValue: number;
 }
 
+export type StrangeFishId =
+  | 'ikan_lentera'
+  | 'lele_kaca'
+  | 'ikan_gergaji'
+  | 'nautilus_pelangi'
+  | 'belut_listrik'
+  | 'koi_kristal';
+
+export type WildBeastId =
+  | 'serigala_gunung'
+  | 'beruang_cadas'
+  | 'macan_kabut'
+  | 'babi_hutan';
+
+export interface FishSpeciesMeta {
+  id: StrangeFishId;
+  name: string;
+  scientificName: string;
+  rarity: 'Umum' | 'Unik' | 'Langka' | 'Legendaris';
+  habitat: string;
+  lengthCm: string;
+  colorHex: number;
+  accentHex: number;
+  xp: number;
+  scienceNote: string;
+  ecologicalRole: string;
+}
+
+export interface WildBeastSpeciesMeta {
+  id: WildBeastId;
+  name: string;
+  scientificName: string;
+  dangerLevel: 'Waspada' | 'Tinggi' | 'Sangat Berbahaya';
+  habitat: string;
+  maxHealth: number;
+  attackDamage: number;
+  moveSpeed: number;
+  xp: number;
+  drops: Record<string, number>;
+  scienceNote: string;
+  safetyTip: string;
+}
+
+export const FISH_SPECIES: FishSpeciesMeta[] = [
+  {
+    id: 'ikan_lentera',
+    name: 'Ikan Lentera Kolam',
+    scientificName: 'Photoblepharon lacustris',
+    rarity: 'Umum',
+    habitat: 'Telaga Teratai Desa & Kolam Tenang',
+    lengthCm: '18–26 cm',
+    colorHex: 0x1d4ed8,
+    accentHex: 0x38bdf8,
+    xp: 26,
+    scienceNote: 'Menghasilkan cahaya biru kehijauan melalui bioluminesensi: reaksi enzim luciferin dengan oksigen.',
+    ecologicalRole: 'Menarik plankton malam dan mengendalikan populasi jentik serangga air.',
+  },
+  {
+    id: 'lele_kaca',
+    name: 'Lele Kaca Transparan',
+    scientificName: 'Kryptopterus vitreus',
+    rarity: 'Umum',
+    habitat: 'Telaga Jernih & Sungai Bening',
+    lengthCm: '14–22 cm',
+    colorHex: 0x99f6e4,
+    accentHex: 0x2dd4bf,
+    xp: 30,
+    scienceNote: 'Otot dan jaringan tubuhnya hampir tanpa pigmen sehingga tulang punggungnya terlihat nyata untuk kamuflase.',
+    ecologicalRole: 'Bioindikator kejernihan air kolam karena sensitif terhadap polusi endapan.',
+  },
+  {
+    id: 'ikan_gergaji',
+    name: 'Ikan Moncong Gergaji Mini',
+    scientificName: 'Pristis pumilus',
+    rarity: 'Unik',
+    habitat: 'Kolam Kristal Hutan & Danau Purba',
+    lengthCm: '42–65 cm',
+    colorHex: 0xb45309,
+    accentHex: 0xfbbf24,
+    xp: 44,
+    scienceNote: 'Rostrum bergeriginya dipenuhi elektroreseptor (ampula Lorenzini) untuk mendeteksi denyut listrik mangsa di lumpur.',
+    ecologicalRole: 'Mengaduk sedimen dasar kolam sehingga oksigen tersirkulasi ke tumbuhan air.',
+  },
+  {
+    id: 'nautilus_pelangi',
+    name: 'Nautilus Pelangi Air Tawar',
+    scientificName: 'Nautiloides iridis',
+    rarity: 'Langka',
+    habitat: 'Kolam Kristal Hutan & Sendang Dalam',
+    lengthCm: '24–34 cm',
+    colorHex: 0xc026d3,
+    accentHex: 0xf472b6,
+    xp: 62,
+    scienceNote: 'Cangkang berbilik berisi gas nitrogen mengatur daya apung alami—inspirasi teknologi kapal selam modern.',
+    ecologicalRole: 'Fosil hidup pemangsa krustasea kecil yang menjaga keseimbangan dasar perairan.',
+  },
+  {
+    id: 'belut_listrik',
+    name: 'Belut Voltase Nusantara',
+    scientificName: 'Electrophorus orientalis',
+    rarity: 'Langka',
+    habitat: 'Danau Lumut Purba & Muara Gelap',
+    lengthCm: '75–110 cm',
+    colorHex: 0x0f766e,
+    accentHex: 0xfacc15,
+    xp: 74,
+    scienceNote: 'Ribuan sel elektrosit tersusun seri seperti baterai biologis, memicu pulsa listrik hingga 400 Volt.',
+    ecologicalRole: 'Inspirasi langsung penemuan baterai volta oleh Alessandro Volta tahun 1800.',
+  },
+  {
+    id: 'koi_kristal',
+    name: 'Koi Sisik Kristal',
+    scientificName: 'Cyprinus prismatica',
+    rarity: 'Legendaris',
+    habitat: 'Semua Kolam Bumi (Lebih Sering dengan Joran Logam)',
+    lengthCm: '35–52 cm',
+    colorHex: 0xf97316,
+    accentHex: 0xe0f2fe,
+    xp: 110,
+    scienceNote: 'Sisiknya mengandung kristal guanin heksagonal yang memantulkan spektrum cahaya seperti prisma optik alami.',
+    ecologicalRole: 'Menyebarkan spora teratai & menjaga keseimbangan ganggang kolam.',
+  },
+];
+
+export const WILD_BEAST_SPECIES: WildBeastSpeciesMeta[] = [
+  {
+    id: 'serigala_gunung',
+    name: 'Serigala Puncak Kabut',
+    scientificName: 'Canis lupus montanus',
+    dangerLevel: 'Waspada',
+    habitat: 'Lereng & Lembah Pegunungan Berbahaya',
+    maxHealth: 68,
+    attackDamage: 14,
+    moveSpeed: 2.0,
+    xp: 48,
+    drops: { kulit: 2, daging: 1, taring_buas: 1 },
+    scienceNote: 'Memiliki bulu ganda (undercoat tebal) yang menahan panas tubuh di ketinggian pegunungan dingin.',
+    safetyTip: 'Tidak pernah masuk ke Desa Damai. Kenakan pakaian samak atau bawa Tombak sebelum mendaki gunung.',
+  },
+  {
+    id: 'babi_hutan',
+    name: 'Celeng Tanduk Batu',
+    scientificName: 'Sus scrofa alpina',
+    dangerLevel: 'Waspada',
+    habitat: 'Hutan Lereng & Jurang Pegunungan',
+    maxHealth: 84,
+    attackDamage: 18,
+    moveSpeed: 1.55,
+    xp: 56,
+    drops: { kulit: 3, daging: 2, taring_buas: 1 },
+    scienceNote: 'Taring bawahnya terus tumbuh dan terasah oleh taring atas menjadi senjata pertahanan penggalian akar.',
+    safetyTip: 'Gerakannya berat saat menyeruduk; jaga jarak atau serang dengan senjata logam.',
+  },
+  {
+    id: 'macan_kabut',
+    name: 'Macan Dahan Tebing',
+    scientificName: 'Neofelis nebulosa',
+    dangerLevel: 'Tinggi',
+    habitat: 'Punggung Tebing Pegunungan Berbahaya',
+    maxHealth: 105,
+    attackDamage: 24,
+    moveSpeed: 2.3,
+    xp: 85,
+    drops: { kulit: 3, daging: 2, taring_buas: 2 },
+    scienceNote: 'Pergelangan kaki belakangnya dapat berputar fleksibel untuk menuruni lereng batu curam menghadap ke bawah.',
+    safetyTip: 'Agresif terhadap pendaki. Siapkan Zirah Baja atau senjata jarak menengah sebelum mendekat.',
+  },
+  {
+    id: 'beruang_cadas',
+    name: 'Beruang Cadas Raya',
+    scientificName: 'Ursus arctos saxum',
+    dangerLevel: 'Sangat Berbahaya',
+    habitat: 'Puncak Mineral & Goa Pegunungan Berbahaya',
+    maxHealth: 145,
+    attackDamage: 30,
+    moveSpeed: 1.45,
+    xp: 120,
+    drops: { kulit: 4, daging: 3, cakar_gunung: 1 },
+    scienceNote: 'Punuk bahu berotot besar memberinya tenaga gali luar biasa untuk membongkar sarang & batu mineral.',
+    safetyTip: 'Predator terkuat Pegunungan Berbahaya. Kumpulkan Cakar Gunungnya untuk kerajinan nilai tinggi.',
+  },
+];
+
 export const ITEMS: Record<string, ItemMeta> = {
   // Raw Earth Resources (gathered directly from biomes)
   kayu: {
@@ -99,7 +283,7 @@ export const ITEMS: Record<string, ItemMeta> = {
     name: 'Kayu Gelondong',
     category: 'alam',
     era: 'kegelapan',
-    scienceNote: 'Selulosa & lignin alami: bahan dasar gagang alat, konstruksi, dan bahan bakar.',
+    scienceNote: 'Selulosa & lignin alami: bahan dasar gagang alat, joran pancing, konstruksi, dan bahan bakar.',
     baseValue: 6,
   },
   batu: {
@@ -115,7 +299,7 @@ export const ITEMS: Record<string, ItemMeta> = {
     name: 'Serat Tumbuhan',
     category: 'alam',
     era: 'kegelapan',
-    scienceNote: 'Serat rami dan kulit pohon lentur untuk mengikat mata kapak dan menenun kain.',
+    scienceNote: 'Serat rami dan kulit pohon lentur untuk tali pancing, ikatan kapak, dan tenun kain.',
     baseValue: 5,
   },
   tanah_liat: {
@@ -190,6 +374,22 @@ export const ITEMS: Record<string, ItemMeta> = {
     scienceNote: 'Kulit alami hasil buruan yang disamak dengan tanin kulit kayu menjadi pelindung lentur.',
     baseValue: 14,
   },
+  taring_buas: {
+    id: 'taring_buas',
+    name: 'Taring Predator Gunung',
+    category: 'alam',
+    era: 'pertanian',
+    scienceNote: 'Enamel kalsium fosfat padat dari predator pegunungan; bukti ekosistem puncak.',
+    baseValue: 38,
+  },
+  cakar_gunung: {
+    id: 'cakar_gunung',
+    name: 'Cakar Mineral Pegunungan',
+    category: 'alam',
+    era: 'logam',
+    scienceNote: 'Keratin keras berujung mineral dari Beruang Cadas Raya yang jarang ditemui.',
+    baseValue: 68,
+  },
   daging: {
     id: 'daging',
     name: 'Daging Segar',
@@ -205,6 +405,56 @@ export const ITEMS: Record<string, ItemMeta> = {
     era: 'pertanian',
     scienceNote: 'Karbohidrat utama hasil budidaya lahan basah yang menjadi fondasi pemukiman.',
     baseValue: 15,
+  },
+
+  // Varied Strange Fish (caught from ponds)
+  ikan_lentera: {
+    id: 'ikan_lentera',
+    name: 'Ikan Lentera Kolam',
+    category: 'konsumsi',
+    era: 'kegelapan',
+    scienceNote: 'Ikan bioluminesen penghasil cahaya biru alami dari reaksi enzim luciferin.',
+    baseValue: 22,
+  },
+  lele_kaca: {
+    id: 'lele_kaca',
+    name: 'Lele Kaca Transparan',
+    category: 'konsumsi',
+    era: 'kegelapan',
+    scienceNote: 'Tubuh bening nyaris tanpa pigmen; bioindikator air kolam jernih.',
+    baseValue: 26,
+  },
+  ikan_gergaji: {
+    id: 'ikan_gergaji',
+    name: 'Ikan Moncong Gergaji',
+    category: 'konsumsi',
+    era: 'batu',
+    scienceNote: 'Moncong bergerigi berkemampuan elektroresepsi untuk mencari mangsa di dasar kolam.',
+    baseValue: 40,
+  },
+  nautilus_pelangi: {
+    id: 'nautilus_pelangi',
+    name: 'Nautilus Pelangi',
+    category: 'alam',
+    era: 'batu',
+    scienceNote: 'Moluska berbilik gas pengatur daya apung alami yang menginspirasi kapal selam.',
+    baseValue: 58,
+  },
+  belut_listrik: {
+    id: 'belut_listrik',
+    name: 'Belut Voltase',
+    category: 'alam',
+    era: 'pertanian',
+    scienceNote: 'Sel elektrosit tersusun seri layaknya baterai hidup yang menghasilkan kejutan listrik.',
+    baseValue: 74,
+  },
+  koi_kristal: {
+    id: 'koi_kristal',
+    name: 'Koi Sisik Kristal',
+    category: 'alam',
+    era: 'logam',
+    scienceNote: 'Sisik berstruktur kristal guanin yang membiaskan spektrum pelangi di bawah air.',
+    baseValue: 110,
   },
 
   // Refined & Smelted Materials
@@ -296,6 +546,22 @@ export const ITEMS: Record<string, ItemMeta> = {
     scienceNote: 'Protein matang yang memulihkan +45 HP dan +30 Stamina secara instan.',
     baseValue: 26,
   },
+  ikan_bakar: {
+    id: 'ikan_bakar',
+    name: 'Ikan Kolam Panggang',
+    category: 'konsumsi',
+    era: 'kegelapan',
+    scienceNote: 'Asam lemak omega-3 & protein ikan yang dipanggang hangat; memulihkan +50 HP & +40 Stamina.',
+    baseValue: 34,
+  },
+  sup_ikan_herbal: {
+    id: 'sup_ikan_herbal',
+    name: 'Sup Ikan Nutrisi',
+    category: 'konsumsi',
+    era: 'pertanian',
+    scienceNote: 'Kaldu ikan kaya mineral & karbohidrat padi yang memulihkan +80 HP & +65 Stamina.',
+    baseValue: 56,
+  },
   nasi_hangat: {
     id: 'nasi_hangat',
     name: 'Nasi Energi',
@@ -305,7 +571,7 @@ export const ITEMS: Record<string, ItemMeta> = {
     baseValue: 32,
   },
 
-  // Tools & Crafted Equipment
+  // Tools & Crafted Equipment (including Fishing Rods!)
   obor: {
     id: 'obor',
     name: 'Obor Damar',
@@ -313,6 +579,14 @@ export const ITEMS: Record<string, ItemMeta> = {
     era: 'kegelapan',
     scienceNote: 'Pembakaran serat dan kayu yang memancarkan cahaya untuk menembus era kegelapan.',
     baseValue: 18,
+  },
+  pancing_bambu: {
+    id: 'pancing_bambu',
+    name: 'Joran Pancing Bambu',
+    category: 'alat',
+    era: 'kegelapan',
+    scienceNote: 'Prinsip tuas lentur & tali serat terpilin dengan kail batu asah untuk memancing ikan kolam.',
+    baseValue: 26,
   },
   kapak_batu: {
     id: 'kapak_batu',
@@ -337,6 +611,14 @@ export const ITEMS: Record<string, ItemMeta> = {
     era: 'logam',
     scienceNote: 'Alat tambang berujung besi keras untuk mengekstrak urat bijih dalam dan kuarsa.',
     baseValue: 95,
+  },
+  pancing_logam: {
+    id: 'pancing_logam',
+    name: 'Joran Katrol Besi-Kuarsa',
+    category: 'alat',
+    era: 'logam',
+    scienceNote: 'Sistem katrol mekanis & joran baja lentur yang meningkatkan peluang menangkap ikan langka.',
+    baseValue: 135,
   },
   bor_uap: {
     id: 'bor_uap',
@@ -385,7 +667,7 @@ export const TECHNOLOGIES: Technology[] = [
     xp: 90,
     description: 'Menciptakan percikan api dari benturan batu rijang, ranting kering, dan serat.',
     sciencePrinciple: 'Segitiga Api: panas gesekan + bahan bakar selulosa + oksigen udara.',
-    benefit: 'Menyingkirkan kegelapan dunia, membuka pemanggangan makanan & arang.',
+    benefit: 'Menyingkirkan kegelapan dunia, membuka pemanggangan daging & ikan serta arang.',
     icon: Flame,
     materialRequirement: { kayu: 2, batu: 2, serat: 2 },
     quizPrompt: {
@@ -430,7 +712,7 @@ export const TECHNOLOGIES: Technology[] = [
     xp: 260,
     description: 'Membangun tungku bata tahan api untuk mereduksi bijih besi dan tembaga menggunakan karbon.',
     sciencePrinciple: 'Reaksi Reduksi (Smelting): Fe2O3 + 3CO → 2Fe + 3CO2 pada suhu > 1.100°C.',
-    benefit: 'Membuka peleburan Besi Tempa, Tembaga Murni, Kaca Silika, dan Pencetakan Koin Emas.',
+    benefit: 'Membuka peleburan Besi Tempa, Joran Katrol Besi, dan Pencetakan Koin Emas.',
     icon: Hammer,
     required: 'pertanian',
     materialRequirement: { tanah_liat: 4, bijih_besi: 3, batu_bara: 2 },
@@ -592,6 +874,18 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     scienceFact: 'Gesekan batu rijang memicu percikan panas ke serat kering yang mudah terbakar.',
   },
   {
+    id: 'craft-pancing-bambu',
+    outputId: 'pancing_bambu',
+    outputName: 'Joran Pancing Bambu',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'kegelapan',
+    requirements: { kayu: 2, serat: 2, batu: 1 },
+    xp: 45,
+    description: 'Alat pancing pertama untuk memancing ikan-ikan aneh di Telaga Desa & Danau Purba.',
+    scienceFact: 'Tuas bambu elastis menyerap sentakan tarikan ikan sehingga tali serat tidak mudah putus.',
+  },
+  {
     id: 'craft-kapak-batu',
     outputId: 'kapak_batu',
     outputName: 'Kapak & Beliung Batu',
@@ -630,7 +924,20 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     description: 'Makanan bergizi yang memulihkan +45 HP dan +30 Stamina.',
     scienceFact: 'Pemanasan > 75°C mendenaturasi protein sehingga lebih mudah dicerna tubuh manusia.',
   },
-  // Era Agraria (including exact user example: Cangkul = batu + kayu + bijih besi!)
+  {
+    id: 'cook-ikan-bakar',
+    outputId: 'ikan_bakar',
+    outputName: 'Ikan Kolam Panggang',
+    outputAmount: 1,
+    category: 'konsumsi',
+    era: 'batu',
+    requiredTech: 'api',
+    requirements: { ikan_lentera: 1, kayu: 1 },
+    xp: 32,
+    description: 'Ikan lentera panggang kaya protein yang memulihkan +50 HP & +40 Stamina.',
+    scienceFact: 'Panas memutus ikatan bakteri sekaligus mempertahankan asam lemak sehat omega-3.',
+  },
+  // Era Agraria
   {
     id: 'craft-cangkul',
     outputId: 'cangkul',
@@ -669,6 +976,19 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     xp: 38,
     description: 'Pangan utama hasil panen sendiri (+60 HP & +50 Stamina).',
     scienceFact: 'Gelatinisasi pati beras dengan panas air membuat energi karbohidrat cepat diserap.',
+  },
+  {
+    id: 'cook-sup-ikan',
+    outputId: 'sup_ikan_herbal',
+    outputName: 'Sup Ikan Nutrisi',
+    outputAmount: 1,
+    category: 'konsumsi',
+    era: 'pertanian',
+    requiredTech: 'pertanian',
+    requirements: { lele_kaca: 1, padi: 1, kayu: 1 },
+    xp: 55,
+    description: 'Sajian kaldu ikan lele kaca dan beras hangat (+80 HP & +65 Stamina).',
+    scienceFact: 'Ekstraksi kaldu melarutkan mineral kalsium dan kolagen menjadi cairan mudah serap.',
   },
   // Era Metalurgi
   {
@@ -709,6 +1029,19 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     xp: 120,
     description: 'Mempercepat penambangan mineral keras seperti kuarsa dan emas.',
     scienceFact: 'Besi tempa berujung runcing memusatkan tekanan pada retakan kristal batuan.',
+  },
+  {
+    id: 'craft-pancing-logam',
+    outputId: 'pancing_logam',
+    outputName: 'Joran Katrol Besi-Kuarsa',
+    outputAmount: 1,
+    category: 'alat',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { besi_tempa: 2, serat: 3, kuarsa: 1 },
+    xp: 140,
+    description: 'Joran berkekuatan tinggi dengan sistem katrol untuk menarik ikan langka & legendaris.',
+    scienceFact: 'Roda katrol menggandakan gaya mekanis gulungan saat menghadapi ikan air dalam.',
   },
   {
     id: 'mint-koin-emas',
@@ -851,6 +1184,15 @@ export const DISCOVERY_EXPERIMENTS: DiscoveryExperiment[] = [
     rewardAmount: 2,
     xp: 75,
     scienceInsight: 'Percikan kuarsa batu rijang menyalakan serat kering pada batang kayu bergetah!',
+  },
+  {
+    id: 'exp-pancing',
+    name: 'Rekayasa Pancing Telaga',
+    ingredients: ['kayu', 'serat', 'kulit'],
+    rewardItem: 'pancing_bambu',
+    rewardAmount: 1,
+    xp: 85,
+    scienceInsight: 'Gagang lentur + tali serat terpilin + umpan kulit alami siap menjaring ikan kolam!',
   },
   {
     id: 'exp-cangkul',
@@ -1145,6 +1487,8 @@ export interface PlayerProfile {
   inventory: Record<string, number>;
   vault: Record<string, number>;
   discoveredExperiments: string[];
+  discoveredFish?: StrangeFishId[];
+  discoveredBeasts?: WildBeastId[];
   homeTier: number;
   homePos: { x: number; z: number } | null;
   ownedVehicles: string[];
@@ -1191,12 +1535,35 @@ export function getToolHarvestBonus(toolId: string): number {
   }
 }
 
+export function isFishingRod(toolId: string): boolean {
+  return toolId === 'pancing_bambu' || toolId === 'pancing_logam';
+}
+
+export function getFishingPower(toolId: string): number {
+  if (toolId === 'pancing_logam') return 2;
+  if (toolId === 'pancing_bambu') return 1;
+  return 0;
+}
+
+export function getBestFishingRod(
+  equippedTool: string,
+  inventory: Record<string, number>,
+): 'pancing_logam' | 'pancing_bambu' | null {
+  if (equippedTool === 'pancing_logam' && (inventory.pancing_logam || 0) > 0) return 'pancing_logam';
+  if (equippedTool === 'pancing_bambu' && (inventory.pancing_bambu || 0) > 0) return 'pancing_bambu';
+  if ((inventory.pancing_logam || 0) > 0) return 'pancing_logam';
+  if ((inventory.pancing_bambu || 0) > 0) return 'pancing_bambu';
+  return null;
+}
+
 export const TOOL_ORDER = [
   'tangan',
   'obor',
+  'pancing_bambu',
   'kapak_batu',
   'cangkul',
   'beliung_besi',
+  'pancing_logam',
   'bor_uap',
   'pemindai_kuantum',
 ];
@@ -1204,9 +1571,11 @@ export const TOOL_ORDER = [
 export const TOOL_ICONS: Record<string, LucideIcon> = {
   tangan: Compass,
   obor: Flame,
+  pancing_bambu: Fish,
   kapak_batu: Axe,
   cangkul: Sprout,
   beliung_besi: Pickaxe,
+  pancing_logam: Fish,
   bor_uap: Wrench,
   pemindai_kuantum: Atom,
 };

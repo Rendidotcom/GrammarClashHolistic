@@ -8,22 +8,43 @@ import {
   createPineTree,
   createPlayerAvatar,
   createPlayerHouse,
+  createPondDecor,
   createResourceNodeModel,
+  createStrangeFishModel,
+  createVillageLandmark,
   createWildAnimal,
+  createWildflowerCluster,
   type AvatarAppearance,
   type ResourceType,
 } from './worldModels';
-import { ERA_COLORS, ERA_LABELS, type TechEra } from '../gameData';
+import {
+  ERA_COLORS,
+  ERA_LABELS,
+  FISH_SPECIES,
+  WILD_BEAST_SPECIES,
+  type StrangeFishId,
+  type TechEra,
+  type WildBeastId,
+} from '../gameData';
 import { RESOURCE_NAMES } from './worldModels';
 import {
   earthCurvatureDrop,
+  findNearestPond,
+  getPondAt,
+  getWorldPonds,
+  getZoneSafety,
   groundHeightAt,
+  isDangerMountainZone,
   isInRiver,
+  isPeacefulVillageZone,
+  pondWaterSurfaceY,
   riverCenterZ,
   WORLD_BASE_SIZE,
   wrapCoord,
   wrapDelta,
   wrappedDistance,
+  type WorldPond,
+  type ZoneSafety,
 } from '../utils/worldMath';
 
 export type { ResourceType } from './worldModels';
@@ -57,13 +78,19 @@ export interface WorldHudSnapshot {
   playerX: number;
   playerZ: number;
   biomeName: string;
+  zoneSafety: ZoneSafety;
+  zoneLabel: string;
   nearestLabel: string | null;
+  nearestPondName: string | null;
+  nearestPondDist: number;
   nearbyNodes: Array<{ x: number; z: number; type: ResourceType }>;
+  pondCoords: Array<{ id: string; x: number; z: number; name: string }>;
 }
 
 export interface WorldSceneHandle {
   gatherNearest: () => void;
   attackNearest: () => void;
+  castFishingNearest: () => void;
   moveToHome: (homePos: { x: number; z: number }) => void;
 }
 
@@ -81,12 +108,15 @@ interface WorldSceneProps {
   farmPlots: FarmPlotState[];
   weaponDamage: number;
   armorDefense: number;
+  fishingRod: 'pancing_bambu' | 'pancing_logam' | null;
   timeMode: 'auto' | 'day' | 'dusk' | 'night';
   onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
   onDamage: (damage: number) => void;
-  onDefeat: (type: 'serigala' | 'babi_hutan') => void;
+  onDefeat: (type: WildBeastId) => void;
+  onCatchFish: (fishId: StrangeFishId, pondName: string) => void;
+  onFishingBlocked: (reason: string) => void;
   onSelectRemotePlayer?: (player: WorldPlayer) => void;
   onHudUpdate?: (snapshot: WorldHudSnapshot) => void;
 }
@@ -104,16 +134,43 @@ interface ResourceNode {
 
 interface WildAnimal {
   id: string;
-  type: 'serigala' | 'babi_hutan';
+  type: WildBeastId;
+  name: string;
   group: THREE.Group;
   health: number;
   maxHealth: number;
+  attackDamage: number;
+  moveSpeed: number;
   respawnAt: number;
   lastAttackAt: number;
   homeWX: number;
   homeWZ: number;
   wx: number;
   wz: number;
+}
+
+interface SwimmingFish {
+  speciesId: StrangeFishId;
+  mesh: THREE.Group;
+  angle: number;
+  orbitRadius: number;
+  speed: number;
+  depthOffset: number;
+}
+
+interface PondSceneEntry {
+  pond: WorldPond;
+  waterMesh: THREE.Mesh;
+  decorGroup: THREE.Group;
+  waterY: number;
+  fishes: SwimmingFish[];
+}
+
+interface FlowerPlacement {
+  group: THREE.Group;
+  wx: number;
+  wz: number;
+  baseY: number;
 }
 
 interface TreePlacement {
@@ -170,23 +227,46 @@ const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
 const _colorA = new THREE.Color();
-const _colorB = new THREE.Color();
 const _dummy = new THREE.Object3D();
 
 const TERRAIN_SPAN = 188;
 const TERRAIN_SEGMENTS = 94;
 const GRASS_TILE_SPAN = TERRAIN_SPAN / 24;
 const HORIZON_VISIBLE_RADIUS = 88;
+const SAFE_BEAST_EXCLUSION_RADIUS = 36;
 
 function detectBiome(wx: number, wz: number, worldSize: number): string {
+  const pond = getPondAt(wx, wz, worldSize);
+  if (pond) return pond.name;
   const rz = riverCenterZ(wx, worldSize);
   if (Math.abs(wrapDelta(wz, rz, worldSize)) < 7.5) return 'Tepian Sungai Jernih';
-  if (wrappedDistance(wx, wz, 0, 0, worldSize) < 18) return 'Lembah Pemukiman';
-  const ax = (wx / worldSize) * Math.PI * 2;
-  const az = (wz / worldSize) * Math.PI * 2;
-  if (Math.sin(ax) * -Math.sin(az) > 0.32) return 'Pegunungan Mineral';
+  if (isPeacefulVillageZone(wx, wz, worldSize)) return 'Desa Damai Nusantara';
+  if (isDangerMountainZone(wx, wz, worldSize)) return 'Pegunungan Berbahaya';
   if (wx < -14 || wz > 24) return 'Hutan Tropis Nusantara';
   return 'Padang Rumput Bumi';
+}
+
+function pickStrangeFish(
+  pond: WorldPond,
+  rod: 'pancing_bambu' | 'pancing_logam',
+): StrangeFishId {
+  const metalBonus = rod === 'pancing_logam' ? 2.2 : 1.0;
+  const rareBonus = 1 + pond.rarityBonus * 0.7;
+  const weights: Array<{ id: StrangeFishId; w: number }> = [
+    { id: 'ikan_lentera', w: 28 },
+    { id: 'lele_kaca', w: 26 },
+    { id: 'ikan_gergaji', w: 18 * (pond.biome === 'desa' ? 0.7 : 1.25) },
+    { id: 'nautilus_pelangi', w: 11 * rareBonus * metalBonus },
+    { id: 'belut_listrik', w: 9 * (pond.biome === 'lembah' ? 1.8 : 0.9) * metalBonus },
+    { id: 'koi_kristal', w: 5 * rareBonus * metalBonus },
+  ];
+  const total = weights.reduce((acc, item) => acc + item.w, 0);
+  let roll = Math.random() * total;
+  for (const item of weights) {
+    roll -= item.w;
+    if (roll <= 0) return item.id;
+  }
+  return 'ikan_lentera';
 }
 
 function buildResourceSpecsForWorld(worldSize: number): Array<{ id: string; type: ResourceType; wx: number; wz: number }> {
@@ -279,12 +359,15 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     farmPlots,
     weaponDamage,
     armorDefense,
+    fishingRod,
     timeMode,
     onCollect,
     onMove,
     onFarmPlot,
     onDamage,
     onDefeat,
+    onCatchFish,
+    onFishingBlocked,
     onSelectRemotePlayer,
     onHudUpdate,
   },
@@ -307,12 +390,15 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const farmPlotsRef = useRef(farmPlots);
   const weaponDamageRef = useRef(weaponDamage);
   const armorDefenseRef = useRef(armorDefense);
+  const fishingRodRef = useRef(fishingRod);
   const timeModeRef = useRef(timeMode);
   const onCollectRef = useRef(onCollect);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
   const onDamageRef = useRef(onDamage);
   const onDefeatRef = useRef(onDefeat);
+  const onCatchFishRef = useRef(onCatchFish);
+  const onFishingBlockedRef = useRef(onFishingBlocked);
   const onSelectRemoteRef = useRef(onSelectRemotePlayer);
   const onHudUpdateRef = useRef(onHudUpdate);
 
@@ -327,24 +413,29 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { farmPlotsRef.current = farmPlots; }, [farmPlots]);
   useEffect(() => { weaponDamageRef.current = weaponDamage; }, [weaponDamage]);
   useEffect(() => { armorDefenseRef.current = armorDefense; }, [armorDefense]);
+  useEffect(() => { fishingRodRef.current = fishingRod; }, [fishingRod]);
   useEffect(() => { timeModeRef.current = timeMode; }, [timeMode]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
   useEffect(() => { onDamageRef.current = onDamage; }, [onDamage]);
   useEffect(() => { onDefeatRef.current = onDefeat; }, [onDefeat]);
+  useEffect(() => { onCatchFishRef.current = onCatchFish; }, [onCatchFish]);
+  useEffect(() => { onFishingBlockedRef.current = onFishingBlocked; }, [onFishingBlocked]);
   useEffect(() => { onSelectRemoteRef.current = onSelectRemotePlayer; }, [onSelectRemotePlayer]);
   useEffect(() => { onHudUpdateRef.current = onHudUpdate; }, [onHudUpdate]);
 
   const actionsRef = useRef<WorldSceneHandle>({
     gatherNearest: () => {},
     attackNearest: () => {},
+    castFishingNearest: () => {},
     moveToHome: () => {},
   });
 
   useImperativeHandle(ref, () => ({
     gatherNearest: () => actionsRef.current.gatherNearest(),
     attackNearest: () => actionsRef.current.attackNearest(),
+    castFishingNearest: () => actionsRef.current.castFishingNearest(),
     moveToHome: (pos) => actionsRef.current.moveToHome(pos),
   }));
 
@@ -489,7 +580,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     }
     scene.add(bridgeGroup);
 
-    // Central Discovery Stone Ring at (0, 0)
+    // Central Discovery Stone Ring & Peaceful Village Landmark at (0, 0)
     const plazaRing = new THREE.Mesh(
       new THREE.RingGeometry(2.6, 3.25, 48),
       new THREE.MeshStandardMaterial({ color: 0x737b77, roughness: 0.92 }),
@@ -498,10 +589,59 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     plazaRing.receiveShadow = true;
     scene.add(plazaRing);
 
+    const villageLandmark = createVillageLandmark();
+    scene.add(villageLandmark);
+
+    const villageHearthLight = new THREE.PointLight(0xff9f45, 2.6, 22, 1.6);
+    scene.add(villageHearthLight);
+
+    // Scenic Ponds & Strange Fish Containers
+    const pondsGroup = new THREE.Group();
+    scene.add(pondsGroup);
+    let pondEntries: PondSceneEntry[] = [];
+
+    const fishingBobber = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.6 }),
+    );
+    fishingBobber.visible = false;
+    scene.add(fishingBobber);
+    let bobberState: { active: boolean; wx: number; wz: number; y: number; until: number } = {
+      active: false,
+      wx: 0,
+      wz: 0,
+      y: 0,
+      until: 0,
+    };
+
+    // Dusk / Night Fireflies drifting around village & ponds
+    const FIREFLY_COUNT = 26;
+    const fireflyBase = Array.from({ length: FIREFLY_COUNT }, (_, idx) => ({
+      angle: idx * 2.1,
+      radius: 4 + (idx % 7) * 3.1,
+      speed: 0.45 + (idx % 4) * 0.16,
+      phase: idx * 0.7,
+    }));
+    const fireflyPositions = new Float32Array(FIREFLY_COUNT * 3);
+    const fireflyGeo = new THREE.BufferGeometry();
+    fireflyGeo.setAttribute('position', new THREE.BufferAttribute(fireflyPositions, 3));
+    const fireflyMat = new THREE.PointsMaterial({
+      color: 0xd9f99d,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const fireflyPoints = new THREE.Points(fireflyGeo, fireflyMat);
+    scene.add(fireflyPoints);
+
     // Dynamic Ecosystem Containers (scaled automatically per 10 players!)
     const floraGroup = new THREE.Group();
     scene.add(floraGroup);
     let trees: TreePlacement[] = [];
+
+    const wildflowersGroup = new THREE.Group();
+    scene.add(wildflowersGroup);
+    let wildflowers: FlowerPlacement[] = [];
 
     const grassBladeGeo = new THREE.ConeGeometry(0.14, 0.72, 4);
     grassBladeGeo.translate(0, 0.36, 0);
@@ -551,7 +691,47 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const scaleFactor = wSize / WORLD_BASE_SIZE;
       const half = wSize / 2;
 
-      // 1. Trees proportional to planet area
+      // 0. Scenic Ponds with Shimmering Water, Lotuses, Piers & Swimming Strange Fish
+      disposeGroupChildren(pondsGroup);
+      const pondsList = getWorldPonds(wSize);
+      pondEntries = pondsList.map((pond, pIdx) => {
+        const waterY = pondWaterSurfaceY(pond, wSize);
+        const waterMat = new THREE.MeshPhysicalMaterial({
+          color: pond.biome === 'desa' ? 0x1e8fa8 : pond.biome === 'hutan' ? 0x0f9b8e : 0x1a759f,
+          roughness: 0.1,
+          metalness: 0.08,
+          clearcoat: 0.92,
+          transparent: true,
+          opacity: 0.86,
+        });
+        const waterMesh = new THREE.Mesh(new THREE.CircleGeometry(pond.radius + 0.15, 36), waterMat);
+        waterMesh.rotation.x = -Math.PI / 2;
+        waterMesh.receiveShadow = true;
+        waterMesh.userData.pondId = pond.id;
+        pondsGroup.add(waterMesh);
+
+        const decorGroup = createPondDecor(pond);
+        decorGroup.userData.pondId = pond.id;
+        pondsGroup.add(decorGroup);
+
+        const fishes: SwimmingFish[] = FISH_SPECIES.map((spec, fIdx) => {
+          const mesh = createStrangeFishModel(spec.id);
+          mesh.userData.pondId = pond.id;
+          pondsGroup.add(mesh);
+          return {
+            speciesId: spec.id,
+            mesh,
+            angle: (fIdx / FISH_SPECIES.length) * Math.PI * 2 + pIdx,
+            orbitRadius: pond.radius * (0.28 + (fIdx % 3) * 0.2),
+            speed: (0.45 + (fIdx % 4) * 0.16) * (fIdx % 2 === 0 ? 1 : -1),
+            depthOffset: -0.22 - (fIdx % 3) * 0.08,
+          };
+        });
+
+        return { pond, waterMesh, decorGroup, waterY, fishes };
+      });
+
+      // 1. Trees proportional to planet area (never inside ponds or center plaza)
       disposeGroupChildren(floraGroup);
       trees = [];
       const treeTargetCount = Math.min(280, Math.round(115 * Math.pow(scaleFactor, 1.35)));
@@ -561,6 +741,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const tx = wrapCoord(Math.cos(angle) * radius, wSize);
         const tz = wrapCoord(Math.sin(angle) * radius, wSize);
         if (isInRiver(tx, tz, wSize) || wrappedDistance(tx, tz, 0, 0, wSize) < 13) continue;
+        if (pondsList.some((p) => wrappedDistance(tx, tz, p.wx, p.wz, wSize) < p.radius + 2.8)) continue;
         if (Math.abs(wrapDelta(tx, 0, wSize)) < 7 && Math.abs(wrapDelta(tz, 2, wSize)) < 9) continue;
 
         const baseY = groundHeightAt(tx, tz, wSize);
@@ -574,6 +755,23 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         trees.push({ group: tree, wx: tx, wz: tz, baseY });
       }
 
+      // 1b. Wildflower clusters brightening the Peaceful Village & Pond Rims
+      disposeGroupChildren(wildflowersGroup);
+      wildflowers = [];
+      for (let i = 0; i < 42; i += 1) {
+        const a = i * 2.39996 + 0.3;
+        const r = i < 18 ? 5.5 + (i % 6) * 3.8 : 7.0 + (i % 10) * 1.9;
+        const anchor = i >= 30 && pondsList[0] ? pondsList[0] : { wx: 0, wz: 0 };
+        const fx = wrapCoord(anchor.wx + Math.cos(a) * r, wSize);
+        const fz = wrapCoord(anchor.wz + Math.sin(a) * r, wSize);
+        if (isInRiver(fx, fz, wSize) || getPondAt(fx, fz, wSize)) continue;
+        const fy = groundHeightAt(fx, fz, wSize);
+        const cluster = createWildflowerCluster(i);
+        cluster.rotation.y = a;
+        wildflowersGroup.add(cluster);
+        wildflowers.push({ group: cluster, wx: fx, wz: fz, baseY: fy });
+      }
+
       // 2. Wild Grass Specs
       grassSpecs = [];
       const grassTarget = Math.min(MAX_GRASS, Math.round(460 * scaleFactor));
@@ -582,7 +780,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const r = 4 + ((i * 17.7) % Math.max(62, half - 6));
         const gx = wrapCoord(Math.cos(a) * r, wSize);
         const gz = wrapCoord(Math.sin(a) * r, wSize);
-        if (isInRiver(gx, gz, wSize)) continue;
+        if (isInRiver(gx, gz, wSize) || getPondAt(gx, gz, wSize)) continue;
         const gy = groundHeightAt(gx, gz, wSize);
         if (gy > 3.2) continue;
         grassSpecs.push({
@@ -602,10 +800,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const boulderTarget = Math.min(MAX_BOULDERS, Math.round(36 * scaleFactor));
       for (let i = 0; i < boulderTarget; i += 1) {
         const a = i * 2.13;
-        const r = 22 + ((i * 11.3) % Math.max(46, half - 8));
+        const r = 24 + ((i * 11.3) % Math.max(46, half - 8));
         const bx = wrapCoord(Math.cos(a) * r, wSize);
         const bz = wrapCoord(Math.sin(a) * r, wSize);
-        if (isInRiver(bx, bz, wSize)) continue;
+        if (isInRiver(bx, bz, wSize) || getPondAt(bx, bz, wSize)) continue;
         boulderSpecs.push({
           wx: bx,
           wz: bz,
@@ -619,59 +817,89 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         });
       }
 
-      // 4. Resource Nodes across the whole Earth
+      // 4. Resource Nodes across the whole Earth (pushed clear of pond centers)
       disposeGroupChildren(resourceGroup);
-      resourceNodes = buildResourceSpecsForWorld(wSize).map((spec, idx) => {
-        const group = createResourceNodeModel(spec.type);
-        const baseY = groundHeightAt(spec.wx, spec.wz, wSize);
-        group.userData.nodeIndex = idx;
-        const rememberedRespawn = nodeRespawnMemory.get(spec.id) || 0;
-        const isCollected = rememberedRespawn > 0;
-        group.visible = !isCollected;
-        resourceGroup.add(group);
-        return {
-          id: spec.id,
-          type: spec.type,
-          wx: spec.wx,
-          wz: spec.wz,
-          baseY,
-          collected: isCollected,
-          respawnAt: rememberedRespawn,
-          group,
-        };
-      });
+      resourceNodes = buildResourceSpecsForWorld(wSize)
+        .filter((spec) => !pondsList.some((p) => wrappedDistance(spec.wx, spec.wz, p.wx, p.wz, wSize) < p.radius + 1.2))
+        .map((spec, idx) => {
+          const group = createResourceNodeModel(spec.type);
+          const baseY = groundHeightAt(spec.wx, spec.wz, wSize);
+          group.userData.nodeIndex = idx;
+          const rememberedRespawn = nodeRespawnMemory.get(spec.id) || 0;
+          const isCollected = rememberedRespawn > 0;
+          group.visible = !isCollected;
+          resourceGroup.add(group);
+          return {
+            id: spec.id,
+            type: spec.type,
+            wx: spec.wx,
+            wz: spec.wz,
+            baseY,
+            collected: isCollected,
+            respawnAt: rememberedRespawn,
+            group,
+          };
+        });
 
-      // 5. Wildlife proportional to world scale
+      // 5. Wild Beasts strictly inside Distant Mountain Highlands (>= 48m from Peaceful Village!)
       disposeGroupChildren(animalsGroup);
-      const animalCount = Math.min(10, 4 + Math.floor((wSize - WORLD_BASE_SIZE) / 64) * 2);
+      const animalCount = Math.min(14, 6 + Math.floor((wSize - WORLD_BASE_SIZE) / 64) * 2);
       animals = [];
-      const baseHomes = [
-        { wx: -19, wz: -12, type: 'serigala' as const },
-        { wx: -22, wz: 26, type: 'babi_hutan' as const },
-        { wx: 24, wz: -18, type: 'serigala' as const },
-        { wx: 16, wz: 32, type: 'babi_hutan' as const },
+
+      // Collect genuine mountain peak coordinates >= 48m from Desa Damai
+      const mountainSpawns: Array<{ wx: number; wz: number }> = [];
+      for (let i = 0; i < 64 && mountainSpawns.length < animalCount; i += 1) {
+        const angle = -Math.PI * 0.72 + ((i % 16) / 16) * Math.PI * 2;
+        const dist = 48 + Math.floor(i / 16) * 14;
+        if (dist > half - 8) continue;
+        const mx = wrapCoord(Math.cos(angle) * dist, wSize);
+        const mz = wrapCoord(Math.sin(angle) * dist, wSize);
+        if (isInRiver(mx, mz, wSize) || getPondAt(mx, mz, wSize)) continue;
+        if (wrappedDistance(mx, mz, 0, 0, wSize) < 46) continue;
+        if (groundHeightAt(mx, mz, wSize) >= 2.0) {
+          mountainSpawns.push({ wx: mx, wz: mz });
+        }
+      }
+
+      // Deterministic mountain ridge fallbacks if scale expands
+      const fallbackSpawns = [
+        { wx: 44, wz: -44 },
+        { wx: 52, wz: -34 },
+        { wx: -46, wz: 46 },
+        { wx: 36, wz: -56 },
+        { wx: -56, wz: 36 },
+        { wx: 58, wz: -48 },
+        { wx: -48, wz: 56 },
+        { wx: 64, wz: -38 },
       ];
+      while (mountainSpawns.length < animalCount) {
+        const fb = fallbackSpawns[mountainSpawns.length % fallbackSpawns.length];
+        mountainSpawns.push({
+          wx: wrapCoord(fb.wx, wSize),
+          wz: wrapCoord(fb.wz, wSize),
+        });
+      }
+
       for (let i = 0; i < animalCount; i += 1) {
-        const preset = baseHomes[i];
-        const type = preset ? preset.type : i % 2 === 0 ? 'serigala' : 'babi_hutan';
-        const angle = i * 2.1 + 0.4;
-        const dist = Math.min(half - 10, 46 + i * 11);
-        const homeWX = preset ? preset.wx : wrapCoord(Math.cos(angle) * dist, wSize);
-        const homeWZ = preset ? preset.wz : wrapCoord(Math.sin(angle) * dist, wSize);
-        const group = createWildAnimal(type);
+        const species = WILD_BEAST_SPECIES[i % WILD_BEAST_SPECIES.length];
+        const spawn = mountainSpawns[i];
+        const group = createWildAnimal(species.id);
         animalsGroup.add(group);
         animals.push({
-          id: `${type}-${i}`,
-          type,
+          id: `${species.id}-${i}`,
+          type: species.id,
+          name: species.name,
           group,
-          health: type === 'serigala' ? 58 : 80,
-          maxHealth: type === 'serigala' ? 58 : 80,
+          health: species.maxHealth,
+          maxHealth: species.maxHealth,
+          attackDamage: species.attackDamage,
+          moveSpeed: species.moveSpeed,
           respawnAt: 0,
           lastAttackAt: 0,
-          homeWX,
-          homeWZ,
-          wx: homeWX,
-          wz: homeWZ,
+          homeWX: spawn.wx,
+          homeWZ: spawn.wz,
+          wx: spawn.wx,
+          wz: spawn.wz,
         });
       }
     };
@@ -752,6 +980,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     let pendingNode: ResourceNode | null = null;
     let pendingPlotId: string | null = null;
     let pendingAnimal: WildAnimal | null = null;
+    let pendingPond: PondSceneEntry | null = null;
+    let lastFishAt = -10;
     let isClickMoving = false;
     let swingTimer = 0;
     let lastMoveSent = 0;
@@ -777,6 +1007,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       if (event.code === 'Space') {
         event.preventDefault();
         actionsRef.current.gatherNearest();
+      } else if (event.code === 'KeyF') {
+        event.preventDefault();
+        actionsRef.current.castFishingNearest();
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
@@ -789,6 +1022,22 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    };
+
+    const setPondFishingDestination = (entry: PondSceneEntry) => {
+      const wSize = worldSizeRef.current;
+      const dx = wrapDelta(playerWX, entry.pond.wx, wSize);
+      const dz = wrapDelta(playerWZ, entry.pond.wz, wSize);
+      const len = Math.max(0.01, Math.hypot(dx, dz));
+      const bankRadius = entry.pond.radius + 1.05;
+      pendingNode = null;
+      pendingPlotId = null;
+      pendingAnimal = null;
+      pendingPond = entry;
+      moveTargetWX = wrapCoord(entry.pond.wx + (dx / len) * bankRadius, wSize);
+      moveTargetWZ = wrapCoord(entry.pond.wz + (dz / len) * bankRadius, wSize);
+      isClickMoving = true;
+      moveRing.visible = true;
     };
 
     const triggerTapAction = (clientX: number, clientY: number) => {
@@ -807,7 +1056,22 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 2. Check Visible Resource Nodes
+      // 2. Check Scenic Ponds (Click pond water / lotus / fish to walk to bank & cast line)
+      const visiblePondObjects = pondEntries
+        .filter((e) => e.waterMesh.visible)
+        .flatMap((e) => [e.waterMesh, e.decorGroup, ...e.fishes.map((f) => f.mesh)]);
+      const pondHit = raycaster.intersectObjects(visiblePondObjects, true)[0];
+      if (pondHit) {
+        let obj: THREE.Object3D | null = pondHit.object;
+        while (obj && !obj.userData.pondId) obj = obj.parent;
+        const pondEntry = obj ? pondEntries.find((e) => e.pond.id === obj?.userData.pondId) : null;
+        if (pondEntry) {
+          setPondFishingDestination(pondEntry);
+          return;
+        }
+      }
+
+      // 3. Check Visible Resource Nodes
       const activeNodes = resourceNodes.filter((n) => !n.collected && n.group.visible);
       const nodeHit = raycaster.intersectObjects(activeNodes.map((n) => n.group), true)[0];
       if (nodeHit) {
@@ -818,6 +1082,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = node;
           pendingPlotId = null;
           pendingAnimal = null;
+          pendingPond = null;
           moveTargetWX = node.wx;
           moveTargetWZ = node.wz;
           isClickMoving = true;
@@ -826,7 +1091,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 3. Check Farm Plots
+      // 4. Check Farm Plots
       const plotHit = raycaster.intersectObjects(
         Array.from(farmPlotMeshes.values()).filter((p) => p.mesh.visible).map((p) => p.mesh),
         false,
@@ -837,6 +1102,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = null;
           pendingPlotId = String(plotHit.object.userData.plotId);
           pendingAnimal = null;
+          pendingPond = null;
           moveTargetWX = entry.wx;
           moveTargetWZ = entry.wz;
           isClickMoving = true;
@@ -845,17 +1111,18 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 4. Check Wild Animals
+      // 5. Check Wild Animals
       const aliveAnimals = animals.filter((a) => a.health > 0 && a.group.visible);
       const animalHit = raycaster.intersectObjects(aliveAnimals.map((a) => a.group), true)[0];
       if (animalHit) {
-        const animal = aliveAnimals.find(
-          (a) => animalHit.object === a.group || animalHit.object.parent === a.group,
-        );
+        let obj: THREE.Object3D | null = animalHit.object;
+        while (obj && !aliveAnimals.some((a) => a.group === obj)) obj = obj.parent;
+        const animal = aliveAnimals.find((a) => a.group === obj);
         if (animal) {
           pendingNode = null;
           pendingPlotId = null;
           pendingAnimal = animal;
+          pendingPond = null;
           moveTargetWX = animal.wx;
           moveTargetWZ = animal.wz;
           isClickMoving = true;
@@ -864,12 +1131,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 5. Click Terrain to Walk Anywhere on the Globe
+      // 6. Click Terrain to Walk Anywhere on the Globe
       const groundHit = raycaster.intersectObject(terrainMesh, false)[0];
       if (groundHit) {
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
+        pendingPond = null;
         moveTargetWX = wrapCoord(playerWX + groundHit.point.x, wSize);
         moveTargetWZ = wrapCoord(playerWZ + groundHit.point.z, wSize);
         isClickMoving = true;
@@ -957,6 +1225,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = bestNode;
           pendingPlotId = null;
           pendingAnimal = null;
+          pendingPond = null;
           moveTargetWX = bestNode.wx;
           moveTargetWZ = bestNode.wz;
           isClickMoving = true;
@@ -979,10 +1248,26 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingNode = null;
           pendingPlotId = null;
           pendingAnimal = bestAnimal;
+          pendingPond = null;
           moveTargetWX = bestAnimal.wx;
           moveTargetWZ = bestAnimal.wz;
           isClickMoving = true;
           moveRing.visible = true;
+        }
+      },
+      castFishingNearest: () => {
+        const wSize = worldSizeRef.current;
+        let bestPond: PondSceneEntry | null = null;
+        let bestDist = Infinity;
+        for (const entry of pondEntries) {
+          const d = wrappedDistance(entry.pond.wx, entry.pond.wz, playerWX, playerWZ, wSize);
+          if (d < bestDist) {
+            bestDist = d;
+            bestPond = entry;
+          }
+        }
+        if (bestPond) {
+          setPondFishingDestination(bestPond);
         }
       },
       moveToHome: (homePos) => {
@@ -990,6 +1275,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
+        pendingPond = null;
         playerWX = wrapCoord(homePos.x, wSize);
         playerWZ = wrapCoord(homePos.z + 3.2, wSize);
         isClickMoving = false;
@@ -1063,6 +1349,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     };
 
     const updateTerrainGeometry = (snapX: number, snapZ: number, wSize: number) => {
+      const pondsList = getWorldPonds(wSize);
       for (let i = 0; i < posAttr.count; i += 1) {
         const lx = baseLocalX[i];
         const lz = baseLocalZ[i];
@@ -1074,7 +1361,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         const rz = riverCenterZ(wx, wSize);
         const rDist = Math.abs(wrapDelta(wz, rz, wSize));
-        if (rDist < 5.2) {
+        const nearPond = pondsList.some((p) => wrappedDistance(wx, wz, p.wx, p.wz, wSize) < p.radius + 1.6);
+        if (rDist < 5.2 || nearPond) {
           _colorA.setHex(0xb8a378);
         } else if (rawY > 2.8) {
           _colorA.setHex(0x6b706b);
@@ -1177,6 +1465,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
+        pendingPond = null;
         moveRing.visible = false;
         const len = Math.hypot(moveX, moveZ);
         playerWX = wrapCoord(playerWX + (moveX / len) * moveSpeed * delta, wSize);
@@ -1191,7 +1480,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const dx = wrapDelta(moveTargetWX, playerWX, wSize);
         const dz = wrapDelta(moveTargetWZ, playerWZ, wSize);
         const dist = Math.hypot(dx, dz);
-        const arriveRadius = pendingAnimal || pendingNode || pendingPlotId ? 1.85 : 0.28;
+        const arriveRadius = pendingAnimal || pendingNode || pendingPlotId ? 1.85 : pendingPond ? 1.45 : 0.28;
 
         if (dist > arriveRadius) {
           const step = Math.min(dist, moveSpeed * delta);
@@ -1217,6 +1506,36 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             onFarmPlotRef.current(pendingPlotId);
             pendingPlotId = null;
           }
+          if (pendingPond) {
+            const pondTarget = pendingPond;
+            pendingPond = null;
+            const faceX = wrapDelta(pondTarget.pond.wx, playerWX, wSize);
+            const faceZ = wrapDelta(pondTarget.pond.wz, playerWZ, wSize);
+            playerGroup.rotation.y = Math.atan2(faceX, faceZ);
+            const activeRod = fishingRodRef.current;
+            if (!activeRod) {
+              onFishingBlockedRef.current(
+                'Kamu belum punya Alat Pancing! Buat Joran Pancing Bambu (2 Kayu + 2 Serat) di tab Tempa & Lab.',
+              );
+              spawnPopup(playerWX, playerWZ, 'Butuh Joran Pancing!', '#fbbf24');
+            } else if (elapsed - lastFishAt < 1.35) {
+              spawnPopup(playerWX, playerWZ, 'Tarik umpan...', '#38bdf8');
+            } else {
+              lastFishAt = elapsed;
+              swingTimer = 0.45;
+              const fishId = pickStrangeFish(pondTarget.pond, activeRod);
+              const fishMeta = FISH_SPECIES.find((f) => f.id === fishId) || FISH_SPECIES[0];
+              bobberState = {
+                active: true,
+                wx: wrapCoord(pondTarget.pond.wx + (Math.random() - 0.5) * pondTarget.pond.radius * 0.7, wSize),
+                wz: wrapCoord(pondTarget.pond.wz + (Math.random() - 0.5) * pondTarget.pond.radius * 0.7, wSize),
+                y: pondTarget.waterY + 0.06,
+                until: elapsed + 1.15,
+              };
+              spawnPopup(pondTarget.pond.wx, pondTarget.pond.wz, `+ ${fishMeta.name}`, '#38bdf8');
+              onCatchFishRef.current(fishId, pondTarget.pond.name);
+            }
+          }
           if (pendingAnimal && pendingAnimal.health > 0) {
             swingTimer = 0.35;
             const dmg = weaponDamageRef.current;
@@ -1224,15 +1543,19 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             spawnPopup(pendingAnimal.wx, pendingAnimal.wz, `-${dmg}`, '#f87171');
             if (pendingAnimal.health <= 0) {
               pendingAnimal.group.visible = false;
-              pendingAnimal.respawnAt = elapsed + 20;
+              pendingAnimal.respawnAt = elapsed + 22;
               spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Buruan Didapat!', '#fbbf24');
               onDefeatRef.current(pendingAnimal.type);
             } else {
               const pushX = wrapDelta(pendingAnimal.wx, playerWX, wSize);
               const pushZ = wrapDelta(pendingAnimal.wz, playerWZ, wSize);
               const pLen = Math.max(0.01, Math.hypot(pushX, pushZ));
-              pendingAnimal.wx = wrapCoord(pendingAnimal.wx + (pushX / pLen) * 0.55, wSize);
-              pendingAnimal.wz = wrapCoord(pendingAnimal.wz + (pushZ / pLen) * 0.55, wSize);
+              const nextBeastX = wrapCoord(pendingAnimal.wx + (pushX / pLen) * 0.55, wSize);
+              const nextBeastZ = wrapCoord(pendingAnimal.wz + (pushZ / pLen) * 0.55, wSize);
+              if (wrappedDistance(nextBeastX, nextBeastZ, 0, 0, wSize) >= SAFE_BEAST_EXCLUSION_RADIUS) {
+                pendingAnimal.wx = nextBeastX;
+                pendingAnimal.wz = nextBeastZ;
+              }
             }
             pendingAnimal = null;
           }
@@ -1302,13 +1625,86 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const ringX = wrapDelta(0, playerWX, wSize);
       const ringZ = wrapDelta(0, playerWZ, wSize);
       if (Math.hypot(ringX, ringZ) < HORIZON_VISIBLE_RADIUS) {
+        const originGroundY = groundHeightAt(0, 0, wSize);
+        const drop0 = earthCurvatureDrop(ringX, ringZ, wSize);
         plazaRing.visible = true;
-        plazaRing.position.set(ringX, groundHeightAt(0, 0, wSize) + 0.03 - earthCurvatureDrop(ringX, ringZ, wSize), ringZ);
+        plazaRing.position.set(ringX, originGroundY + 0.03 - drop0, ringZ);
+        villageLandmark.visible = true;
+        villageLandmark.position.set(ringX, originGroundY - drop0, ringZ);
+        villageHearthLight.intensity = 2.2 + Math.sin(elapsed * 9) * 0.35;
+        villageHearthLight.position.set(ringX - 4.2, originGroundY + 1.35 - drop0, ringZ - 2.4);
       } else {
         plazaRing.visible = false;
+        villageLandmark.visible = false;
+        villageHearthLight.intensity = 0;
       }
 
-      // Position trees relative to player with curvature drop
+      // Position Scenic Ponds & Animate Swimming Strange Fish
+      for (const entry of pondEntries) {
+        const rx = wrapDelta(entry.pond.wx, playerWX, wSize);
+        const rz = wrapDelta(entry.pond.wz, playerWZ, wSize);
+        const vis = Math.hypot(rx, rz) < HORIZON_VISIBLE_RADIUS;
+        entry.waterMesh.visible = vis;
+        entry.decorGroup.visible = vis;
+        if (!vis) {
+          for (const f of entry.fishes) f.mesh.visible = false;
+          continue;
+        }
+        const drop = earthCurvatureDrop(rx, rz, wSize);
+        const surfaceY = entry.waterY - drop;
+        entry.waterMesh.position.set(rx, surfaceY + Math.sin(elapsed * 1.4 + entry.pond.wx) * 0.015, rz);
+        entry.decorGroup.position.set(rx, surfaceY, rz);
+
+        for (let fi = 0; fi < entry.fishes.length; fi += 1) {
+          const fish = entry.fishes[fi];
+          fish.mesh.visible = true;
+          const a = fish.angle + elapsed * fish.speed;
+          const fx = rx + Math.cos(a) * fish.orbitRadius;
+          const fz = rz + Math.sin(a) * fish.orbitRadius;
+          const fy = surfaceY + fish.depthOffset + Math.sin(elapsed * 2.5 + fi) * 0.04;
+          fish.mesh.position.set(fx, fy, fz);
+          const heading = a + (fish.speed >= 0 ? Math.PI / 2 : -Math.PI / 2);
+          fish.mesh.rotation.y = -heading;
+          const tailPivot = fish.mesh.userData.tailPivot as THREE.Group | undefined;
+          if (tailPivot) {
+            tailPivot.rotation.y = Math.sin(elapsed * 11 + fi * 1.7) * 0.42;
+          }
+        }
+      }
+
+      // Animated Fishing Bobber
+      if (bobberState.active && elapsed < bobberState.until) {
+        const brx = wrapDelta(bobberState.wx, playerWX, wSize);
+        const brz = wrapDelta(bobberState.wz, playerWZ, wSize);
+        fishingBobber.visible = true;
+        fishingBobber.position.set(
+          brx,
+          bobberState.y - earthCurvatureDrop(brx, brz, wSize) + Math.sin(elapsed * 10) * 0.06,
+          brz,
+        );
+      } else {
+        bobberState.active = false;
+        fishingBobber.visible = false;
+      }
+
+      // Dusk/Night Fireflies drifting gracefully around the peaceful center
+      fireflyPoints.visible = isNight || isDusk;
+      if (fireflyPoints.visible) {
+        for (let i = 0; i < FIREFLY_COUNT; i += 1) {
+          const ff = fireflyBase[i];
+          const wx = Math.cos(ff.angle + elapsed * ff.speed * 0.12) * ff.radius;
+          const wz = Math.sin(ff.angle + elapsed * ff.speed * 0.12) * ff.radius;
+          const rx = wrapDelta(wx, playerWX, wSize);
+          const rz = wrapDelta(wz, playerWZ, wSize);
+          const baseY = groundHeightAt(wx, wz, wSize) - earthCurvatureDrop(rx, rz, wSize);
+          fireflyPositions[i * 3] = rx;
+          fireflyPositions[i * 3 + 1] = baseY + 1.1 + Math.sin(elapsed * 2.4 + ff.phase) * 0.45;
+          fireflyPositions[i * 3 + 2] = rz;
+        }
+        (fireflyGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+
+      // Position trees & wildflowers relative to player with curvature drop
       for (const t of trees) {
         const rx = wrapDelta(t.wx, playerWX, wSize);
         const rz = wrapDelta(t.wz, playerWZ, wSize);
@@ -1317,6 +1713,16 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         } else {
           t.group.visible = true;
           t.group.position.set(rx, t.baseY - 0.05 - earthCurvatureDrop(rx, rz, wSize), rz);
+        }
+      }
+      for (const fl of wildflowers) {
+        const rx = wrapDelta(fl.wx, playerWX, wSize);
+        const rz = wrapDelta(fl.wz, playerWZ, wSize);
+        if (Math.hypot(rx, rz) > 64) {
+          fl.group.visible = false;
+        } else {
+          fl.group.visible = true;
+          fl.group.position.set(rx, fl.baseY - earthCurvatureDrop(rx, rz, wSize), rz);
         }
       }
 
@@ -1443,7 +1849,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         });
       });
 
-      // Wildlife AI (wrapped planetary coordinates)
+      // Mountain Beasts AI (strictly barred from entering Peaceful Village around (0,0)!)
+      const playerSafe = isPeacefulVillageZone(playerWX, playerWZ, wSize);
       for (const animal of animals) {
         if (animal.health <= 0) {
           if (animal.respawnAt && elapsed >= animal.respawnAt) {
@@ -1458,18 +1865,25 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const dxPlayer = wrapDelta(playerWX, animal.wx, wSize);
         const dzPlayer = wrapDelta(playerWZ, animal.wz, wSize);
         const dPlayer = Math.hypot(dxPlayer, dzPlayer);
-        if (dPlayer < 7.5) {
-          if (dPlayer > 1.5) {
-            const speed = delta * (animal.type === 'serigala' ? 1.8 : 1.3);
-            animal.wx = wrapCoord(animal.wx + (dxPlayer / dPlayer) * speed, wSize);
-            animal.wz = wrapCoord(animal.wz + (dzPlayer / dPlayer) * speed, wSize);
-            animal.group.rotation.y = Math.atan2(dxPlayer, dzPlayer) - Math.PI / 2;
-            animal.group.userData.legs.forEach((leg: THREE.Mesh, idx: number) => {
-              leg.rotation.x = Math.sin(elapsed * 8 + idx * Math.PI) * 0.45;
-            });
-          } else if (elapsed - animal.lastAttackAt > 1.4) {
+        const distFromHome = wrappedDistance(animal.wx, animal.wz, animal.homeWX, animal.homeWZ, wSize);
+
+        if (!playerSafe && dPlayer < 8.5 && distFromHome < 18) {
+          if (dPlayer > 1.55) {
+            const speed = delta * animal.moveSpeed;
+            const candX = wrapCoord(animal.wx + (dxPlayer / dPlayer) * speed, wSize);
+            const candZ = wrapCoord(animal.wz + (dzPlayer / dPlayer) * speed, wSize);
+            // Enforce Peace Barrier around Desa Damai
+            if (wrappedDistance(candX, candZ, 0, 0, wSize) >= SAFE_BEAST_EXCLUSION_RADIUS) {
+              animal.wx = candX;
+              animal.wz = candZ;
+              animal.group.rotation.y = Math.atan2(dxPlayer, dzPlayer) - Math.PI / 2;
+              animal.group.userData.legs.forEach((leg: THREE.Mesh, idx: number) => {
+                leg.rotation.x = Math.sin(elapsed * 8 + idx * Math.PI) * 0.45;
+              });
+            }
+          } else if (elapsed - animal.lastAttackAt > 1.45) {
             animal.lastAttackAt = elapsed;
-            const dmg = Math.max(3, Math.round((animal.type === 'serigala' ? 14 : 20) - armorDefenseRef.current * 0.25));
+            const dmg = Math.max(4, Math.round(animal.attackDamage - armorDefenseRef.current * 0.25));
             spawnPopup(playerWX, playerWZ, `-${dmg} HP`, '#ef4444');
             onDamageRef.current(dmg);
           }
@@ -1477,8 +1891,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           const dxHome = wrapDelta(animal.homeWX, animal.wx, wSize);
           const dzHome = wrapDelta(animal.homeWZ, animal.wz, wSize);
           const dHome = Math.hypot(dxHome, dzHome);
-          if (dHome > 0.5) {
-            const speed = delta * 0.6;
+          if (dHome > 0.6) {
+            const speed = delta * 0.75;
             animal.wx = wrapCoord(animal.wx + (dxHome / dHome) * speed, wSize);
             animal.wz = wrapCoord(animal.wz + (dzHome / dHome) * speed, wSize);
             animal.group.rotation.y = Math.atan2(dxHome, dzHome) - Math.PI / 2;
@@ -1656,6 +2070,32 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
         });
 
+        for (const animal of animals) {
+          if (animal.health > 0 && animal.group.visible && Math.hypot(animal.group.position.x, animal.group.position.z) < 22) {
+            projectToTag(
+              `beast-${animal.id}`,
+              animal.group.position,
+              2.2,
+              animal.name,
+              `Hewan Buas · HP ${animal.health}/${animal.maxHealth}`,
+              '#fda4af',
+            );
+          }
+        }
+
+        for (const entry of pondEntries) {
+          if (entry.waterMesh.visible && Math.hypot(entry.waterMesh.position.x, entry.waterMesh.position.z) < 24) {
+            projectToTag(
+              `pond-${entry.pond.id}`,
+              entry.waterMesh.position,
+              1.6,
+              entry.pond.name,
+              'Klik kolam untuk memancing ikan aneh',
+              '#38bdf8',
+            );
+          }
+        }
+
         let nearestLabel: string | null = null;
         let nearestDist = 5.5;
         const nearbyNodes: Array<{ x: number; z: number; type: ResourceType }> = [];
@@ -1668,6 +2108,15 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             nearestLabel = RESOURCE_NAMES[node.type];
           }
         }
+
+        const zone = getZoneSafety(playerWX, playerWZ, wSize);
+        const closestPond = findNearestPond(playerWX, playerWZ, wSize);
+        const pondCoords = pondEntries.map((e) => ({
+          id: e.pond.id,
+          x: e.pond.wx,
+          z: e.pond.wz,
+          name: e.pond.name,
+        }));
 
         setProjectedTags(nextTags);
 
@@ -1700,8 +2149,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           playerX: Math.round(playerWX),
           playerZ: Math.round(playerWZ),
           biomeName: detectBiome(playerWX, playerWZ, wSize),
+          zoneSafety: zone.level,
+          zoneLabel: zone.label,
           nearestLabel,
+          nearestPondName: closestPond.pond ? closestPond.pond.name : null,
+          nearestPondDist: Math.round(closestPond.distance),
           nearbyNodes,
+          pondCoords,
         });
       }
 

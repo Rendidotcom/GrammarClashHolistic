@@ -449,6 +449,16 @@ function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
       .filter((v): v is string => typeof v === 'string' && VALID_VEHICLE_SET.has(v))
       .slice(0, 20);
   }
+  if (Array.isArray(obj.discoveredFish)) {
+    out.discoveredFish = obj.discoveredFish
+      .filter((f): f is string => typeof f === 'string')
+      .slice(0, 40);
+  }
+  if (Array.isArray(obj.discoveredBeasts)) {
+    out.discoveredBeasts = obj.discoveredBeasts
+      .filter((b): b is string => typeof b === 'string')
+      .slice(0, 40);
+  }
   if (Number.isFinite(Number(obj.completedDiscoveries))) {
     out.completedDiscoveries = Math.max(0, Math.min(100000, Math.floor(Number(obj.completedDiscoveries))));
   }

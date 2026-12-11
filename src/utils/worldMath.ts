@@ -1,6 +1,8 @@
 export const WORLD_BASE_SIZE = 160;
 export const WORLD_EXPAND_STEP = 64;
 export const PLAYERS_PER_EXPANSION = 10;
+export const PEACEFUL_VILLAGE_RADIUS = 30;
+export const MOUNTAIN_DANGER_MIN_DIST = 44;
 
 export interface WorldMetrics {
   worldTier: number;
@@ -9,6 +11,18 @@ export interface WorldMetrics {
   worldPopulation: number;
   nextExpansionAt: number;
 }
+
+export interface WorldPond {
+  id: string;
+  name: string;
+  wx: number;
+  wz: number;
+  radius: number;
+  biome: 'desa' | 'hutan' | 'lembah';
+  rarityBonus: number;
+}
+
+export type ZoneSafety = 'safe' | 'wild' | 'danger';
 
 export function computeWorldMetrics(effectivePlayers: number, activeCount = effectivePlayers): WorldMetrics {
   const safeCount = Math.max(1, Math.floor(effectivePlayers));
@@ -55,7 +69,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 export function riverCenterZ(x: number, worldSize = WORLD_BASE_SIZE): number {
   const ax = (x / worldSize) * Math.PI * 2;
-  return 18 + Math.sin(ax * 2) * 8.5 + Math.cos(ax) * 3.5;
+  return 20 + Math.sin(ax * 2) * 7.5 + Math.cos(ax) * 3.0;
 }
 
 export function isInRiver(x: number, z: number, worldSize = WORLD_BASE_SIZE): boolean {
@@ -64,28 +78,113 @@ export function isInRiver(x: number, z: number, worldSize = WORLD_BASE_SIZE): bo
 }
 
 /**
- * Strictly periodic terrain height across [-worldSize/2, +worldSize/2)
- * so wrapping around the Earth has zero seam or cliff at any meridian.
+ * Scenic fishable ponds scattered across safe & wild regions of the Earth.
+ * Each pond lies well clear of the main winding river and offers varied strange fish.
  */
-export function groundHeightAt(x: number, z: number, worldSize = WORLD_BASE_SIZE): number {
-  const wx = wrapCoord(x, worldSize);
-  const wz = wrapCoord(z, worldSize);
+export function getWorldPonds(worldSize = WORLD_BASE_SIZE): WorldPond[] {
+  const core: WorldPond[] = [
+    {
+      id: 'telaga-desa',
+      name: 'Telaga Teratai Desa Damai',
+      wx: 12.5,
+      wz: -8.5,
+      radius: 5.8,
+      biome: 'desa',
+      rarityBonus: 0,
+    },
+    {
+      id: 'kolam-kristal',
+      name: 'Kolam Kristal Hutan Tropis',
+      wx: -26,
+      wz: -15,
+      radius: 6.4,
+      biome: 'hutan',
+      rarityBonus: 1,
+    },
+    {
+      id: 'danau-purba',
+      name: 'Danau Lumut Purba',
+      wx: 20,
+      wz: 42,
+      radius: 6.8,
+      biome: 'lembah',
+      rarityBonus: 2,
+    },
+  ];
+
+  const extra = Math.max(0, Math.floor((worldSize - WORLD_BASE_SIZE) / 64) * 2);
+  const half = worldSize / 2;
+  for (let i = 0; i < extra; i += 1) {
+    const angle = i * 2.45 + 1.1;
+    const dist = Math.min(half - 16, 68 + i * 16);
+    const wx = Number(wrapCoord(Math.cos(angle) * dist, worldSize).toFixed(1));
+    const wz = Number(wrapCoord(Math.sin(angle) * dist, worldSize).toFixed(1));
+    if (isInRiver(wx, wz, worldSize)) continue;
+    core.push({
+      id: `kolam-ekspansi-${i + 1}`,
+      name: `Sendang Aneh Sektor ${i + 1}`,
+      wx,
+      wz,
+      radius: 6.0,
+      biome: i % 2 === 0 ? 'hutan' : 'lembah',
+      rarityBonus: 1 + (i % 2),
+    });
+  }
+
+  return core;
+}
+
+export function getPondAt(x: number, z: number, worldSize = WORLD_BASE_SIZE): WorldPond | null {
+  for (const pond of getWorldPonds(worldSize)) {
+    if (wrappedDistance(x, z, pond.wx, pond.wz, worldSize) <= pond.radius + 0.6) {
+      return pond;
+    }
+  }
+  return null;
+}
+
+export function findNearestPond(
+  x: number,
+  z: number,
+  worldSize = WORLD_BASE_SIZE,
+): { pond: WorldPond; distance: number } {
+  const ponds = getWorldPonds(worldSize);
+  let best = ponds[0];
+  let bestDist = Infinity;
+  for (const pond of ponds) {
+    const d = wrappedDistance(x, z, pond.wx, pond.wz, worldSize);
+    if (d < bestDist) {
+      bestDist = d;
+      best = pond;
+    }
+  }
+  return { pond: best, distance: bestDist };
+}
+
+/**
+ * Raw elevation before pond basin carving so we can align water surfaces cleanly.
+ */
+function baseElevationAt(wx: number, wz: number, worldSize: number): number {
   const ax = (wx / worldSize) * Math.PI * 2;
   const az = (wz / worldSize) * Math.PI * 2;
   const distFromCenter = wrappedDistance(wx, wz, 0, 0, worldSize);
 
-  const settlementFlat = smoothstep(10, 26, distFromCenter);
+  const settlementFlat = smoothstep(16, 30, distFromCenter);
 
   let hill =
-    (Math.sin(ax * 2) * Math.cos(az * 2) * 1.8 +
-      Math.sin(ax * 4 + 1.3) * Math.sin(az * 4 + 0.7) * 0.68) *
+    (Math.sin(ax * 2) * Math.cos(az * 2) * 1.65 +
+      Math.sin(ax * 4 + 1.3) * Math.sin(az * 4 + 0.7) * 0.62) *
     settlementFlat;
 
-  // Periodic rocky mineral highlands
+  // Dramatic rocky mountain highlands kept far outside the peaceful village
+  const mountainDistanceMask = smoothstep(34, 48, distFromCenter);
   const highlandWave = Math.max(0, Math.sin(ax) * -Math.sin(az));
-  hill += Math.pow(highlandWave, 1.45) * 5.4;
+  const secondaryRidge = Math.max(0, Math.cos(ax * 1.5 + 0.6) * Math.sin(az * 1.5 - 0.5));
+  hill +=
+    (Math.pow(highlandWave, 1.3) * 8.2 + Math.pow(secondaryRidge, 1.6) * 4.4) *
+    mountainDistanceMask;
 
-  // Riverbed carving (wrapped across Z too)
+  // Riverbed carving
   const rz = riverCenterZ(wx, worldSize);
   const riverDist = Math.abs(wrapDelta(wz, rz, worldSize));
   if (riverDist < 6.8) {
@@ -99,6 +198,63 @@ export function groundHeightAt(x: number, z: number, worldSize = WORLD_BASE_SIZE
   }
 
   return hill;
+}
+
+export function pondWaterSurfaceY(pond: WorldPond, worldSize = WORLD_BASE_SIZE): number {
+  // Sample gentle rim height around pond center so pond water rests below the grassy bank
+  const rim = baseElevationAt(pond.wx, pond.wz, worldSize);
+  return rim - 0.14;
+}
+
+/**
+ * Strictly periodic terrain height across [-worldSize/2, +worldSize/2)
+ * so wrapping around the Earth has zero seam or cliff at any meridian.
+ */
+export function groundHeightAt(x: number, z: number, worldSize = WORLD_BASE_SIZE): number {
+  const wx = wrapCoord(x, worldSize);
+  const wz = wrapCoord(z, worldSize);
+  let hill = baseElevationAt(wx, wz, worldSize);
+
+  // Sculpt tranquil pond basins with smooth walkable shorebanks
+  const ponds = getWorldPonds(worldSize);
+  for (const pond of ponds) {
+    const d = wrappedDistance(wx, wz, pond.wx, pond.wz, worldSize);
+    const outerRim = pond.radius + 3.2;
+    if (d < outerRim) {
+      const targetRimY = baseElevationAt(pond.wx, pond.wz, worldSize);
+      const bankBlend = 1 - smoothstep(pond.radius, outerRim, d);
+      hill = hill * (1 - bankBlend) + targetRimY * bankBlend;
+      if (d < pond.radius + 0.4) {
+        const basinDepth = 1 - smoothstep(pond.radius * 0.3, pond.radius + 0.4, d);
+        hill -= basinDepth * 1.15;
+      }
+    }
+  }
+
+  return hill;
+}
+
+export function isPeacefulVillageZone(wx: number, wz: number, worldSize = WORLD_BASE_SIZE): boolean {
+  return wrappedDistance(wx, wz, 0, 0, worldSize) <= PEACEFUL_VILLAGE_RADIUS;
+}
+
+export function isDangerMountainZone(wx: number, wz: number, worldSize = WORLD_BASE_SIZE): boolean {
+  const dist = wrappedDistance(wx, wz, 0, 0, worldSize);
+  if (dist < MOUNTAIN_DANGER_MIN_DIST) return false;
+  return groundHeightAt(wx, wz, worldSize) >= 2.15;
+}
+
+export function getZoneSafety(wx: number, wz: number, worldSize = WORLD_BASE_SIZE): {
+  level: ZoneSafety;
+  label: string;
+} {
+  if (isPeacefulVillageZone(wx, wz, worldSize)) {
+    return { level: 'safe', label: 'Desa Damai · Zona Aman' };
+  }
+  if (isDangerMountainZone(wx, wz, worldSize)) {
+    return { level: 'danger', label: 'Pegunungan Berbahaya · Hewan Buas' };
+  }
+  return { level: 'wild', label: 'Alam Bebas Nusantara' };
 }
 
 /**

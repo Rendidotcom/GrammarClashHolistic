@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  FISH_SPECIES,
+  type StrangeFishId,
+  type WildBeastId,
+} from '../gameData';
+import type { WorldPond } from '../utils/worldMath';
 
 export type ResourceType =
   | 'kayu'
@@ -38,14 +44,14 @@ export function createGrassTexture(): THREE.CanvasTexture {
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#386234';
+  ctx.fillStyle = '#386836';
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 1800; i += 1) {
+  for (let i = 0; i < 2000; i += 1) {
     const x = (i * 73) % 256;
     const y = (i * 137) % 256;
-    const shade = (i % 5) * 7;
-    ctx.fillStyle = `rgb(${48 + shade}, ${88 + shade}, ${44 + Math.floor(shade / 2)})`;
+    const shade = (i % 6) * 7;
+    ctx.fillStyle = `rgb(${46 + shade}, ${92 + shade}, ${46 + Math.floor(shade / 2)})`;
     ctx.fillRect(x, y, 2, 3);
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -62,13 +68,12 @@ export function createBroadleafTree(variant = 0): THREE.Group {
     color: variant % 2 === 0 ? 0x4b3423 : 0x573d29,
     roughness: 0.94,
   });
-  const leafColors = [0x2a6133, 0x35753d, 0x24562e, 0x3f7f40];
+  const leafColors = [0x2a6936, 0x357b40, 0x245d31, 0x428744];
   const leafMat = new THREE.MeshStandardMaterial({
     color: leafColors[variant % leafColors.length],
-    roughness: 0.86,
+    roughness: 0.84,
   });
 
-  // Root buttresses
   for (let i = 0; i < 4; i += 1) {
     const angle = (i / 4) * Math.PI * 2 + variant * 0.4;
     const root = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.24, 0.95, 6), barkMat);
@@ -79,14 +84,12 @@ export function createBroadleafTree(variant = 0): THREE.Group {
     tree.add(root);
   }
 
-  // Main trunk
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.38, 3.3, 9), barkMat);
   trunk.position.y = 1.65;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   tree.add(trunk);
 
-  // Secondary branches + layered organic canopies
   const crownOffsets = [
     { x: 0, y: 3.7, z: 0, r: 1.55 },
     { x: 0.95, y: 3.15, z: 0.55, r: 1.05 },
@@ -181,6 +184,305 @@ export function createPalmTree(variant = 0): THREE.Group {
   }
 
   return palm;
+}
+
+export function createWildflowerCluster(variant = 0): THREE.Group {
+  const group = new THREE.Group();
+  const stemMat = new THREE.MeshStandardMaterial({ color: 0x3b7a3c, roughness: 0.9 });
+  const palette = [0xfde047, 0xf472b6, 0x38bdf8, 0xfb923c, 0xc084fc];
+  const petalMat = new THREE.MeshStandardMaterial({
+    color: palette[variant % palette.length],
+    roughness: 0.55,
+  });
+
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2 + variant * 0.5;
+    const dist = 0.16 + (i % 2) * 0.12;
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.34, 5), stemMat);
+    stem.position.set(Math.cos(a) * dist, 0.17, Math.sin(a) * dist);
+    group.add(stem);
+    const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), petalMat);
+    bloom.position.set(Math.cos(a) * dist, 0.35, Math.sin(a) * dist);
+    bloom.scale.set(1.2, 0.65, 1.2);
+    group.add(bloom);
+  }
+  return group;
+}
+
+export function createVillageLandmark(): THREE.Group {
+  const village = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.9 });
+  const thatch = new THREE.MeshStandardMaterial({ color: 0x9b7a42, roughness: 0.92 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0x76807c, roughness: 0.9 });
+  const lanternGlow = new THREE.MeshStandardMaterial({
+    color: 0xffd584,
+    emissive: 0xff9f2e,
+    emissiveIntensity: 1.5,
+  });
+
+  // Cozy village pavilion (Pendopo Damai) at (0, -5.2)
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.85, 0.24, 8), stone);
+  floor.position.set(0, 0.12, -5.2);
+  floor.receiveShadow = true;
+  village.add(floor);
+
+  for (const px of [-1.75, 1.75]) {
+    for (const pz of [-6.95, -3.45]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.4, 8), wood);
+      post.position.set(px, 1.3, pz);
+      post.castShadow = true;
+      village.add(post);
+    }
+  }
+
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.45, 4), thatch);
+  roof.position.set(0, 3.1, -5.2);
+  roof.rotation.y = Math.PI / 4;
+  roof.castShadow = true;
+  village.add(roof);
+
+  // Wooden bench inside pavilion
+  const bench = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.55), wood);
+  bench.position.set(0, 0.52, -5.8);
+  bench.castShadow = true;
+  village.add(bench);
+
+  // Warm communal hearth fire in front of pavilion at (-3.8, -2.5)
+  const fireRing = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.14, 7, 12), stone);
+  fireRing.rotation.x = Math.PI / 2;
+  fireRing.position.set(-4.2, 0.1, -2.4);
+  village.add(fireRing);
+
+  for (let i = 0; i < 4; i += 1) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.85, 6), wood);
+    log.position.set(-4.2, 0.18, -2.4);
+    log.rotation.z = Math.PI / 2.2;
+    log.rotation.y = (i / 4) * Math.PI;
+    village.add(log);
+  }
+  const flameCore = new THREE.Mesh(
+    new THREE.ConeGeometry(0.28, 0.65, 7),
+    new THREE.MeshStandardMaterial({
+      color: 0xffb74d,
+      emissive: 0xff6b1a,
+      emissiveIntensity: 2.1,
+    }),
+  );
+  flameCore.position.set(-4.2, 0.44, -2.4);
+  village.add(flameCore);
+
+  // 4 Warm Village Lantern Posts framing the safe plaza
+  const lanternCoords = [
+    { x: -4.8, z: 3.4 },
+    { x: 4.8, z: 3.4 },
+    { x: -4.8, z: -4.2 },
+    { x: 4.8, z: -4.2 },
+  ];
+  for (const l of lanternCoords) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.35, 7), wood);
+    pole.position.set(l.x, 1.18, l.z);
+    pole.castShadow = true;
+    village.add(pole);
+
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.28), lanternGlow);
+    lamp.position.set(l.x, 2.4, l.z);
+    village.add(lamp);
+
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.2, 4), thatch);
+    cap.position.set(l.x, 2.66, l.z);
+    cap.rotation.y = Math.PI / 4;
+    village.add(cap);
+  }
+
+  return village;
+}
+
+export function createStrangeFishModel(speciesId: StrangeFishId): THREE.Group {
+  const spec = FISH_SPECIES.find((f) => f.id === speciesId) || FISH_SPECIES[0];
+  const fish = new THREE.Group();
+
+  const bodyMat =
+    speciesId === 'lele_kaca'
+      ? new THREE.MeshPhysicalMaterial({
+          color: spec.colorHex,
+          roughness: 0.12,
+          transparent: true,
+          opacity: 0.58,
+          clearcoat: 0.9,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: spec.colorHex,
+          roughness: speciesId === 'koi_kristal' ? 0.25 : 0.45,
+          metalness: speciesId === 'koi_kristal' ? 0.35 : 0.1,
+        });
+
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: spec.accentHex,
+    emissive: spec.accentHex,
+    emissiveIntensity: speciesId === 'ikan_lentera' || speciesId === 'belut_listrik' ? 1.2 : 0.35,
+    roughness: 0.3,
+  });
+
+  if (speciesId === 'nautilus_pelangi') {
+    const shell = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.1, 8, 16), bodyMat);
+    fish.add(shell);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), accentMat);
+    core.position.set(0.14, -0.02, 0);
+    fish.add(core);
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0.22, -0.04, 0);
+    for (let t = -1; t <= 1; t += 1) {
+      const tentacle = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.2, 5), accentMat);
+      tentacle.rotation.z = -Math.PI / 2;
+      tentacle.position.set(0.08, t * 0.04, 0);
+      tailPivot.add(tentacle);
+    }
+    fish.add(tailPivot);
+    fish.userData.tailPivot = tailPivot;
+    return fish;
+  }
+
+  const lengthScale = speciesId === 'belut_listrik' ? 1.55 : speciesId === 'ikan_gergaji' ? 1.3 : 1.0;
+  const bodyRadius = speciesId === 'belut_listrik' ? 0.095 : 0.14;
+
+  const body = new THREE.Mesh(new THREE.SphereGeometry(bodyRadius, 12, 10), bodyMat);
+  body.scale.set(2.1 * lengthScale, 0.85, 0.68);
+  fish.add(body);
+
+  if (speciesId === 'lele_kaca') {
+    const spine = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.36, 6),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5, roughness: 0.3 }),
+    );
+    spine.rotation.z = Math.PI / 2;
+    fish.add(spine);
+    for (const side of [-1, 1]) {
+      const whisker = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.004, 0.24, 5), accentMat);
+      whisker.rotation.z = -Math.PI / 3;
+      whisker.position.set(0.28, -0.03, side * 0.07);
+      fish.add(whisker);
+    }
+  }
+
+  if (speciesId === 'ikan_lentera') {
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.24, 6), accentMat);
+    stalk.rotation.z = -Math.PI / 4;
+    stalk.position.set(0.26, 0.14, 0);
+    fish.add(stalk);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), accentMat);
+    bulb.position.set(0.36, 0.21, 0);
+    fish.add(bulb);
+  }
+
+  if (speciesId === 'ikan_gergaji') {
+    const saw = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.025, 0.06), accentMat);
+    saw.position.set(0.45, 0, 0);
+    fish.add(saw);
+  }
+
+  if (speciesId === 'belut_listrik' || speciesId === 'koi_kristal') {
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.11, 0.025), accentMat);
+    ridge.position.set(-0.04, 0.11, 0);
+    fish.add(ridge);
+  }
+
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), eyeMat);
+    eye.position.set(0.2 * lengthScale, 0.04, side * 0.075);
+    fish.add(eye);
+  }
+
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(-0.27 * lengthScale, 0, 0);
+  const tailFin = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.24, 4), accentMat);
+  tailFin.rotation.z = -Math.PI / 2;
+  tailFin.scale.set(1.1, 1, 0.35);
+  tailFin.position.x = -0.1;
+  tailPivot.add(tailFin);
+  fish.add(tailPivot);
+
+  fish.userData.tailPivot = tailPivot;
+  return fish;
+}
+
+export function createPondDecor(pond: WorldPond): THREE.Group {
+  const decor = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6f7b77, roughness: 0.92 });
+  const lilyMat = new THREE.MeshStandardMaterial({ color: 0x3b8a48, roughness: 0.65 });
+  const lotusMat = new THREE.MeshStandardMaterial({
+    color: pond.biome === 'lembah' ? 0xe879f9 : 0xf9a8d4,
+    emissive: 0x701a75,
+    emissiveIntensity: 0.15,
+    roughness: 0.45,
+  });
+  const reedStem = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.88 });
+  const reedTop = new THREE.MeshStandardMaterial({ color: 0x713f12, roughness: 0.94 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2b, roughness: 0.9 });
+
+  // Shore stones ringing the pond
+  const stoneCount = 16;
+  for (let i = 0; i < stoneCount; i += 1) {
+    const a = (i / stoneCount) * Math.PI * 2;
+    const r = pond.radius + 0.15 + ((i % 3) - 1) * 0.25;
+    const pebble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32 + (i % 3) * 0.1, 0), stoneMat);
+    pebble.position.set(Math.cos(a) * r, 0.02, Math.sin(a) * r);
+    pebble.scale.set(1.25, 0.55, 1.0);
+    pebble.rotation.y = a;
+    pebble.receiveShadow = true;
+    decor.add(pebble);
+  }
+
+  // Lily pads & lotus blooms floating gently on the water
+  for (let i = 0; i < 6; i += 1) {
+    const a = i * 1.15 + 0.4;
+    const r = pond.radius * (0.42 + (i % 3) * 0.15);
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.34 + (i % 2) * 0.1, 0.34, 0.03, 10, 1, false, 0.25, Math.PI * 1.8),
+      lilyMat,
+    );
+    pad.position.set(Math.cos(a) * r, 0.03, Math.sin(a) * r);
+    pad.rotation.y = a;
+    decor.add(pad);
+
+    if (i % 2 === 0) {
+      const lotus = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 0), lotusMat);
+      lotus.position.set(Math.cos(a) * r, 0.09, Math.sin(a) * r);
+      lotus.scale.set(1.1, 0.7, 1.1);
+      decor.add(lotus);
+    }
+  }
+
+  // Reeds along one side
+  for (let i = 0; i < 8; i += 1) {
+    const a = 0.35 + i * 0.22;
+    const r = pond.radius - 0.1;
+    const rx = Math.cos(a) * r;
+    const rz = Math.sin(a) * r;
+    const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 1.1, 5), reedStem);
+    stalk.position.set(rx, 0.48, rz);
+    stalk.rotation.z = ((i % 2) - 0.5) * 0.15;
+    decor.add(stalk);
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.22, 6), reedTop);
+    head.position.set(rx, 0.92, rz);
+    decor.add(head);
+  }
+
+  // Small wooden fishing pier on the near side
+  const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 2.4), woodMat);
+  pierDeck.position.set(0, 0.22, pond.radius - 0.45);
+  pierDeck.castShadow = true;
+  pierDeck.receiveShadow = true;
+  decor.add(pierDeck);
+  for (const px of [-0.6, 0.6]) {
+    for (const pz of [pond.radius - 1.35, pond.radius + 0.45]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.95, 7), woodMat);
+      post.position.set(px, -0.1, pz);
+      decor.add(post);
+    }
+  }
+
+  return decor;
 }
 
 export interface AvatarAppearance {
@@ -280,17 +582,53 @@ function getClothingColors(era: string, armor: string): {
 
 function buildHeldGear(weaponId: string, toolId: string): THREE.Group {
   const gear = new THREE.Group();
-  const activeId = weaponId !== 'tangan-kosong' ? weaponId : toolId;
+  const isRodEquipped = toolId === 'pancing_bambu' || toolId === 'pancing_logam';
+  const activeId = isRodEquipped
+    ? toolId
+    : weaponId !== 'tangan-kosong'
+      ? weaponId
+      : toolId;
   if (!activeId || activeId === 'tangan' || activeId === 'tangan-kosong') {
     return gear;
   }
 
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x6a4425, roughness: 0.92 });
+  const bambooMat = new THREE.MeshStandardMaterial({ color: 0xa3b95c, roughness: 0.72 });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x848e8a, roughness: 0.88 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0xb9c5cc, metalness: 0.88, roughness: 0.22 });
   const brassMat = new THREE.MeshStandardMaterial({ color: 0xd09b48, metalness: 0.85, roughness: 0.28 });
 
-  if (activeId === 'tongkat-batu' || activeId === 'kapak_batu') {
+  if (activeId === 'pancing_bambu' || activeId === 'pancing_logam') {
+    const isMetal = activeId === 'pancing_logam';
+    const rodMat = isMetal ? steelMat : bambooMat;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.036, 1.85, 8), rodMat);
+    pole.rotation.x = Math.PI / 2.6;
+    pole.position.set(0, 0.34, 0.72);
+    gear.add(pole);
+
+    const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.08, 10), isMetal ? brassMat : woodMat);
+    reel.rotation.z = Math.PI / 2;
+    reel.position.set(0.05, 0.05, 0.26);
+    gear.add(reel);
+
+    const line = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.005, 0.005, 0.8, 4),
+      new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }),
+    );
+    line.position.set(0, 0.26, 1.48);
+    gear.add(line);
+
+    const bobber = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 8, 8),
+      new THREE.MeshStandardMaterial({
+        color: isMetal ? 0x38bdf8 : 0xef4444,
+        emissive: isMetal ? 0x0ea5e9 : 0x991b1b,
+        emissiveIntensity: 0.35,
+      }),
+    );
+    bobber.position.set(0, -0.14, 1.48);
+    gear.add(bobber);
+  } else if (activeId === 'tongkat-batu' || activeId === 'kapak_batu') {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.25, 8), woodMat);
     shaft.rotation.x = Math.PI / 2;
     shaft.position.z = 0.4;
@@ -519,7 +857,6 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
     riderGroup.add(eye);
   }
 
-  // Arms with pivot at shoulder for swing animation
   const armLeft = new THREE.Group();
   armLeft.position.set(-0.47, 1.65, 0);
   const armLeftMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.52, 5, 8), skin);
@@ -593,7 +930,6 @@ export function createPlayerHouse(tier: number): THREE.Group {
   const solar = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.75, roughness: 0.2 });
 
   if (tier <= 1) {
-    // Tier 1: Primitive thatch/leaf shelter
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 0.14, 8), stone);
     base.position.y = 0.07;
     base.receiveShadow = true;
@@ -612,7 +948,6 @@ export function createPlayerHouse(tier: number): THREE.Group {
       house.add(pole);
     }
   } else if (tier === 2) {
-    // Tier 2: Wooden & Brick Settler Cabin
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 2.9), wood);
     body.position.y = 1.05;
     body.castShadow = true;
@@ -631,7 +966,6 @@ export function createPlayerHouse(tier: number): THREE.Group {
     door.position.set(0, 0.68, 1.46);
     house.add(door);
   } else if (tier === 3) {
-    // Tier 3: Industrial Metallurgy Stone Workshop
     const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 3.4), stone);
     body.position.y = 1.3;
     body.castShadow = true;
@@ -652,7 +986,6 @@ export function createPlayerHouse(tier: number): THREE.Group {
     windowGlow.position.set(0.9, 1.4, 1.71);
     house.add(windowGlow);
   } else if (tier === 4) {
-    // Tier 4: Modern Electric House
     const floor1 = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.4, 3.8), modernWall);
     floor1.position.y = 1.2;
     floor1.castShadow = true;
@@ -672,7 +1005,6 @@ export function createPlayerHouse(tier: number): THREE.Group {
     porchLight.position.set(0.5, 2.25, 1.95);
     house.add(porchLight);
   } else {
-    // Tier 5: Smart Eco Solar Villa
     const base = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.5, 0.35, 12), stone);
     base.position.y = 0.18;
     base.receiveShadow = true;
@@ -799,58 +1131,101 @@ export function createResourceNodeModel(type: ResourceType): THREE.Group {
   return group;
 }
 
-export function createWildAnimal(type: 'serigala' | 'babi_hutan'): THREE.Group {
+export function createWildAnimal(type: WildBeastId): THREE.Group {
   const animal = new THREE.Group();
-  const fur = new THREE.MeshStandardMaterial({
-    color: type === 'serigala' ? 0x676b66 : 0x523728,
-    roughness: 0.94,
-  });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x26211c, roughness: 0.96 });
+  const isBear = type === 'beruang_cadas';
+  const isTiger = type === 'macan_kabut';
+  const isWolf = type === 'serigala_gunung';
 
-  const body = new THREE.Mesh(
-    new THREE.CapsuleGeometry(type === 'serigala' ? 0.38 : 0.52, 0.82, 6, 10),
-    fur,
-  );
+  const furColor = isBear ? 0x4e3524 : isTiger ? 0x9a6e38 : isWolf ? 0x5c6670 : 0x4b3326;
+  const fur = new THREE.MeshStandardMaterial({ color: furColor, roughness: 0.92 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1d1b18, roughness: 0.95 });
+  const stoneArmor = new THREE.MeshStandardMaterial({ color: 0x6b7270, roughness: 0.9 });
+  const hornMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.55 });
+
+  const bodyRadius = isBear ? 0.62 : isTiger ? 0.44 : isWolf ? 0.4 : 0.52;
+  const bodyLength = isBear ? 1.05 : isTiger ? 1.0 : 0.84;
+  const bodyY = isBear ? 0.88 : 0.68;
+
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(bodyRadius, bodyLength, 6, 10), fur);
   body.rotation.z = Math.PI / 2;
-  body.position.y = 0.65;
+  body.position.y = bodyY;
   body.castShadow = true;
   animal.add(body);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(type === 'serigala' ? 0.34 : 0.42, 12, 10), fur);
-  head.position.set(0.65, 0.76, 0);
-  head.scale.set(1.12, 0.84, 0.95);
+  const headRadius = isBear ? 0.48 : isTiger ? 0.38 : isWolf ? 0.35 : 0.42;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 12, 10), fur);
+  head.position.set(isBear ? 0.88 : 0.7, isBear ? 1.08 : 0.8, 0);
+  head.scale.set(1.16, 0.88, 0.96);
   head.castShadow = true;
   animal.add(head);
 
-  const eyeMaterial = new THREE.MeshBasicMaterial({ color: 0xffb347 });
+  // Snout
+  const snout = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.55, 0.42, 7), dark);
+  snout.rotation.z = -Math.PI / 2;
+  snout.position.set(isBear ? 1.24 : 0.98, isBear ? 1.0 : 0.76, 0);
+  animal.add(snout);
+
+  // Pointed ears for wolf/tiger/bear
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 6), eyeMaterial);
-    eye.position.set(0.88, 0.84, side * 0.17);
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 5), fur);
+    ear.position.set(isBear ? 0.72 : 0.56, isBear ? 1.48 : 1.08, side * (headRadius * 0.55));
+    animal.add(ear);
+  }
+
+  const eyeMaterial = new THREE.MeshBasicMaterial({ color: isBear || isTiger ? 0xff453a : 0xffb347 });
+  for (const side of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.048, 6, 6), eyeMaterial);
+    eye.position.set(isBear ? 1.15 : 0.9, isBear ? 1.16 : 0.88, side * 0.19);
     animal.add(eye);
   }
 
-  const legGeometry = new THREE.CylinderGeometry(0.075, 0.1, 0.52, 7);
+  const legGeometry = new THREE.CylinderGeometry(isBear ? 0.14 : 0.085, isBear ? 0.16 : 0.105, isBear ? 0.68 : 0.54, 7);
   const legs: THREE.Mesh[] = [];
-  for (const x of [-0.42, 0.4]) {
-    for (const z of [-0.26, 0.26]) {
+  for (const x of [isBear ? -0.52 : -0.42, isBear ? 0.52 : 0.4]) {
+    for (const z of [isBear ? -0.34 : -0.26, isBear ? 0.34 : 0.26]) {
       const leg = new THREE.Mesh(legGeometry, dark);
-      leg.position.set(x, 0.26, z);
+      leg.position.set(x, isBear ? 0.34 : 0.27, z);
       leg.castShadow = true;
       animal.add(leg);
       legs.push(leg);
     }
   }
 
-  if (type === 'serigala') {
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.7, 7), fur);
-    tail.position.set(-0.78, 0.72, 0);
+  if (isBear) {
+    // Mineral rock-plate dorsal hump
+    for (let i = 0; i < 3; i += 1) {
+      const plate = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28 - i * 0.04, 0), stoneArmor);
+      plate.position.set(0.25 - i * 0.36, 1.45 - i * 0.05, 0);
+      plate.scale.set(1.2, 0.7, 1.35);
+      animal.add(plate);
+    }
+  } else if (isTiger) {
+    // Clouded leopard stripes & sleek long tail
+    for (let i = 0; i < 3; i += 1) {
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.035, 6, 14), dark);
+      stripe.rotation.y = Math.PI / 2;
+      stripe.position.set(-0.22 + i * 0.28, bodyY, 0);
+      animal.add(stripe);
+    }
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.05, 6), fur);
+    tail.position.set(-0.92, 0.82, 0);
+    tail.rotation.z = -Math.PI / 2.6;
+    animal.add(tail);
+  } else if (isWolf) {
+    const collar = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), stoneArmor);
+    collar.position.set(0.35, 0.8, 0);
+    collar.scale.set(0.6, 0.95, 0.95);
+    animal.add(collar);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.78, 7), fur);
+    tail.position.set(-0.82, 0.74, 0);
     tail.rotation.z = -Math.PI / 2.8;
     animal.add(tail);
   } else {
     for (const side of [-1, 1]) {
-      const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.3, 6), new THREE.MeshStandardMaterial({ color: 0xe6dcc8 }));
-      tusk.position.set(0.9, 0.55, side * 0.2);
-      tusk.rotation.z = -Math.PI / 2.5;
+      const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.34, 6), hornMat);
+      tusk.position.set(0.94, 0.56, side * 0.21);
+      tusk.rotation.z = -Math.PI / 2.4;
       animal.add(tusk);
     }
   }

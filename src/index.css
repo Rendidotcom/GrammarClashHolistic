@@ -578,6 +578,45 @@ button:disabled {
   color: var(--amber);
 }
 
+.danger-hint {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(244, 63, 94, 0.35);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #fda4af;
+  font-weight: 600;
+}
+
+.zone-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.zone-badge.safe {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.zone-badge.wild {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+.zone-badge.danger {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.18);
+  border-color: rgba(251, 113, 133, 0.42);
+}
+
 .hud-top-right {
   position: absolute;
   top: 14px;
@@ -640,6 +679,14 @@ button:disabled {
   height: 5px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
+}
+
+.radar-dot.pond {
+  width: 9px;
+  height: 9px;
+  background: #38bdf8;
+  border: 1px solid #0c4a6e;
+  opacity: 0.95;
 }
 
 .radar-dot.resource {
@@ -1823,6 +1870,30 @@ button:disabled {
   flex-shrink: 0;
 }
 
+.cards-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.species-latin {
+  font-size: 12px;
+  font-style: italic;
+  color: #7dd3fc;
+  margin-top: -2px;
+}
+
+.species-status-row {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 /* Responsive Design */
 @media (max-width: 1050px) {
   .cards-grid.four {
@@ -1908,9 +1979,12 @@ button:disabled {
     justify-content: space-between;
   }
   .action-hotbar button {
-    min-width: 52px;
-    height: 48px;
+    min-width: 48px;
+    height: 46px;
+    padding: 5px 6px;
+    font-size: 10px;
   }
+  .cards-grid.two,
   .cards-grid.three,
   .cards-grid.four {
     grid-template-columns: 1fr;

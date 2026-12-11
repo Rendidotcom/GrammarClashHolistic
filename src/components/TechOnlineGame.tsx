@@ -1,13 +1,16 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   Backpack,
+  BookOpen,
   Check,
   ChevronDown,
   Coins,
   Compass,
   Eye,
   EyeOff,
+  Fish,
   Flame,
   Hammer,
   Heart,
@@ -24,6 +27,7 @@ import {
   Pickaxe,
   Rocket,
   Send,
+  ShieldCheck,
   Sparkles,
   Store,
   Sun,
@@ -35,6 +39,7 @@ import {
   Volume2,
   VolumeX,
   Warehouse,
+  Waves,
   X,
   Zap,
 } from 'lucide-react';
@@ -46,6 +51,8 @@ import {
   ERA_LABELS,
   ERA_ORDER,
   ERA_TITLES,
+  FISH_SPECIES,
+  getBestFishingRod,
   getPlayerEra,
   getToolHarvestBonus,
   HOME_BLUEPRINTS,
@@ -54,9 +61,12 @@ import {
   TOOL_ORDER,
   VEHICLE_BLUEPRINTS,
   WEAPONS,
+  WILD_BEAST_SPECIES,
   type CraftingRecipe,
   type PlayerProfile,
+  type StrangeFishId,
   type Technology,
+  type WildBeastId,
 } from '../gameData';
 import {
   WorldScene,
@@ -80,7 +90,7 @@ import {
 const STORAGE_KEY = 'techonline_earth_profiles_v2';
 const ACTIVE_KEY = 'techonline_earth_active_v2';
 
-type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'bursa' | 'rumah';
+type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'alam' | 'bursa' | 'rumah';
 type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian';
 
 function createFarmPlots(): PlayerProfile['farmPlots'] {
@@ -113,6 +123,8 @@ function createProfile(id: string, name: string): PlayerProfile {
     inventory: {},
     vault: {},
     discoveredExperiments: [],
+    discoveredFish: [],
+    discoveredBeasts: [],
     homeTier: 0,
     homePos: null,
     ownedVehicles: [],
@@ -183,6 +195,8 @@ function loadProfiles(): Record<string, PlayerProfile> {
         vault: saved.vault || {},
         unlockedTechs: saved.unlockedTechs || [],
         discoveredExperiments: saved.discoveredExperiments || [],
+        discoveredFish: saved.discoveredFish || [],
+        discoveredBeasts: saved.discoveredBeasts || [],
         ownedVehicles: saved.ownedVehicles || [],
       };
       const existing = normalized[cleanId];
@@ -381,12 +395,11 @@ function LoginScreen({
         <section className="login-brand">
           <AppLogo />
           <div className="login-copy">
-            <span className="eyebrow">Simulasi Peradaban Dunia Nyata · Tanpa NPC</span>
-            <h1>Mulai dari Kegelapan,<br /><em>Bangun Peradaban Bumi.</em></h1>
+            <span className="eyebrow">Simulasi Peradaban & Ekologi · Tanpa NPC</span>
+            <h1>Mulai dari Desa Damai,<br /><em>Jelajahi Bumi Nusantara.</em></h1>
             <p>
-              Masuk tanpa koin dan tanpa peralatan. Kumpulkan kayu, batu, dan bijih bumi,
-              temukan api hingga teknologi surya melalui pembelajaran nyata, tempa perlengkapanmu,
-              dirikan rumah, dan berdagang langsung bersama pemain lain.
+              Bermukim dengan aman di Desa Damai, pancing ikan-ikan aneh di telaga kolam dengan joran rakitanmu,
+              teliti sains dan teknologi nyata hingga era surya, atau hadapi hewan buas di pegunungan berbahaya bersama pemain lain.
             </p>
           </div>
 
@@ -711,9 +724,14 @@ export function TechOnlineGame() {
   const [worldHud, setWorldHud] = useState<WorldHudSnapshot>({
     playerX: 0,
     playerZ: 0,
-    biomeName: 'Lembah Pemukiman',
+    biomeName: 'Desa Damai Nusantara',
+    zoneSafety: 'safe',
+    zoneLabel: 'Desa Damai · Zona Aman',
     nearestLabel: null,
+    nearestPondName: 'Telaga Teratai Desa Damai',
+    nearestPondDist: 15,
     nearbyNodes: [],
+    pondCoords: [],
   });
 
   // Crafting & Discovery Lab state
@@ -770,6 +788,8 @@ export function TechOnlineGame() {
             torchLit: profile.torchLit,
             unlockedTechs: profile.unlockedTechs,
             discoveredExperiments: profile.discoveredExperiments,
+            discoveredFish: profile.discoveredFish || [],
+            discoveredBeasts: profile.discoveredBeasts || [],
             ownedVehicles: profile.ownedVehicles,
             completedDiscoveries: profile.completedDiscoveries,
           }
@@ -937,6 +957,8 @@ export function TechOnlineGame() {
                 torchLit: localSaved.torchLit,
                 unlockedTechs: localSaved.unlockedTechs,
                 discoveredExperiments: localSaved.discoveredExperiments,
+                discoveredFish: localSaved.discoveredFish || [],
+                discoveredBeasts: localSaved.discoveredBeasts || [],
                 ownedVehicles: localSaved.ownedVehicles,
                 completedDiscoveries: localSaved.completedDiscoveries,
               }
@@ -976,6 +998,12 @@ export function TechOnlineGame() {
       }
 
       const snap = data.profileSnapshot || {};
+      const mergedFish = Array.from(
+        new Set([...(baseProfile.discoveredFish || []), ...(Array.isArray(snap.discoveredFish) ? snap.discoveredFish : [])]),
+      ) as StrangeFishId[];
+      const mergedBeasts = Array.from(
+        new Set([...(baseProfile.discoveredBeasts || []), ...(Array.isArray(snap.discoveredBeasts) ? snap.discoveredBeasts : [])]),
+      ) as WildBeastId[];
       const mergedProfile: PlayerProfile = {
         ...baseProfile,
         id: cleanId,
@@ -996,6 +1024,8 @@ export function TechOnlineGame() {
           snap.discoveredExperiments.length > baseProfile.discoveredExperiments.length
             ? snap.discoveredExperiments
             : baseProfile.discoveredExperiments,
+        discoveredFish: mergedFish,
+        discoveredBeasts: mergedBeasts,
         ownedVehicles:
           Array.isArray(snap.ownedVehicles) && snap.ownedVehicles.length > baseProfile.ownedVehicles.length
             ? snap.ownedVehicles
@@ -1109,6 +1139,10 @@ export function TechOnlineGame() {
   const activeArmor = useMemo(
     () => ARMORS.find((a) => a.id === profile?.equippedArmor) || ARMORS[0],
     [profile?.equippedArmor],
+  );
+  const activeFishingRod = useMemo(
+    () => (profile ? getBestFishingRod(profile.equippedTool, profile.inventory) : null),
+    [profile],
   );
   const activeVehicleObj = useMemo(
     () => VEHICLE_BLUEPRINTS.find((v) => v.id === profile?.activeVehicle) || null,
@@ -1230,23 +1264,58 @@ export function TechOnlineGame() {
     });
   };
 
-  const defeatWildAnimal = (type: 'serigala' | 'babi_hutan') => {
+  const defeatWildAnimal = (type: WildBeastId) => {
     audio.playCombatSound();
-    const xpGain = type === 'serigala' ? 42 : 60;
+    const spec = WILD_BEAST_SPECIES.find((b) => b.id === type) || WILD_BEAST_SPECIES[0];
+    let firstCatch = false;
     updateProfile((current) => {
-      const nextXp = current.xp + xpGain;
+      const nextXp = current.xp + spec.xp;
+      const inv = { ...current.inventory };
+      for (const [dropId, qty] of Object.entries(spec.drops)) {
+        inv[dropId] = (inv[dropId] || 0) + qty;
+      }
+      const prevBeasts = current.discoveredBeasts || [];
+      firstCatch = !prevBeasts.includes(spec.id);
       return {
         ...current,
         xp: nextXp,
         level: levelFromXp(nextXp),
-        inventory: {
-          ...current.inventory,
-          kulit: (current.inventory.kulit || 0) + (type === 'serigala' ? 2 : 3),
-          daging: (current.inventory.daging || 0) + (type === 'serigala' ? 1 : 2),
-        },
+        inventory: inv,
+        discoveredBeasts: firstCatch ? [...prevBeasts, spec.id] : prevBeasts,
+        completedDiscoveries: current.completedDiscoveries + (firstCatch ? 1 : 0),
       };
     });
-    setToast(`${type === 'serigala' ? 'Serigala' : 'Babi Hutan'} ditaklukkan! Kulit & Daging diperoleh.`);
+    const dropSummary = Object.entries(spec.drops)
+      .map(([id, qty]) => `${qty}x ${itemLabel(id)}`)
+      .join(', ');
+    setToast(
+      `${spec.name} ditaklukkan (+${spec.xp} XP, ${dropSummary})! ${firstCatch ? `Tercatat di Ensiklopedia: ${spec.scienceNote}` : ''}`,
+    );
+  };
+
+  const catchStrangeFish = (fishId: StrangeFishId, pondName: string) => {
+    const spec = FISH_SPECIES.find((f) => f.id === fishId) || FISH_SPECIES[0];
+    let isNewDiscovery = false;
+    updateProfile((current) => {
+      const nextXp = current.xp + spec.xp;
+      const prevFish = current.discoveredFish || [];
+      isNewDiscovery = !prevFish.includes(spec.id);
+      return {
+        ...current,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        stamina: Math.max(5, current.stamina - 3),
+        inventory: {
+          ...current.inventory,
+          [spec.id]: (current.inventory[spec.id] || 0) + 1,
+        },
+        discoveredFish: isNewDiscovery ? [...prevFish, spec.id] : prevFish,
+        completedDiscoveries: current.completedDiscoveries + (isNewDiscovery ? 1 : 0),
+      };
+    });
+    setToast(
+      `Memancing di ${pondName}: ${spec.name} (+${spec.xp} XP)${isNewDiscovery ? ` · Penemuan Baru! ${spec.scienceNote}` : ''}`,
+    );
   };
 
   const craftRecipe = (recipe: CraftingRecipe) => {
@@ -1627,6 +1696,21 @@ export function TechOnlineGame() {
 
   const consumeFoodOrRest = () => {
     if (!profile) return;
+    if ((profile.inventory.sup_ikan_herbal || 0) > 0) {
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        inv.sup_ikan_herbal -= 1;
+        if (inv.sup_ikan_herbal <= 0) delete inv.sup_ikan_herbal;
+        return {
+          ...current,
+          inventory: inv,
+          health: Math.min(current.maxHealth, current.health + 85),
+          stamina: Math.min(current.maxStamina, current.stamina + 75),
+        };
+      });
+      setToast('Menyantap Sup Ikan Herbal (+85 HP, +75 Stamina).');
+      return;
+    }
     if ((profile.inventory.nasi_hangat || 0) > 0) {
       updateProfile((current) => {
         const inv = { ...current.inventory };
@@ -1640,6 +1724,21 @@ export function TechOnlineGame() {
         };
       });
       setToast('Menyantap Nasi Energi (+60 HP, +50 Stamina).');
+      return;
+    }
+    if ((profile.inventory.ikan_bakar || 0) > 0) {
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        inv.ikan_bakar -= 1;
+        if (inv.ikan_bakar <= 0) delete inv.ikan_bakar;
+        return {
+          ...current,
+          inventory: inv,
+          health: Math.min(current.maxHealth, current.health + 55),
+          stamina: Math.min(current.maxStamina, current.stamina + 40),
+        };
+      });
+      setToast('Menyantap Ikan Bakar Kolam (+55 HP, +40 Stamina).');
       return;
     }
     if ((profile.inventory.daging_bakar || 0) > 0) {
@@ -1717,6 +1816,8 @@ export function TechOnlineGame() {
         } else {
           worldRef.current?.moveToHome(profile.homePos);
         }
+      } else if (e.key === '7') {
+        worldRef.current?.castFishingNearest();
       } else if (e.key === 'h' || e.key === 'H') {
         setHudHidden((h) => !h);
       }
@@ -1767,6 +1868,7 @@ export function TechOnlineGame() {
     { id: 'dunia', label: 'Dunia Bumi' },
     { id: 'tempa', label: 'Tempa & Lab' },
     { id: 'peradaban', label: 'Peradaban' },
+    { id: 'alam', label: 'Ensiklopedia Alam' },
     { id: 'bursa', label: 'Bursa Pemain' },
     { id: 'rumah', label: 'Rumah & Armada' },
   ];
@@ -1850,23 +1952,39 @@ export function TechOnlineGame() {
             farmPlots={profile.farmPlots}
             weaponDamage={activeWeapon.damage}
             armorDefense={activeArmor.defense}
+            fishingRod={activeFishingRod}
             timeMode={timeMode}
             onCollect={collectResource}
             onMove={social.sendMove}
             onFarmPlot={interactWithFarmPlot}
             onDamage={takeDamage}
             onDefeat={defeatWildAnimal}
+            onCatchFish={catchStrangeFish}
+            onFishingBlocked={(reason) => setToast(reason)}
             onSelectRemotePlayer={(p) => setSelectedRemote(p)}
             onHudUpdate={setWorldHud}
           />
 
-          {/* Top-Left Biome & Era Strip */}
+          {/* Top-Left Biome & Zone Safety Strip */}
           {!hudHidden && (
             <div className="hud-top-left">
               {infoMinimized ? (
                 <div className="hud-card hud-compact-bar">
                   <div className="hud-compact-info">
-                    <span>{worldHud.biomeName}</span>
+                    <span className={`zone-badge ${worldHud.zoneSafety}`}>
+                      {worldHud.zoneSafety === 'safe' ? (
+                        <ShieldCheck size={12} />
+                      ) : worldHud.zoneSafety === 'danger' ? (
+                        <AlertTriangle size={12} />
+                      ) : (
+                        <Compass size={12} />
+                      )}
+                      {worldHud.zoneSafety === 'safe'
+                        ? 'Zona Aman'
+                        : worldHud.zoneSafety === 'danger'
+                          ? 'Bahaya Gunung'
+                          : 'Alam Bebas'}
+                    </span>
                     <span>·</span>
                     <span className="tabular-nums">{worldHud.playerX},{worldHud.playerZ}</span>
                     <span>·</span>
@@ -1898,6 +2016,17 @@ export function TechOnlineGame() {
                 <div className="hud-card hud-biome-card">
                   <div className="hud-card-header-row">
                     <div className="hud-meta-row">
+                      <span className={`zone-badge ${worldHud.zoneSafety}`}>
+                        {worldHud.zoneSafety === 'safe' ? (
+                          <ShieldCheck size={13} />
+                        ) : worldHud.zoneSafety === 'danger' ? (
+                          <AlertTriangle size={13} />
+                        ) : (
+                          <Compass size={13} />
+                        )}
+                        {worldHud.zoneLabel}
+                      </span>
+                      <span>·</span>
                       <span>{worldHud.biomeName}</span>
                       <span>·</span>
                       <span className="tabular-nums">X {worldHud.playerX}, Z {worldHud.playerZ}</span>
@@ -1937,8 +2066,10 @@ export function TechOnlineGame() {
                     <span>·</span>
                     <span>
                       {worldHud.nearestLabel
-                        ? `Dekat: ${worldHud.nearestLabel} (Tekan Spasi / 1)`
-                        : 'Keliling tanpa ujung · Klik/WASD gerak'}
+                        ? `Dekat: ${worldHud.nearestLabel} (Spasi / 1)`
+                        : worldHud.nearestPondName
+                          ? `${worldHud.nearestPondName} (${worldHud.nearestPondDist}m)`
+                          : 'Klik/WASD jelajahi dunia'}
                     </span>
                   </div>
                   {social.connectionMode === 'conflict' && (
@@ -1953,9 +2084,14 @@ export function TechOnlineGame() {
                       </button>
                     </div>
                   )}
+                  {worldHud.zoneSafety === 'danger' && (
+                    <div className="danger-hint">
+                      Peringatan Pegunungan Berbahaya: Hewan buas (Serigala, Macan Tebing, Beruang Cadas) menjaga puncak ini. Desa Damai (0,0) selalu aman!
+                    </div>
+                  )}
                   {currentEra === 'kegelapan' && !profile.torchLit && (
                     <div className="darkness-hint">
-                      Era Kegelapan: Kumpulkan Kayu, Batu, dan Serat di sekitarmu lalu tempa Obor Damar atau temukan Api.
+                      Desa Damai aman untuk pemula: kumpulkan Kayu & Serat untuk menempa Obor Damar dan Joran Pancing Bambu, lalu pancing ikan aneh di Telaga Teratai!
                     </div>
                   )}
                 </div>
@@ -1995,6 +2131,20 @@ export function TechOnlineGame() {
                         top: `${Math.max(-10, Math.min(110, 50 + wrapDelta(riverCenterZ(worldHud.playerX, social.worldMetrics.worldSize), worldHud.playerZ, social.worldMetrics.worldSize) * 1.1))}%`,
                       }}
                     />
+                    {/* Pond markers */}
+                    {worldHud.pondCoords.map((pond) => {
+                      const dx = 50 + wrapDelta(pond.x, worldHud.playerX, social.worldMetrics.worldSize) * 1.3;
+                      const dz = 50 + wrapDelta(pond.z, worldHud.playerZ, social.worldMetrics.worldSize) * 1.3;
+                      if (dx < 5 || dx > 95 || dz < 5 || dz > 95) return null;
+                      return (
+                        <span
+                          key={pond.id}
+                          className="radar-dot pond"
+                          style={{ left: `${dx}%`, top: `${dz}%` }}
+                          title={pond.name}
+                        />
+                      );
+                    })}
                     {/* Nearby resource dots */}
                     {worldHud.nearbyNodes.slice(0, 18).map((n, idx) => {
                       const dx = 50 + wrapDelta(n.x, worldHud.playerX, social.worldMetrics.worldSize) * 1.3;
@@ -2320,6 +2470,20 @@ export function TechOnlineGame() {
                   <Home size={17} />
                   <span>Rumah</span>
                   <kbd>6</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={activeFishingRod ? 'active' : ''}
+                  onClick={() => worldRef.current?.castFishingNearest()}
+                  title={
+                    activeFishingRod
+                      ? `Pancing ikan aneh dengan ${itemLabel(activeFishingRod)} (Tombol 7 / F)`
+                      : 'Butuh Joran Pancing Bambu — buat di Tempa & Lab'
+                  }
+                >
+                  <Fish size={17} />
+                  <span>Mancing</span>
+                  <kbd>7</kbd>
                 </button>
               </div>
             )}
@@ -2672,6 +2836,176 @@ export function TechOnlineGame() {
               );
             })}
           </div>
+        </main>
+      )}
+
+      {/* ENSIKLOPEDIA ALAM: Zoning, Ponds, Strange Fish & Mountain Beasts */}
+      {activeTab === 'alam' && (
+        <main className="page-container">
+          <section className="page-header">
+            <div>
+              <span className="kicker">Ekologi, Zoologi & Geografi Nusantara</span>
+              <h1>Ensiklopedia Alam & Zona Dunia</h1>
+              <p>
+                Kenali zona aman Desa Damai, telaga kolam berisi ikan-ikan aneh untuk dipancing,
+                serta pegunungan terjal tempat hewan buas berkeliaran jauh dari pemukiman.
+              </p>
+            </div>
+            <div className="page-metrics">
+              <div>
+                <strong className="tabular-nums">
+                  {(profile.discoveredFish || []).length}/{FISH_SPECIES.length}
+                </strong>
+                <span>Ikan Aneh Ditemukan</span>
+              </div>
+              <div>
+                <strong className="tabular-nums">
+                  {(profile.discoveredBeasts || []).length}/{WILD_BEAST_SPECIES.length}
+                </strong>
+                <span>Satwa Gunung</span>
+              </div>
+              <div>
+                <strong>{activeFishingRod ? itemLabel(activeFishingRod) : 'Belum Ada Joran'}</strong>
+                <span>Alat Pancing</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="cards-grid three">
+            <article className="surface-card highlight">
+              <div className="card-meta">
+                <span>Radius 0–30m</span>
+                <span>·</span>
+                <span>Zona Aman</span>
+              </div>
+              <div className="card-icon"><ShieldCheck size={22} /></div>
+              <h3>Desa Damai & Telaga Teratai</h3>
+              <p>
+                Pusat peradaban yang dilindungi perisai desa. Hewan buas gunung tidak akan pernah masuk ke area ini.
+                Cocok untuk bertani, membangun rumah pertama, dan memancing ikan unik di Telaga Teratai.
+              </p>
+              <div className="science-note">
+                Koordinat Pusat: (0, 0) · Telaga Teratai Desa: (12, -8)
+              </div>
+            </article>
+
+            <article className="surface-card">
+              <div className="card-meta">
+                <span>Kolam & Danau</span>
+                <span>·</span>
+                <span>Budidaya & Pancing</span>
+              </div>
+              <div className="card-icon"><Waves size={22} /></div>
+              <h3>Teknik Memancing & Ikan Aneh</h3>
+              <p>
+                Tempa <strong>Joran Pancing Bambu</strong> (2 Kayu + 2 Serat) langsung di Era Kegelapan atau tingkatkan
+                ke <strong>Joran Pancing Logam Presisi</strong> untuk meningkatkan peluang ikan langka & legendaris.
+              </p>
+              <div className="science-note">
+                Klik langsung air kolam di 3D atau tekan tombol <strong>Mancing (7 / F)</strong>.
+              </div>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => {
+                  setActiveTab('tempa');
+                  setCraftFilter('alat');
+                }}
+              >
+                <Fish size={15} /> Cek Resep Alat Pancing
+              </button>
+            </article>
+
+            <article className="surface-card">
+              <div className="card-meta">
+                <span>Radius &gt; 44m</span>
+                <span>·</span>
+                <span>Zona Berbahaya</span>
+              </div>
+              <div className="card-icon"><AlertTriangle size={22} /></div>
+              <h3>Pegunungan Berbahaya</h3>
+              <p>
+                Dataran tinggi terjal kaya Bijih Besi, Batu Bara, Kuarsa, dan Emas—namun dijaga oleh
+                hewan buas pegunungan. Siapkan senjata dan pakaian pelindung sebelum mendaki.
+              </p>
+              <div className="science-note">
+                Jika HP menipis saat mendaki, lari kembali menuju Desa Damai (0, 0) untuk berlindung.
+              </div>
+            </article>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2><Fish size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Katalog Ikan Aneh Kolam ({(profile.discoveredFish || []).length}/{FISH_SPECIES.length})</h2>
+                <p>Beragam spesies ikan air tawar bioluminesensi, transparan, hingga penghasil tegangan listrik.</p>
+              </div>
+            </div>
+            <div className="cards-grid three">
+              {FISH_SPECIES.map((fish) => {
+                const discovered = (profile.discoveredFish || []).includes(fish.id);
+                const stock = (profile.inventory[fish.id] || 0) + (profile.vault[fish.id] || 0);
+                return (
+                  <article className={`surface-card ${discovered ? 'highlight' : ''}`} key={fish.id}>
+                    <div className="card-meta">
+                      <span>{fish.rarity}</span>
+                      <span>·</span>
+                      <span>{fish.lengthCm}</span>
+                      <span>·</span>
+                      <span>+{fish.xp} XP</span>
+                    </div>
+                    <h3>{fish.name}</h3>
+                    <div className="species-latin">{fish.scientificName}</div>
+                    <p><strong>Habitat:</strong> {fish.habitat}</p>
+                    <div className="science-note"><strong>Ilmu Biologi:</strong> {fish.scienceNote}</div>
+                    <div className="tech-benefit-line"><BookOpen size={14} /> {fish.ecologicalRole}</div>
+                    <div className="species-status-row">
+                      <span>{discovered ? 'Sudah Terpancing' : 'Belum Terpancing'}</span>
+                      <span className="tabular-nums">Dimiliki: {stock}x</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2><AlertTriangle size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Satwa Buas Pegunungan ({(profile.discoveredBeasts || []).length}/{WILD_BEAST_SPECIES.length})</h2>
+                <p>Hanya menetap di lereng & puncak Pegunungan Berbahaya (jauh di luar Desa Damai).</p>
+              </div>
+            </div>
+            <div className="cards-grid two">
+              {WILD_BEAST_SPECIES.map((beast) => {
+                const discovered = (profile.discoveredBeasts || []).includes(beast.id);
+                return (
+                  <article className={`surface-card ${discovered ? 'highlight' : ''}`} key={beast.id}>
+                    <div className="card-meta">
+                      <span>Bahaya: {beast.dangerLevel}</span>
+                      <span>·</span>
+                      <span className="tabular-nums">HP {beast.maxHealth}</span>
+                      <span>·</span>
+                      <span className="tabular-nums">ATK {beast.attackDamage}</span>
+                    </div>
+                    <h3>{beast.name}</h3>
+                    <div className="species-latin">{beast.scientificName} · {beast.habitat}</div>
+                    <div className="science-note"><strong>Adaptasi Fauna:</strong> {beast.scienceNote}</div>
+                    <p><strong>Panduan Keselamatan:</strong> {beast.safetyTip}</p>
+                    <div className="species-status-row">
+                      <span>
+                        Hasil Buruan:{' '}
+                        {Object.entries(beast.drops)
+                          .map(([id, qty]) => `${qty}x ${itemLabel(id)}`)
+                          .join(', ')}
+                      </span>
+                      <span>{discovered ? 'Pernah Dihadapi' : 'Belum Dihadapi'}</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
         </main>
       )}
 
