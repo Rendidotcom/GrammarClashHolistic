@@ -67,6 +67,7 @@ import {
 } from './WorldScene';
 import { useWorldSocial, type ChatChannel } from '../hooks/useWorldSocial';
 import { useGameAudio } from '../hooks/useGameAudio';
+import { serverApiUrl } from '../services/serverApi';
 import { RESOURCE_NAMES } from './worldModels';
 import {
   isInRiver,
@@ -280,7 +281,7 @@ function LoginScreen({
     let cancelled = false;
     const fetchRoster = async () => {
       try {
-        const res = await fetch('/api/auth/accounts');
+        const res = await fetch(serverApiUrl('/api/auth/accounts'));
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as { onlinePlayers?: OnlineRosterEntry[] };
         if (!cancelled && Array.isArray(data.onlinePlayers)) {
@@ -315,7 +316,7 @@ function LoginScreen({
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/auth/check?id=${encodeURIComponent(normalizedId)}`);
+        const res = await fetch(serverApiUrl(`/api/auth/check?id=${encodeURIComponent(normalizedId)}`));
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as IdCheckStatus;
         if (!cancelled) setIdCheck(data);
@@ -912,7 +913,7 @@ export function TechOnlineGame() {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch('/api/auth/enter', {
+      const res = await fetch(serverApiUrl('/api/auth/enter'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -1048,7 +1049,7 @@ export function TechOnlineGame() {
     setProfile(null);
     setLoginError('');
     if (active) {
-      void fetch('/api/auth/logout', {
+      void fetch(serverApiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
@@ -1070,7 +1071,7 @@ export function TechOnlineGame() {
       return;
     }
     try {
-      const res = await fetch('/api/auth/pin', {
+      const res = await fetch(serverApiUrl('/api/auth/pin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

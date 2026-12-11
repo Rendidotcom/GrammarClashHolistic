@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorldPlayer } from '../components/WorldScene';
+import { serverApiUrl } from '../services/serverApi';
 import { computeWorldMetrics, type WorldMetrics } from '../utils/worldMath';
 
 export type ChatChannel = 'dunia' | 'bursa' | 'area';
@@ -128,7 +129,7 @@ export function useWorldSocial(
           [JSON.stringify({ personalId: playerId, sessionToken, accountSecret })],
           { type: 'application/json' },
         );
-        navigator.sendBeacon('/api/auth/logout', blob);
+        navigator.sendBeacon(serverApiUrl('/api/auth/logout'), blob);
       } catch {
         // ignore beacon failure
       }
@@ -139,7 +140,7 @@ export function useWorldSocial(
     const runHttpSync = async () => {
       if (disposed || conflictRef.current) return;
       try {
-        const res = await fetch('/api/world/sync', {
+        const res = await fetch(serverApiUrl('/api/world/sync'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -397,7 +398,7 @@ export function useWorldSocial(
         return { ok: true };
       }
       try {
-        const res = await fetch('/api/world/chat', {
+        const res = await fetch(serverApiUrl('/api/world/chat'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
