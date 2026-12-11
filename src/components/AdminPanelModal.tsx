@@ -20,6 +20,7 @@ import {
   parseQuestionsFromExcel,
 } from '../services/excelQuestions';
 import { getAccessToken } from '../services/googleAuth';
+import { serverApiUrl } from '../services/serverApi';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 export type AdminTab = 'add' | 'excel' | 'questions' | 'logs';
@@ -94,7 +95,7 @@ export function AdminPanelModal({
     let active = true;
     const loadStatus = async () => {
       try {
-        const res = await fetch('/api/admin/status', {
+        const res = await fetch(serverApiUrl('/api/admin/status'), {
           headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
         });
         if (!res.ok) return;
@@ -148,7 +149,7 @@ export function AdminPanelModal({
       confirmLabel: `Simpan ${excelResult.valid.length} Soal`,
       tone: 'primary',
       onConfirm: async () => {
-        const verifyRes = await fetch('/api/admin/verify', {
+        const verifyRes = await fetch(serverApiUrl('/api/admin/verify'), {
           headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (!verifyRes.ok) {
@@ -185,7 +186,7 @@ export function AdminPanelModal({
     let active = true;
     const syncPool = async () => {
       try {
-        await fetch('/api/arena/questions', {
+        await fetch(serverApiUrl('/api/arena/questions'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -218,7 +219,7 @@ export function AdminPanelModal({
     }
     setAuthBusy(true);
     try {
-      const res = await fetch('/api/admin/claim', {
+      const res = await fetch(serverApiUrl('/api/admin/claim'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: codeInput.trim() }),
@@ -244,7 +245,7 @@ export function AdminPanelModal({
     setAuthError(null);
     setAuthBusy(true);
     try {
-      const res = await fetch('/api/admin/login', {
+      const res = await fetch(serverApiUrl('/api/admin/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: codeInput.trim() }),
@@ -308,7 +309,7 @@ export function AdminPanelModal({
       confirmLabel: 'Simpan ke Drive',
       tone: 'primary',
       onConfirm: async () => {
-        const verifyRes = await fetch('/api/admin/verify', {
+        const verifyRes = await fetch(serverApiUrl('/api/admin/verify'), {
           headers: { Authorization: `Bearer ${adminToken}` },
         });
         if (!verifyRes.ok) {

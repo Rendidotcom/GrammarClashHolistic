@@ -968,7 +968,9 @@ export function TechOnlineGame() {
           data.error ||
           (res.ok
             ? 'Respons server tidak lengkap. Coba lagi.'
-            : `Gagal masuk (kode ${res.status}). Coba lagi.`);
+            : res.status === 404
+              ? 'Server login tidak merespons (404). Muat ulang halaman atau buka dari alamat server utama game.'
+              : `Gagal masuk (kode ${res.status}). Coba lagi.`);
         setLoginError(errText);
         return errText;
       }
@@ -1080,9 +1082,17 @@ export function TechOnlineGame() {
           pin: clean,
         }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const rawPinText = await res.text();
+      let data: { ok?: boolean; error?: string } = {};
+      if (rawPinText) {
+        try {
+          data = JSON.parse(rawPinText) as { ok?: boolean; error?: string };
+        } catch {
+          data = {};
+        }
+      }
       if (!res.ok || !data.ok) {
-        setToast(data.error || 'Gagal menyimpan PIN pemulihan.');
+        setToast(data.error || `Gagal menyimpan PIN pemulihan (kode ${res.status}).`);
         return;
       }
       setNewRecoveryPin('');

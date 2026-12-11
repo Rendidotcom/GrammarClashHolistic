@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorldPlayer } from '../components/WorldScene';
-import { serverApiUrl } from '../services/serverApi';
+import { serverApiUrl, serverWsUrl } from '../services/serverApi';
 import { computeWorldMetrics, type WorldMetrics } from '../utils/worldMath';
 
 export type ChatChannel = 'dunia' | 'bursa' | 'area';
@@ -210,9 +210,7 @@ export function useWorldSocial(
 
     const connect = () => {
       if (disposed || conflictRef.current) return;
-      const configuredUrl = import.meta.env.VITE_WORLD_WS_URL?.trim();
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socketUrl = configuredUrl || `${protocol}//${window.location.host}/ws`;
+      const socketUrl = serverWsUrl();
       const socket = new WebSocket(socketUrl);
       socketRef.current = socket;
 
@@ -312,11 +310,15 @@ export function useWorldSocial(
           heartbeatTimer = null;
         }
         setWsConnected(false);
-        if (ev.code === 1008) {
+        if (ev.code === 1008 || ev.code === 4001) {
           conflictRef.current = true;
           setConnectionMode('conflict');
           stopHttpFallback();
-          setNotice('ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.');
+          setNotice(
+            ev.code === 4001
+              ? 'Sesi akun ini dipindahkan ke perangkat atau tab lain.'
+              : 'ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.',
+          );
           return;
         }
         if (!disposed) {

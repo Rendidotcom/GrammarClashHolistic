@@ -393,14 +393,14 @@ function issuePlayerSession(personalId: string): string {
   return token;
 }
 
-function releaseAccountSession(personalId: string, reason: string): void {
+function releaseAccountSession(personalId: string, reason: string, closeCode = 1000): void {
   activeSessions.delete(personalId);
   for (const [key, player] of players.entries()) {
     if (player.personalId !== personalId) continue;
     players.delete(key);
     if (player.ws && player.ws.readyState === WebSocket.OPEN) {
       try {
-        player.ws.close(1000, reason);
+        player.ws.close(closeCode, reason);
       } catch {
         // ignore
       }
@@ -872,6 +872,16 @@ async function startServer() {
   }
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     const worldMetrics = getCurrentWorldMetrics();
@@ -1035,23 +1045,29 @@ async function startServer() {
   });
 
   app.get('/api/auth/check', async (req, res) => {
-    const personalId = normalizePersonalId(req.query.id);
-    if (personalId.length < 3) {
-      res.json({ personalId, registered: false, active: false, hasPin: false });
-      return;
+    try {
+      const personalId = normalizePersonalId(req.query.id);
+      if (personalId.length < 3) {
+        res.json({ personalId, registered: false, active: false, hasPin: false });
+        return;
+      }
+      const account = await getRegisteredAccount(personalId);
+      const active = isAccountCurrentlyActive(personalId);
+      res.json({
+        personalId,
+        registered: Boolean(account),
+        active,
+        hasPin: Boolean(account?.pinHash),
+        playerName: account?.playerName || null,
+      });
+    } catch (err) {
+      console.error('[Auth] check failed:', err);
+      res.status(500).json({ error: 'Gagal memeriksa status ID di server.' });
     }
-    const account = await getRegisteredAccount(personalId);
-    const active = isAccountCurrentlyActive(personalId);
-    res.json({
-      personalId,
-      registered: Boolean(account),
-      active,
-      hasPin: Boolean(account?.pinHash),
-      playerName: account?.playerName || null,
-    });
   });
 
   app.post('/api/auth/enter', async (req, res) => {
+    try {
     const body = (req.body || {}) as Record<string, unknown>;
     const mode = body.mode === 'create' ? 'create' : body.mode === 'resume' ? 'resume' : 'login';
     const personalId = normalizePersonalId(body.personalId);
@@ -1191,7 +1207,7 @@ async function startServer() {
       return;
     }
     if (accountIsActive) {
-      releaseAccountSession(personalId, 'Replaced by account re-login');
+      releaseAccountSession(personalId, 'Replaced by account re-login', 4001);
     }
 
     // Bind device secret on legacy/unpinned recovery or valid PIN login
@@ -1229,30 +1245,43 @@ async function startServer() {
       profileSnapshot: existing.profileSnapshot || {},
       worldMetrics: getCurrentWorldMetrics(),
     });
+    } catch (err) {
+      console.error('[Auth] enter failed:', err);
+      res.status(500).json({ error: 'Terjadi kesalahan server saat memverifikasi akun. Coba lagi.' });
+    }
   });
 
   app.post('/api/auth/pin', async (req, res) => {
-    const body = (req.body || {}) as Record<string, unknown>;
-    const personalId = normalizePersonalId(body.personalId);
-    const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
-    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
-    if (!personalId || accountSecret.length < 16 || pin.length < 4 || pin.length > 32) {
-      res.status(400).json({ error: 'PIN minimal 4 karakter.' });
-      return;
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const personalId = normalizePersonalId(body.personalId);
+      const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+      const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
+      if (!personalId || accountSecret.length < 16 || pin.length < 4 || pin.length > 32) {
+        res.status(400).json({ error: 'PIN minimal 4 karakter.' });
+        return;
+      }
+      const account = await getRegisteredAccount(personalId);
+      if (
+        !account ||
+        !account.secretHash ||
+        !timingSafeCompareString(account.secretHash, hashSecret(accountSecret))
+      ) {
+        res.status(403).json({ error: 'Sesi akun tidak valid.' });
+        return;
+      }
+      const pinData = createPinHash(pin);
+      account.pinSalt = pinData.salt;
+      account.pinHash = pinData.hash;
+      account.updatedAt = new Date().toISOString();
+      if (databaseEnabled) {
+        await upsertAccount(account);
+      }
+      res.json({ ok: true, hasPin: true });
+    } catch (err) {
+      console.error('[Auth] pin failed:', err);
+      res.status(500).json({ error: 'Gagal menyimpan PIN pemulihan.' });
     }
-    const account = await getRegisteredAccount(personalId);
-    if (!account || !timingSafeCompareString(account.secretHash, hashSecret(accountSecret))) {
-      res.status(403).json({ error: 'Sesi akun tidak valid.' });
-      return;
-    }
-    const pinData = createPinHash(pin);
-    account.pinSalt = pinData.salt;
-    account.pinHash = pinData.hash;
-    account.updatedAt = new Date().toISOString();
-    if (databaseEnabled) {
-      await upsertAccount(account);
-    }
-    res.json({ ok: true, hasPin: true });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -1276,6 +1305,7 @@ async function startServer() {
 
   // HTTP REST multiplayer fallback for environments where WebSocket upgrades drop or are blocked
   app.post('/api/world/sync', async (req, res) => {
+    try {
     const body = (req.body || {}) as Record<string, unknown>;
     const personalId = normalizePersonalId(body.personalId);
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
@@ -1434,9 +1464,14 @@ async function startServer() {
       economy,
       worldMetrics: getCurrentWorldMetrics(),
     });
+    } catch (err) {
+      console.error('[World] sync failed:', err);
+      res.status(500).json({ error: 'Gagal menyinkronkan data dunia.' });
+    }
   });
 
   app.post('/api/world/chat', async (req, res) => {
+    try {
     const body = (req.body || {}) as Record<string, unknown>;
     const personalId = normalizePersonalId(body.personalId);
     const playerName = String(body.playerName || personalId).trim().slice(0, 50);
@@ -1493,6 +1528,14 @@ async function startServer() {
       sendWs(p.ws, { type: 'chat:message', message: chatMsg });
     }
     res.json({ ok: true, message: chatMsg });
+    } catch (err) {
+      console.error('[World] chat failed:', err);
+      res.status(500).json({ error: 'Gagal mengirim pesan ke server.' });
+    }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ code: 'API_NOT_FOUND', error: 'Endpoint server game tidak ditemukan.' });
   });
 
   if (process.env.NODE_ENV !== 'production') {
