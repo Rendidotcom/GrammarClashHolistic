@@ -90,6 +90,135 @@ function runFoundationChecks() {
           }),
         });
         assert.equal(goodChat.status, 200);
+
+        // Simulasi dua pemain Lv.3 & Lv.5 berdagang dan berkirim paket tanpa syarat level
+        const secretP2 = 'foundation-check-secret-p2-9876543210';
+        const enterP2 = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'login', personalId: 'VERIFY2', playerName: 'Lv5Buyer', accountSecret: secretP2 }),
+        }).then((r) => r.json());
+        assert.equal(enterP2.ok, true);
+
+        await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 3,
+            inventory: { kayu: 5, batu: 2 },
+          }),
+        });
+        await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            level: 5,
+            inventory: { serat: 3 },
+          }),
+        });
+
+        // 1. Kirim tawaran dagang gratis (0 koin) dari Lv.3 ke Lv.5 (case-insensitive ID)
+        const tradeCreate = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'trade:create',
+            targetPersonalId: 'verify2',
+            item: 'kayu',
+            quantity: 2,
+            price: 0,
+            inventory: { kayu: 5, batu: 2 },
+          }),
+        }).then((r) => r.json());
+        assert.equal(tradeCreate.ok, true);
+
+        const syncP2 = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            level: 5,
+            inventory: { serat: 3 },
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP2.tradeOffers.length, 1);
+
+        const tradeAccept = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'trade:accept',
+            offerId: syncP2.tradeOffers[0].id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(tradeAccept.ok, true);
+        assert.equal(tradeAccept.economy.inventory.kayu, 2);
+
+        // 2. Kirim paket dari Lv.5 ke Lv.3 lalu klaim
+        const parcelSend = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'post:send',
+            targetPersonalId: 'verify1',
+            item: 'serat',
+            quantity: 2,
+            message: 'Hadiah',
+            inventory: { kayu: 2, serat: 3 },
+          }),
+        }).then((r) => r.json());
+        assert.equal(parcelSend.ok, true);
+
+        const syncP1 = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 3,
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP1.parcels.length, 1);
+
+        const parcelClaim = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'post:claim',
+            parcelId: syncP1.parcels[0].id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(parcelClaim.ok, true);
+        assert.equal(parcelClaim.economy.inventory.serat, 2);
       } finally {
         server.close();
       }

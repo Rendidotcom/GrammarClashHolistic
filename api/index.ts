@@ -151,6 +151,37 @@ interface EconomyState {
   inventory: Record<string, number>;
 }
 
+interface TradeOffer {
+  id: string;
+  fromSocketId: string;
+  fromPersonalId: string;
+  fromName: string;
+  toPersonalId: string;
+  item: string;
+  quantity: number;
+  price: number;
+}
+
+interface MarketListing {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerEra: string;
+  item: string;
+  quantity: number;
+  pricePerUnit: number;
+  createdAt: string;
+}
+
+interface Parcel {
+  id: string;
+  fromName: string;
+  item: string;
+  quantity: number;
+  message: string;
+  sentAt: string;
+}
+
 interface PlazaChatMessage {
   id: string;
   senderId: string;
@@ -160,6 +191,17 @@ interface PlazaChatMessage {
   text: string;
   timestamp: string;
 }
+
+const TECH_COST_MAP: Record<string, { name: string; cost: number }> = {
+  api: { name: 'Pengendalian Api', cost: 0 },
+  pertanian: { name: 'Pertanian & Cangkul', cost: 0 },
+  metalurgi: { name: 'Metalurgi & Tungku Lebur', cost: 0 },
+  'mesin-uap': { name: 'Mesin Uap & Mekanika', cost: 300 },
+  listrik: { name: 'Induksi Listrik & Baterai', cost: 680 },
+  komputer: { name: 'Semikonduktor & Komputasi', cost: 1400 },
+  internet: { name: 'Jaringan Global & Data', cost: 2400 },
+  ai: { name: 'Kecerdasan Buatan & Energi Bersih', cost: 4200 },
+};
 
 function computeWorldMetrics(effectivePlayers: number, activeCount = effectivePlayers): WorldMetrics {
   const safeCount = Math.max(1, Math.floor(effectivePlayers));
@@ -258,6 +300,20 @@ async function initializeDatabase(): Promise<void> {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      CREATE TABLE IF NOT EXISTS parcels (
+        id TEXT PRIMARY KEY,
+        recipient_id TEXT NOT NULL,
+        from_name TEXT NOT NULL,
+        item TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        message TEXT NOT NULL DEFAULT '',
+        sent_at TIMESTAMPTZ NOT NULL,
+        claimed_at TIMESTAMPTZ
+      );
+
+      CREATE INDEX IF NOT EXISTS parcels_recipient_pending_idx
+        ON parcels (recipient_id, claimed_at);
+
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS secret_hash TEXT NOT NULL DEFAULT '';
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_salt TEXT;
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_hash TEXT;
@@ -348,6 +404,74 @@ async function upsertEconomy(personalId: string, playerName: string, economy: Ec
   }
 }
 
+async function loadPendingParcels(recipientId: string): Promise<Parcel[]> {
+  if (!pool) return [];
+  try {
+    const result = await pool.query<{
+      id: string;
+      from_name: string;
+      item: string;
+      quantity: number;
+      message: string;
+      sent_at: Date;
+    }>(
+      `SELECT id, from_name, item, quantity, message, sent_at FROM parcels WHERE recipient_id = $1 AND claimed_at IS NULL ORDER BY sent_at ASC`,
+      [recipientId],
+    );
+    return result.rows.map((r) => ({
+      id: r.id,
+      fromName: r.from_name,
+      item: r.item,
+      quantity: r.quantity,
+      message: r.message,
+      sentAt: r.sent_at.toISOString(),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function createParcel(recipientId: string, parcel: Parcel): Promise<void> {
+  if (!pool) return;
+  try {
+    await pool.query(
+      `INSERT INTO parcels (id, recipient_id, from_name, item, quantity, message, sent_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+      [parcel.id, recipientId, parcel.fromName, parcel.item, parcel.quantity, parcel.message, parcel.sentAt],
+    );
+  } catch {
+    // ignore db error
+  }
+}
+
+async function claimParcel(recipientId: string, parcelId: string): Promise<Parcel | null> {
+  if (!pool) return null;
+  try {
+    const result = await pool.query<{
+      id: string;
+      from_name: string;
+      item: string;
+      quantity: number;
+      message: string;
+      sent_at: Date;
+    }>(
+      `UPDATE parcels SET claimed_at = NOW() WHERE id = $1 AND recipient_id = $2 AND claimed_at IS NULL RETURNING id, from_name, item, quantity, message, sent_at`,
+      [parcelId, recipientId],
+    );
+    if (result.rows.length === 0) return null;
+    const r = result.rows[0];
+    return {
+      id: r.id,
+      fromName: r.from_name,
+      item: r.item,
+      quantity: r.quantity,
+      message: r.message,
+      sentAt: r.sent_at.toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function loadAccount(personalId: string): Promise<RegisteredAccount | null> {
   if (!pool) return null;
   try {
@@ -417,6 +541,10 @@ const SESSION_SECRET =
 const players = new Map<string, ActivePlayerState>();
 const registeredAccounts = new Map<string, RegisteredAccount>();
 const economies = new Map<string, EconomyState>();
+const pendingEarnings = new Map<string, number>();
+const tradeOffers = new Map<string, TradeOffer>();
+const marketListings = new Map<string, MarketListing>();
+const parcels = new Map<string, Parcel[]>();
 const activeSessionTokens = new Map<string, { tokenHash: string; lastSeen: number }>();
 const chatHistory: PlazaChatMessage[] = [];
 let peakPopulation = 1;
@@ -1299,8 +1427,24 @@ app.post('/api/world/sync', async (req, res) => {
     const incomingInv = sanitizeInventory(body.inventory);
     const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
     const economy: EconomyState = storedEconomy || { coins: 0, inventory: incomingInv };
-    if (body.inventory && typeof body.inventory === 'object') {
-      economy.inventory = incomingInv;
+    if (storedEconomy && body.inventory && typeof body.inventory === 'object') {
+      const nextInventory: Record<string, number> = {};
+      for (const itemId of VALID_ITEM_IDS) {
+        const prevQty = storedEconomy.inventory[itemId] || 0;
+        const nextQty = incomingInv[itemId] || 0;
+        if (nextQty <= 0) continue;
+        if (nextQty > prevQty) {
+          nextInventory[itemId] = prevQty + Math.min(24, nextQty - prevQty);
+        } else {
+          nextInventory[itemId] = nextQty;
+        }
+      }
+      economy.inventory = nextInventory;
+    }
+    const pendingCoins = pendingEarnings.get(personalId) || 0;
+    if (pendingCoins > 0) {
+      economy.coins += pendingCoins;
+      pendingEarnings.delete(personalId);
     }
     economies.set(personalId, economy);
     if (databaseEnabled) {
@@ -1326,11 +1470,23 @@ app.post('/api/world/sync', async (req, res) => {
     }
 
     sweepStalePlayers();
+    const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
+    let myParcels = parcels.get(personalId);
+    if (!myParcels && databaseEnabled) {
+      myParcels = await loadPendingParcels(personalId);
+      parcels.set(personalId, myParcels);
+    }
+    const sortedMarket = Array.from(marketListings.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
     res.json({
       ok: true,
       players: Array.from(players.values()),
       chatHistory: chatHistory.slice(-40),
-      marketListings: [],
+      marketListings: sortedMarket,
+      tradeOffers: myOffers,
+      parcels: myParcels || [],
       economy,
       worldMetrics: getWorldMetrics(),
     });
@@ -1411,6 +1567,336 @@ app.post('/api/world/chat', async (req, res) => {
   } catch (err) {
     console.error('[Vercel World] chat failed:', err);
     res.status(500).json({ error: 'Gagal mengirim pesan.' });
+  }
+});
+
+app.post('/api/world/economy-action', async (req, res) => {
+  try {
+    await ensureReady();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const personalId = normalizePersonalId(body.personalId);
+    const playerName = String(body.playerName || personalId).trim().slice(0, 50);
+    const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+    const action = String(body.action || '').trim();
+
+    if (!personalId || accountSecret.length < 16 || !action) {
+      res.status(400).json({ error: 'Permintaan atau sesi akun tidak valid.' });
+      return;
+    }
+
+    const secretHash = hashSecret(accountSecret);
+    if (sessionToken && !verifySignedSessionToken(sessionToken, personalId, secretHash)) {
+      res.status(403).json({ error: 'Token sesi kedaluwarsa. Muat ulang halaman.' });
+      return;
+    }
+
+    const actor = players.get(personalId);
+    if (actor) actor.lastSeen = Date.now();
+
+    let economy = economies.get(personalId) || (await loadEconomy(personalId));
+    const incomingInv = sanitizeInventory(body.inventory);
+    if (!economy) {
+      economy = {
+        coins: 0,
+        inventory: Object.fromEntries(Object.entries(incomingInv).map(([k, v]) => [k, Math.min(40, v)])),
+      };
+    } else if (body.inventory && typeof body.inventory === 'object') {
+      for (const itemId of VALID_ITEM_IDS) {
+        const prevQty = economy.inventory[itemId] || 0;
+        const nextQty = incomingInv[itemId] || 0;
+        if (nextQty > prevQty) {
+          economy.inventory[itemId] = prevQty + Math.min(24, nextQty - prevQty);
+        }
+      }
+    }
+    economies.set(personalId, economy);
+
+    const respondWithState = (notice: string, statusCode = 200) => {
+      const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
+      const myParcels = parcels.get(personalId) || [];
+      const sortedMarket = Array.from(marketListings.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+      res.status(statusCode).json({
+        ok: statusCode < 400,
+        error: statusCode >= 400 ? notice : undefined,
+        notice,
+        economy,
+        marketListings: sortedMarket,
+        tradeOffers: myOffers,
+        parcels: myParcels,
+      });
+    };
+
+    if (action === 'trade:create') {
+      const targetPersonalId = normalizePersonalId(body.targetPersonalId);
+      const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
+      const quantity = Math.floor(Number(body.quantity));
+      const price = Math.floor(Number(body.price));
+      sweepStalePlayers();
+      const target = players.get(targetPersonalId);
+      if (!targetPersonalId || targetPersonalId === personalId || !target) {
+        respondWithState('Pemain tujuan tidak sedang online di dunia.', 400);
+        return;
+      }
+      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
+        respondWithState('Penawaran perdagangan tidak valid.', 400);
+        return;
+      }
+      if ((economy.inventory[item] || 0) < quantity) {
+        respondWithState('Barang yang ditawarkan di tas tidak mencukupi.', 400);
+        return;
+      }
+      const offer: TradeOffer = {
+        id: `trade_${crypto.randomBytes(5).toString('hex')}`,
+        fromSocketId: `http_${personalId}`,
+        fromPersonalId: personalId,
+        fromName: actor?.playerName || playerName || personalId,
+        toPersonalId: targetPersonalId,
+        item,
+        quantity,
+        price,
+      };
+      tradeOffers.set(offer.id, offer);
+      respondWithState(`Tawaran dagang dikirim kepada ${target.playerName}.`);
+      return;
+    }
+
+    if (action === 'trade:accept') {
+      const offerId = String(body.offerId || '');
+      const offer = tradeOffers.get(offerId);
+      if (!offer || offer.toPersonalId !== personalId) {
+        respondWithState('Penawaran perdagangan tidak ditemukan.', 404);
+        return;
+      }
+      const seller = players.get(offer.fromPersonalId);
+      const sellerEconomy = economies.get(offer.fromPersonalId) || (await loadEconomy(offer.fromPersonalId));
+      if (!seller || !sellerEconomy) {
+        tradeOffers.delete(offerId);
+        respondWithState('Penjual sudah tidak tersedia.', 400);
+        return;
+      }
+      if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || economy.coins < offer.price) {
+        tradeOffers.delete(offerId);
+        respondWithState('Barang penjual atau koinmu tidak lagi mencukupi.', 400);
+        return;
+      }
+      sellerEconomy.inventory[offer.item] -= offer.quantity;
+      if (sellerEconomy.inventory[offer.item] <= 0) delete sellerEconomy.inventory[offer.item];
+      sellerEconomy.coins += offer.price;
+      economy.coins -= offer.price;
+      economy.inventory[offer.item] = (economy.inventory[offer.item] || 0) + offer.quantity;
+      economies.set(offer.fromPersonalId, sellerEconomy);
+      economies.set(personalId, economy);
+      tradeOffers.delete(offerId);
+      if (databaseEnabled) {
+        await upsertEconomy(seller.personalId, seller.playerName, sellerEconomy);
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item}.`);
+      return;
+    }
+
+    if (action === 'trade:decline') {
+      const offerId = String(body.offerId || '');
+      const offer = tradeOffers.get(offerId);
+      if (offer && offer.toPersonalId === personalId) {
+        tradeOffers.delete(offerId);
+      }
+      respondWithState('Tawaran perdagangan ditolak.');
+      return;
+    }
+
+    if (action === 'post:send') {
+      const targetPersonalId = normalizePersonalId(body.targetPersonalId);
+      const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
+      const quantity = Math.floor(Number(body.quantity));
+      const message = String(body.message || '').trim().slice(0, 140);
+      if (!targetPersonalId || targetPersonalId === personalId) {
+        respondWithState('ID penerima paket tidak valid.', 400);
+        return;
+      }
+      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99) {
+        respondWithState('Isi atau jumlah paket tidak valid.', 400);
+        return;
+      }
+      if ((economy.inventory[item] || 0) < quantity) {
+        respondWithState('Stok barang untuk dikirim tidak mencukupi.', 400);
+        return;
+      }
+      economy.inventory[item] -= quantity;
+      if (economy.inventory[item] <= 0) delete economy.inventory[item];
+      const parcel: Parcel = {
+        id: `pkg_${crypto.randomBytes(5).toString('hex')}`,
+        fromName: actor?.playerName || playerName || personalId,
+        item,
+        quantity,
+        message,
+        sentAt: new Date().toISOString(),
+      };
+      const targetParcels = parcels.get(targetPersonalId) || (databaseEnabled ? await loadPendingParcels(targetPersonalId) : []);
+      targetParcels.push(parcel);
+      parcels.set(targetPersonalId, targetParcels);
+      if (databaseEnabled) {
+        await createParcel(targetPersonalId, parcel);
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
+      return;
+    }
+
+    if (action === 'post:claim') {
+      const parcelId = String(body.parcelId || '');
+      const targetParcels = parcels.get(personalId) || (databaseEnabled ? await loadPendingParcels(personalId) : []);
+      const idx = targetParcels.findIndex((p) => p.id === parcelId);
+      if (idx < 0) {
+        respondWithState('Paket tidak ditemukan.', 404);
+        return;
+      }
+      const [inMem] = targetParcels.splice(idx, 1);
+      const dbParcel = databaseEnabled ? await claimParcel(personalId, parcelId) : null;
+      const parcel = dbParcel || (!databaseEnabled ? inMem : null);
+      if (!parcel) {
+        respondWithState('Paket tidak ditemukan atau sudah diambil.', 404);
+        return;
+      }
+      economy.inventory[parcel.item] = (economy.inventory[parcel.item] || 0) + parcel.quantity;
+      parcels.set(personalId, targetParcels);
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Paket diterima: +${parcel.quantity} ${parcel.item}.`);
+      return;
+    }
+
+    if (action === 'market:list') {
+      const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
+      const quantity = Math.floor(Number(body.quantity));
+      const pricePerUnit = Math.floor(Number(body.pricePerUnit));
+      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 999 || pricePerUnit < 1 || pricePerUnit > 1000000) {
+        respondWithState('Data penawaran bursa tidak valid.', 400);
+        return;
+      }
+      if ((economy.inventory[item] || 0) < quantity) {
+        respondWithState('Stok di tas tidak cukup untuk dijual di bursa.', 400);
+        return;
+      }
+      economy.inventory[item] -= quantity;
+      if (economy.inventory[item] <= 0) delete economy.inventory[item];
+      const listing: MarketListing = {
+        id: `mkt_${crypto.randomBytes(5).toString('hex')}`,
+        sellerId: personalId,
+        sellerName: actor?.playerName || playerName || personalId,
+        sellerEra: actor?.era || 'kegelapan',
+        item,
+        quantity,
+        pricePerUnit,
+        createdAt: new Date().toISOString(),
+      };
+      marketListings.set(listing.id, listing);
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Terdaftar di Bursa Pemain: ${quantity}x ${item} (@${pricePerUnit} koin).`);
+      return;
+    }
+
+    if (action === 'market:buy') {
+      const listingId = String(body.listingId || '');
+      const buyQty = Math.floor(Number(body.quantity) || 1);
+      const listing = marketListings.get(listingId);
+      if (!listing) {
+        respondWithState('Barang di bursa sudah terjual atau tidak ditemukan.', 404);
+        return;
+      }
+      if (listing.sellerId === personalId) {
+        respondWithState('Gunakan Batal Jual untuk menarik barang milikmu sendiri.', 400);
+        return;
+      }
+      const actualQty = Math.min(listing.quantity, Math.max(1, buyQty));
+      const totalCost = actualQty * listing.pricePerUnit;
+      if (economy.coins < totalCost) {
+        respondWithState(`Koin tidak cukup (butuh ${totalCost} koin).`, 400);
+        return;
+      }
+      economy.coins -= totalCost;
+      economy.inventory[listing.item] = (economy.inventory[listing.item] || 0) + actualQty;
+      listing.quantity -= actualQty;
+      if (listing.quantity <= 0) marketListings.delete(listingId);
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      const sellerEconomy = economies.get(listing.sellerId) || (await loadEconomy(listing.sellerId));
+      if (sellerEconomy) {
+        sellerEconomy.coins += totalCost;
+        economies.set(listing.sellerId, sellerEconomy);
+        if (databaseEnabled) {
+          await upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy);
+        }
+      } else {
+        pendingEarnings.set(listing.sellerId, (pendingEarnings.get(listing.sellerId) || 0) + totalCost);
+      }
+      respondWithState(`Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
+      return;
+    }
+
+    if (action === 'market:cancel') {
+      const listingId = String(body.listingId || '');
+      const listing = marketListings.get(listingId);
+      if (!listing || listing.sellerId !== personalId) {
+        respondWithState('Listing tidak ditemukan.', 404);
+        return;
+      }
+      marketListings.delete(listingId);
+      economy.inventory[listing.item] = (economy.inventory[listing.item] || 0) + listing.quantity;
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Listing ${listing.item} dikembalikan ke inventaris.`);
+      return;
+    }
+
+    if (action === 'economy:mint_coins') {
+      if ((economy.inventory.bijih_emas || 0) < 1 || (economy.inventory.batu_bara || 0) < 1) {
+        respondWithState('Butuh 1 Bijih Emas dan 1 Batu Bara untuk mencetak koin.', 400);
+        return;
+      }
+      economy.inventory.bijih_emas -= 1;
+      if (economy.inventory.bijih_emas <= 0) delete economy.inventory.bijih_emas;
+      economy.inventory.batu_bara -= 1;
+      if (economy.inventory.batu_bara <= 0) delete economy.inventory.batu_bara;
+      economy.coins += 120;
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState('Berhasil mencetak +120 koin!');
+      return;
+    }
+
+    if (action === 'economy:spend_tech') {
+      const techId = String(body.techId || '').slice(0, 32);
+      const tech = TECH_COST_MAP[techId];
+      if (!tech) {
+        respondWithState('Teknologi tidak ditemukan.', 404);
+        return;
+      }
+      if (economy.coins < tech.cost) {
+        respondWithState(`Koin tidak cukup untuk riset ${tech.name}.`, 400);
+        return;
+      }
+      economy.coins -= tech.cost;
+      if (databaseEnabled) {
+        await upsertEconomy(personalId, playerName || personalId, economy);
+      }
+      respondWithState(`Koin digunakan untuk riset ${tech.name}.`);
+      return;
+    }
+
+    respondWithState('Aksi ekonomi tidak dikenal.', 400);
+  } catch (err) {
+    console.error('[Vercel World] economy-action failed:', err);
+    res.status(500).json({ error: 'Gagal memproses transaksi pemain.' });
   }
 });
 

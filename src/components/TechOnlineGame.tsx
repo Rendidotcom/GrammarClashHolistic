@@ -2121,12 +2121,15 @@ export function TechOnlineGame() {
       })),
   ].sort((a, b) => b.resourceScore - a.resourceScore);
 
+  const pendingBursaCount = social.tradeOffers.length + social.parcels.length;
+  const onlineOtherPlayers = social.players.filter((p) => p.personalId !== profile.id);
+
   const navItems: { id: TabKey; label: string }[] = [
     { id: 'dunia', label: 'Dunia Bumi' },
     { id: 'tempa', label: 'Tempa & Lab' },
     { id: 'peradaban', label: 'Peradaban' },
     { id: 'alam', label: 'Ensiklopedia Alam' },
-    { id: 'bursa', label: 'Bursa Pemain' },
+    { id: 'bursa', label: pendingBursaCount > 0 ? `Bursa Pemain (${pendingBursaCount})` : 'Bursa Pemain' },
     { id: 'rumah', label: 'Rumah & Armada' },
   ];
 
@@ -2606,6 +2609,15 @@ export function TechOnlineGame() {
                   onClick={() => {
                     setTradeTarget(selectedRemote.personalId);
                     setActiveTab('bursa');
+                    setToast(
+                      `Target dagang: ${selectedRemote.playerName} (${selectedRemote.personalId}). Pilih barang lalu kirim tawaran!`,
+                    );
+                    window.setTimeout(() => {
+                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 70);
                   }}
                 >
                   Ajak Berdagang
@@ -2615,6 +2627,15 @@ export function TechOnlineGame() {
                   onClick={() => {
                     setPostTarget(selectedRemote.personalId);
                     setActiveTab('bursa');
+                    setToast(
+                      `Penerima paket: ${selectedRemote.playerName} (${selectedRemote.personalId}). Pilih barang lalu kirim paket!`,
+                    );
+                    window.setTimeout(() => {
+                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 70);
                   }}
                 >
                   Kirim Paket
@@ -3566,7 +3587,16 @@ export function TechOnlineGame() {
                     <div className="lb-score">
                       <strong className="tabular-nums">{formatCoins(entry.resourceScore)}</strong>
                       {!entry.isSelf && (
-                        <button type="button" onClick={() => setTradeTarget(entry.personalId)}>Pilih</button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTradeTarget(entry.personalId);
+                            setPostTarget(entry.personalId);
+                            setToast(`Pemain dipilih: ${entry.playerName} (${entry.personalId}).`);
+                          }}
+                        >
+                          Pilih
+                        </button>
                       )}
                     </div>
                   </div>
@@ -3575,29 +3605,83 @@ export function TechOnlineGame() {
             </section>
 
             {/* Direct Trade & Parcel Post */}
-            <section className="panel-box">
+            <section id="bursa-direct-trade" className="panel-box">
               <div className="panel-box-head">
                 <h3><Package size={17} /> Perdagangan Langsung & Kirim Paket</h3>
+                <span>Tanpa syarat level · Semua perintis Lv.1+ bisa langsung berdagang</span>
               </div>
 
               <div className="sub-form">
                 <h4>Tawarkan Barang Langsung ke Pemain Online</h4>
+                {onlineOtherPlayers.length > 0 && (
+                  <select
+                    aria-label="Pilih pemain online untuk berdagang"
+                    value={onlineOtherPlayers.some((p) => p.personalId === tradeTarget) ? tradeTarget : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setTradeTarget(e.target.value);
+                    }}
+                  >
+                    <option value="">Pilih cepat pemain online ({onlineOtherPlayers.length})...</option>
+                    {onlineOtherPlayers.map((p) => (
+                      <option key={p.personalId} value={p.personalId}>
+                        {p.playerName} · Lv.{p.level || 1} ({p.personalId})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="form-grid-4">
-                  <input value={tradeTarget} onChange={(e) => setTradeTarget(e.target.value)} placeholder="ID Pemain (misal TO-ADI)" />
+                  <input
+                    value={tradeTarget}
+                    onChange={(e) => setTradeTarget(e.target.value.toUpperCase())}
+                    placeholder="ID Pemain (misal TO-ADI)"
+                  />
                   <select value={tradeItem} onChange={(e) => setTradeItem(e.target.value)}>
                     {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
-                    {inventoryKeys.map((id) => <option key={id} value={id}>{itemLabel(id)}</option>)}
+                    {inventoryKeys.map((id) => (
+                      <option key={id} value={id}>
+                        {itemLabel(id)} (Stok: {profile.inventory[id]})
+                      </option>
+                    ))}
                   </select>
-                  <input type="number" min={1} max={99} value={tradeQuantity} onChange={(e) => setTradeQuantity(Number(e.target.value) || 1)} />
-                  <input type="number" min={0} value={tradePrice} onChange={(e) => setTradePrice(Number(e.target.value) || 0)} />
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={tradeQuantity}
+                    onChange={(e) => setTradeQuantity(Math.max(1, Number(e.target.value) || 1))}
+                    title="Jumlah barang"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={tradePrice}
+                    onChange={(e) => setTradePrice(Math.max(0, Number(e.target.value) || 0))}
+                    title="Harga total (koin)"
+                  />
                 </div>
                 <button
                   type="button"
                   className="btn-outline"
-                  disabled={!tradeItem}
-                  onClick={() => {
-                    if (!tradeTarget.trim() || !tradeItem) return;
-                    social.sendTrade(tradeTarget.trim(), tradeItem, tradeQuantity, tradePrice);
+                  onClick={async () => {
+                    const targetId = tradeTarget.trim().toUpperCase();
+                    if (!targetId) {
+                      setToast('Masukkan atau pilih ID Pemain tujuan terlebih dahulu.');
+                      return;
+                    }
+                    if (targetId === profile.id) {
+                      setToast('Tidak bisa berdagang dengan akun sendiri.');
+                      return;
+                    }
+                    if (!tradeItem || (profile.inventory[tradeItem] || 0) <= 0) {
+                      setToast('Tas kosong atau barang belum dipilih. Kumpulkan barang terlebih dahulu!');
+                      return;
+                    }
+                    if (tradeQuantity > (profile.inventory[tradeItem] || 0)) {
+                      setToast(`Stok ${itemLabel(tradeItem)} tidak cukup (tersedia ${profile.inventory[tradeItem] || 0}).`);
+                      return;
+                    }
+                    const res = await social.sendTrade(targetId, tradeItem, tradeQuantity, tradePrice);
+                    if (!res.ok && res.error) setToast(res.error);
                   }}
                 >
                   Kirim Tawaran Langsung
@@ -3608,10 +3692,12 @@ export function TechOnlineGame() {
                 <div className="incoming-list">
                   {social.tradeOffers.map((offer) => (
                     <div className="incoming-row" key={offer.id}>
-                      <span>{offer.fromName}: {offer.quantity}x {itemLabel(offer.item)} ({formatCoins(offer.price)} koin)</span>
+                      <span>
+                        {offer.fromName}: {offer.quantity}x {itemLabel(offer.item)} ({formatCoins(offer.price)} koin)
+                      </span>
                       <div>
-                        <button type="button" onClick={() => social.acceptTrade(offer.id)}>Terima</button>
-                        <button type="button" onClick={() => social.declineTrade(offer.id)}>Tolak</button>
+                        <button type="button" onClick={() => void social.acceptTrade(offer.id)}>Terima</button>
+                        <button type="button" onClick={() => void social.declineTrade(offer.id)}>Tolak</button>
                       </div>
                     </div>
                   ))}
@@ -3620,22 +3706,69 @@ export function TechOnlineGame() {
 
               <div className="sub-form">
                 <h4>Kirim Paket Barang (Pos Perintis)</h4>
+                {onlineOtherPlayers.length > 0 && (
+                  <select
+                    aria-label="Pilih pemain online penerima paket"
+                    value={onlineOtherPlayers.some((p) => p.personalId === postTarget) ? postTarget : ''}
+                    onChange={(e) => {
+                      if (e.target.value) setPostTarget(e.target.value);
+                    }}
+                  >
+                    <option value="">Pilih cepat penerima online ({onlineOtherPlayers.length})...</option>
+                    {onlineOtherPlayers.map((p) => (
+                      <option key={p.personalId} value={p.personalId}>
+                        {p.playerName} · Lv.{p.level || 1} ({p.personalId})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="form-grid-4">
-                  <input value={postTarget} onChange={(e) => setPostTarget(e.target.value)} placeholder="ID Penerima" />
+                  <input
+                    value={postTarget}
+                    onChange={(e) => setPostTarget(e.target.value.toUpperCase())}
+                    placeholder="ID Penerima"
+                  />
                   <select value={postItem} onChange={(e) => setPostItem(e.target.value)}>
                     {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
-                    {inventoryKeys.map((id) => <option key={id} value={id}>{itemLabel(id)}</option>)}
+                    {inventoryKeys.map((id) => (
+                      <option key={id} value={id}>
+                        {itemLabel(id)} (Stok: {profile.inventory[id]})
+                      </option>
+                    ))}
                   </select>
-                  <input type="number" min={1} max={99} value={postQuantity} onChange={(e) => setPostQuantity(Number(e.target.value) || 1)} />
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    value={postQuantity}
+                    onChange={(e) => setPostQuantity(Math.max(1, Number(e.target.value) || 1))}
+                    title="Jumlah kirim"
+                  />
                   <input value={postMessage} onChange={(e) => setPostMessage(e.target.value)} placeholder="Catatan..." />
                 </div>
                 <button
                   type="button"
                   className="btn-outline"
-                  disabled={!postItem}
-                  onClick={() => {
-                    if (!postTarget.trim() || !postItem) return;
-                    social.sendParcel(postTarget.trim(), postItem, postQuantity, postMessage);
+                  onClick={async () => {
+                    const targetId = postTarget.trim().toUpperCase();
+                    if (!targetId) {
+                      setToast('Masukkan atau pilih ID Penerima paket terlebih dahulu.');
+                      return;
+                    }
+                    if (targetId === profile.id) {
+                      setToast('Tidak bisa mengirim paket ke akun sendiri.');
+                      return;
+                    }
+                    if (!postItem || (profile.inventory[postItem] || 0) <= 0) {
+                      setToast('Tas kosong atau barang belum dipilih. Kumpulkan barang terlebih dahulu!');
+                      return;
+                    }
+                    if (postQuantity > (profile.inventory[postItem] || 0)) {
+                      setToast(`Stok ${itemLabel(postItem)} tidak cukup (tersedia ${profile.inventory[postItem] || 0}).`);
+                      return;
+                    }
+                    const res = await social.sendParcel(targetId, postItem, postQuantity, postMessage);
+                    if (!res.ok && res.error) setToast(res.error);
                   }}
                 >
                   Kirim Paket
@@ -3646,8 +3779,11 @@ export function TechOnlineGame() {
                 <div className="incoming-list">
                   {social.parcels.map((parcel) => (
                     <div className="incoming-row" key={parcel.id}>
-                      <span>Dari {parcel.fromName}: {parcel.quantity}x {itemLabel(parcel.item)}</span>
-                      <button type="button" onClick={() => social.claimParcel(parcel.id)}>Ambil</button>
+                      <span>
+                        Dari {parcel.fromName}: {parcel.quantity}x {itemLabel(parcel.item)}
+                        {parcel.message ? ` · "${parcel.message}"` : ''}
+                      </span>
+                      <button type="button" onClick={() => void social.claimParcel(parcel.id)}>Ambil</button>
                     </div>
                   ))}
                 </div>

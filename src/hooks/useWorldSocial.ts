@@ -85,6 +85,8 @@ export function useWorldSocial(
   const visualRef = useRef(visualProfile);
   const posRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const conflictRef = useRef(false);
+  const knownOfferIdsRef = useRef<Set<string>>(new Set());
+  const knownParcelIdsRef = useRef<Set<string>>(new Set());
 
   const [wsConnected, setWsConnected] = useState(false);
   const [httpConnected, setHttpConnected] = useState(false);
@@ -175,6 +177,8 @@ export function useWorldSocial(
           players?: WorldPlayer[];
           chatHistory?: ChatMessage[];
           marketListings?: MarketListing[];
+          tradeOffers?: TradeOffer[];
+          parcels?: Parcel[];
           economy?: EconomyUpdate;
           worldMetrics?: WorldMetrics;
         };
@@ -191,6 +195,28 @@ export function useWorldSocial(
           );
         }
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
+        if (Array.isArray(data.tradeOffers)) {
+          setTradeOffers(data.tradeOffers);
+          for (const offer of data.tradeOffers) {
+            if (!knownOfferIdsRef.current.has(offer.id)) {
+              knownOfferIdsRef.current.add(offer.id);
+              setNotice(
+                `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin). Buka tab Bursa Pemain!`,
+              );
+            }
+          }
+        }
+        if (Array.isArray(data.parcels)) {
+          setParcels(data.parcels);
+          for (const parcel of data.parcels) {
+            if (!knownParcelIdsRef.current.has(parcel.id)) {
+              knownParcelIdsRef.current.add(parcel.id);
+              setNotice(
+                `Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}. Buka tab Bursa Pemain!`,
+              );
+            }
+          }
+        }
         if (data.economy) setEconomyUpdate(data.economy);
         if (data.worldMetrics) setWorldMetrics(data.worldMetrics);
       } catch {
@@ -281,19 +307,33 @@ export function useWorldSocial(
           });
         } else if (message.type === 'trade:offer') {
           const offer = message.offer as TradeOffer;
+          if (!knownOfferIdsRef.current.has(offer.id)) {
+            knownOfferIdsRef.current.add(offer.id);
+            setNotice(
+              `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin). Buka tab Bursa Pemain!`,
+            );
+          }
           setTradeOffers((current) => {
             if (current.some((item) => item.id === offer.id)) return current;
             return [...current, offer];
           });
         } else if (message.type === 'post:mail') {
           const parcel = message.parcel as Parcel;
+          if (!knownParcelIdsRef.current.has(parcel.id)) {
+            knownParcelIdsRef.current.add(parcel.id);
+            setNotice(
+              `Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}. Buka tab Bursa Pemain!`,
+            );
+          }
           setParcels((current) => {
             if (current.some((item) => item.id === parcel.id)) return current;
             return [...current, parcel];
           });
         } else if (message.type === 'trade:resolved') {
+          knownOfferIdsRef.current.delete(String(message.offerId));
           setTradeOffers((current) => current.filter((offer) => offer.id !== String(message.offerId)));
         } else if (message.type === 'post:resolved') {
+          knownParcelIdsRef.current.delete(String(message.parcelId));
           setParcels((current) => current.filter((parcel) => parcel.id !== String(message.parcelId)));
         } else if (message.type === 'economy:state') {
           setEconomyUpdate({
@@ -459,45 +499,121 @@ export function useWorldSocial(
     [send, playerId, playerName, accountSecret, sessionToken],
   );
 
-  const listMarketItem = useCallback((item: string, quantity: number, pricePerUnit: number) => {
-    return send({ type: 'market:list', item, quantity, pricePerUnit });
-  }, [send]);
+  const sendEconomyAction = useCallback(
+    async (
+      action: string,
+      payload: Record<string, unknown> = {},
+      syncInventoryBefore = false,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (conflictRef.current) {
+        return {
+          ok: false,
+          error: 'Sesi akun ini konflik atau sedang aktif di tempat lain. Keluar dan masuk ulang.',
+        };
+      }
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        if (syncInventoryBefore) {
+          send({ type: 'economy:sync', inventory: economyRef.current.inventory });
+        }
+        send({ type: action, ...payload });
+        return { ok: true };
+      }
+      try {
+        const res = await fetch(serverApiUrl('/api/world/economy-action'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: playerId,
+            playerName,
+            accountSecret,
+            sessionToken,
+            action,
+            ...(syncInventoryBefore ? { inventory: economyRef.current.inventory } : {}),
+            ...payload,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          notice?: string;
+          economy?: EconomyUpdate;
+          marketListings?: MarketListing[];
+          tradeOffers?: TradeOffer[];
+          parcels?: Parcel[];
+        };
+        if (data.economy) setEconomyUpdate(data.economy);
+        if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
+        if (Array.isArray(data.tradeOffers)) setTradeOffers(data.tradeOffers);
+        if (Array.isArray(data.parcels)) setParcels(data.parcels);
+        if (!res.ok || data.ok === false) {
+          const err = data.error || data.notice || 'Transaksi gagal diproses oleh server.';
+          setNotice(err);
+          return { ok: false, error: err };
+        }
+        if (data.notice) setNotice(data.notice);
+        return { ok: true };
+      } catch {
+        const err = 'Koneksi jaringan terputus saat memproses transaksi.';
+        setNotice(err);
+        return { ok: false, error: err };
+      }
+    },
+    [send, playerId, playerName, accountSecret, sessionToken],
+  );
 
-  const buyMarketItem = useCallback((listingId: string, quantity: number) => {
-    return send({ type: 'market:buy', listingId, quantity });
-  }, [send]);
+  const listMarketItem = useCallback(
+    (item: string, quantity: number, pricePerUnit: number) =>
+      sendEconomyAction('market:list', { item, quantity, pricePerUnit }, true),
+    [sendEconomyAction],
+  );
 
-  const cancelMarketItem = useCallback((listingId: string) => {
-    return send({ type: 'market:cancel', listingId });
-  }, [send]);
+  const buyMarketItem = useCallback(
+    (listingId: string, quantity: number) =>
+      sendEconomyAction('market:buy', { listingId, quantity }),
+    [sendEconomyAction],
+  );
 
-  const sendTrade = useCallback((targetPersonalId: string, item: string, quantity: number, price: number) => {
-    return send({ type: 'trade:create', targetPersonalId, item, quantity, price });
-  }, [send]);
+  const cancelMarketItem = useCallback(
+    (listingId: string) => sendEconomyAction('market:cancel', { listingId }),
+    [sendEconomyAction],
+  );
 
-  const acceptTrade = useCallback((offerId: string) => {
-    return send({ type: 'trade:accept', offerId });
-  }, [send]);
+  const sendTrade = useCallback(
+    (targetPersonalId: string, item: string, quantity: number, price: number) =>
+      sendEconomyAction('trade:create', { targetPersonalId, item, quantity, price }, true),
+    [sendEconomyAction],
+  );
 
-  const declineTrade = useCallback((offerId: string) => {
-    return send({ type: 'trade:decline', offerId });
-  }, [send]);
+  const acceptTrade = useCallback(
+    (offerId: string) => sendEconomyAction('trade:accept', { offerId }),
+    [sendEconomyAction],
+  );
 
-  const sendParcel = useCallback((targetPersonalId: string, item: string, quantity: number, message: string) => {
-    return send({ type: 'post:send', targetPersonalId, item, quantity, message });
-  }, [send]);
+  const declineTrade = useCallback(
+    (offerId: string) => sendEconomyAction('trade:decline', { offerId }),
+    [sendEconomyAction],
+  );
 
-  const claimParcel = useCallback((parcelId: string) => {
-    return send({ type: 'post:claim', parcelId });
-  }, [send]);
+  const sendParcel = useCallback(
+    (targetPersonalId: string, item: string, quantity: number, message: string) =>
+      sendEconomyAction('post:send', { targetPersonalId, item, quantity, message }, true),
+    [sendEconomyAction],
+  );
 
-  const mintCoins = useCallback(() => {
-    return send({ type: 'economy:mint_coins' });
-  }, [send]);
+  const claimParcel = useCallback(
+    (parcelId: string) => sendEconomyAction('post:claim', { parcelId }),
+    [sendEconomyAction],
+  );
 
-  const spendTechCoins = useCallback((techId: string) => {
-    return send({ type: 'economy:spend_tech', techId });
-  }, [send]);
+  const mintCoins = useCallback(
+    () => sendEconomyAction('economy:mint_coins', {}, true),
+    [sendEconomyAction],
+  );
+
+  const spendTechCoins = useCallback(
+    (techId: string) => sendEconomyAction('economy:spend_tech', { techId }),
+    [sendEconomyAction],
+  );
 
   return {
     connected,
