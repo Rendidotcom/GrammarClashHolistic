@@ -52,6 +52,8 @@ import {
 import { AudioMixerPanel } from './AudioMixerPanel';
 import {
   ARMORS,
+  COIN_EXCHANGE_OFFERS,
+  COIN_MILESTONES,
   CRAFTING_RECIPES,
   DISCOVERY_EXPERIMENTS,
   ELEMENTAL_SKILLS,
@@ -71,6 +73,7 @@ import {
   VEHICLE_BLUEPRINTS,
   WEAPONS,
   WILD_BEAST_SPECIES,
+  type CoinExchangeOffer,
   type CraftingRecipe,
   type ElementalSkillId,
   type PlayerProfile,
@@ -780,6 +783,7 @@ export function TechOnlineGame() {
   const [postItem, setPostItem] = useState('kayu');
   const [postQuantity, setPostQuantity] = useState(1);
   const [postMessage, setPostMessage] = useState('');
+  const [coinCategory, setCoinCategory] = useState<'semua' | CoinExchangeOffer['category']>('semua');
 
   const currentEra = useMemo(
     () => (profile ? getPlayerEra(profile.unlockedTechs) : 'kegelapan'),
@@ -2137,6 +2141,18 @@ export function TechOnlineGame() {
 
   const isFullModeActive = isBrowserFullscreen || (activeTab === 'dunia' && isStageExpanded);
 
+  const openCoinHub = () => {
+    if (isFullModeActive) void minimizeScreen();
+    setActiveTab('bursa');
+    setMobileNavOpen(false);
+    window.setTimeout(() => {
+      document.getElementById('bursa-coin-hub')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 90);
+  };
+
   return (
     <div
       ref={shellRef}
@@ -2163,10 +2179,15 @@ export function TechOnlineGame() {
         </nav>
 
         <div className="mmo-header-actions" style={{ position: 'relative' }}>
-          <div className="header-stat-readout" title="Koin perdagangan antar-pemain">
+          <button
+            type="button"
+            className="header-stat-readout"
+            onClick={openCoinHub}
+            title="Saldo Koin Nusantara — Klik untuk lihat cara mendapat & menukar koin"
+          >
             <Coins size={15} />
             <span className="tabular-nums">{formatCoins(profile.coins)}</span>
-          </div>
+          </button>
           <button
             type="button"
             className="header-icon-btn"
@@ -2589,21 +2610,28 @@ export function TechOnlineGame() {
                     ? `Transaksi Masuk (${social.tradeOffers.length + social.parcels.length})`
                     : `Menunggu Balasan (${social.outgoingTradeOffers.length})`}
                 </strong>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isFullModeActive) void minimizeScreen();
-                    setActiveTab('bursa');
-                    window.setTimeout(() => {
-                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                      });
-                    }, 80);
-                  }}
-                >
-                  Buka Bursa
-                </button>
+                <div className="world-trade-alert-btns">
+                  {social.tradeOffers.some((offer) => offer.price > profile.coins) && (
+                    <button type="button" onClick={openCoinHub} title="Cari koin dari beasiswa & tukar hasil survival">
+                      Cari Koin
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isFullModeActive) void minimizeScreen();
+                      setActiveTab('bursa');
+                      window.setTimeout(() => {
+                        document.getElementById('bursa-direct-trade')?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }, 80);
+                    }}
+                  >
+                    Buka Bursa
+                  </button>
+                </div>
               </div>
               <div className="world-trade-alert-list">
                 {social.tradeOffers.map((offer) => (
@@ -3582,6 +3610,162 @@ export function TechOnlineGame() {
           </section>
 
           <div className="bursa-layout">
+            {/* Sumber & Cetak Koin Nusantara */}
+            <section id="bursa-coin-hub" className="panel-box span-2 coin-hub-panel">
+              <div className="panel-box-head">
+                <h3><Coins size={17} /> Sumber & Cetak Koin Nusantara</h3>
+                <span className="coin-balance-chip tabular-nums">
+                  Saldo kamu: {formatCoins(profile.coins)} Koin
+                </span>
+              </div>
+
+              <div className="coin-sources-guide">
+                <div>
+                  <strong>1. Beasiswa Level & Ilmu</strong>
+                  <span>Klaim hadiah koin satu kali tiap naik level atau menemukan ilmu baru.</span>
+                </div>
+                <div>
+                  <strong>2. Tukar Hasil Survival</strong>
+                  <span>Setor kayu, batu, ikan pancingan, masakan, trofi buruan, atau cetak emas.</span>
+                </div>
+                <div>
+                  <strong>3. Jual ke Pemain Lain</strong>
+                  <span>Pasang barang di Bursa Lelang atau tawarkan langsung ke pemain lain.</span>
+                </div>
+                <div>
+                  <strong>4. Barter 0 Koin / Paket</strong>
+                  <span>Isi harga 0 koin pada Dagang Langsung atau kirim via Pos Paket tanpa koin.</span>
+                </div>
+              </div>
+
+              <div className="coin-section-block">
+                <div className="coin-section-title">
+                  <h4>Beasiswa Pencapaian Level & Teknologi</h4>
+                  <span>Sekali klaim per akun · diverifikasi server</span>
+                </div>
+                <div className="coin-milestone-grid">
+                  {COIN_MILESTONES.map((milestone) => {
+                    const claimed = social.claimedMilestones.includes(milestone.id);
+                    const levelMet = !milestone.minLevel || profile.level >= milestone.minLevel;
+                    const techMet = !milestone.requiredTech || profile.unlockedTechs.includes(milestone.requiredTech);
+                    const eligible = levelMet && techMet;
+                    const reqTechName = milestone.requiredTech
+                      ? TECHNOLOGIES.find((t) => t.id === milestone.requiredTech)?.name || milestone.requiredTech
+                      : '';
+                    return (
+                      <article
+                        key={milestone.id}
+                        className={`coin-offer-card ${claimed ? 'claimed' : eligible ? 'ready' : 'locked'}`}
+                      >
+                        <div className="coin-offer-head">
+                          <strong>{milestone.title}</strong>
+                          <span className="coin-reward-badge tabular-nums">+{milestone.coins} Koin</span>
+                        </div>
+                        <p>{milestone.description}</p>
+                        <div className="coin-offer-foot">
+                          <span className="coin-req-status">
+                            {claimed
+                              ? 'Sudah diterima'
+                              : !levelMet
+                                ? `Butuh Level ${milestone.minLevel} (Saat ini Lv.${profile.level})`
+                                : !techMet
+                                  ? `Butuh ilmu: ${reqTechName}`
+                                  : 'Syarat terpenuhi!'}
+                          </span>
+                          <button
+                            type="button"
+                            className={eligible && !claimed ? 'btn-accept' : 'btn-outline'}
+                            disabled={claimed || !eligible}
+                            onClick={async () => {
+                              const res = await social.claimMilestone(milestone.id);
+                              if (!res.ok && res.error) setToast(res.error);
+                            }}
+                          >
+                            {claimed ? 'Sudah Diklaim' : eligible ? `Klaim +${milestone.coins}` : 'Terkunci'}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="coin-section-block">
+                <div className="coin-section-title">
+                  <h4>Tukar Hasil Usaha Survival Menjadi Koin</h4>
+                  <div className="coin-filter-row" role="tablist" aria-label="Kategori penukaran koin">
+                    {(
+                      [
+                        ['semua', 'Semua'],
+                        ['pemula', 'Pemula'],
+                        ['olahan', 'Olahan'],
+                        ['mancing', 'Mancing'],
+                        ['buruan', 'Buruan'],
+                        ['emas', 'Emas'],
+                      ] as const
+                    ).map(([cat, label]) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={coinCategory === cat ? 'active' : ''}
+                        onClick={() => setCoinCategory(cat)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="coin-exchange-grid">
+                  {COIN_EXCHANGE_OFFERS.filter(
+                    (offer) => coinCategory === 'semua' || offer.category === coinCategory,
+                  ).map((offer) => {
+                    const reqEntries = Object.entries(offer.requirements);
+                    const hasAllMaterials = reqEntries.every(
+                      ([mat, qty]) => (profile.inventory[mat] || 0) >= qty,
+                    );
+                    return (
+                      <article
+                        key={offer.id}
+                        className={`coin-offer-card ${hasAllMaterials ? 'ready' : ''}`}
+                      >
+                        <div className="coin-offer-head">
+                          <strong>{offer.label}</strong>
+                          <span className="coin-reward-badge tabular-nums">+{offer.coins} Koin</span>
+                        </div>
+                        <p>{offer.hint}</p>
+                        <div className="coin-req-chips">
+                          {reqEntries.map(([mat, qty]) => {
+                            const owned = profile.inventory[mat] || 0;
+                            return (
+                              <span key={mat} className={owned >= qty ? 'ok' : 'low'}>
+                                {qty}x {itemLabel(mat)} ({owned}/{qty})
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <div className="coin-offer-foot">
+                          <span className="coin-req-status">
+                            {hasAllMaterials ? 'Siap ditukar sekarang' : 'Kumpulkan bahan dulu'}
+                          </span>
+                          <button
+                            type="button"
+                            className={hasAllMaterials ? 'btn-accept' : 'btn-outline'}
+                            disabled={!hasAllMaterials}
+                            onClick={async () => {
+                              const res = await social.exchangeCoins(offer.id);
+                              if (!res.ok && res.error) setToast(res.error);
+                            }}
+                          >
+                            {hasAllMaterials ? `Tukar +${offer.coins} Koin` : 'Bahan Kurang'}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
             {/* Global Albion-Style Player Marketplace */}
             <section className="panel-box span-2">
               <div className="panel-box-head">
@@ -3718,7 +3902,14 @@ export function TechOnlineGame() {
                 <div className="trade-status-group">
                   {social.tradeOffers.length > 0 && (
                     <div className="incoming-list">
-                      <h4 className="trade-sub-label">Tawaran Dagang Masuk ({social.tradeOffers.length})</h4>
+                      <div className="trade-sub-row">
+                        <h4 className="trade-sub-label">Tawaran Dagang Masuk ({social.tradeOffers.length})</h4>
+                        {social.tradeOffers.some((o) => o.price > profile.coins) && (
+                          <button type="button" className="coin-jump-btn" onClick={openCoinHub}>
+                            Koin kurang? Cari Koin di atas
+                          </button>
+                        )}
+                      </div>
                       {social.tradeOffers.map((offer) => (
                         <div className="incoming-row highlight" key={offer.id}>
                           <span>

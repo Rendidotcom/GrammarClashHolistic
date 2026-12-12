@@ -111,6 +111,7 @@ export function useWorldSocial(
   const [notice, setNotice] = useState('');
   const [noticeEvent, setNoticeEvent] = useState<{ id: number; text: string } | null>(null);
   const [economyUpdate, setEconomyUpdate] = useState<EconomyUpdate | null>(null);
+  const [claimedMilestones, setClaimedMilestones] = useState<string[]>([]);
   const [worldMetrics, setWorldMetrics] = useState<WorldMetrics>(() => computeWorldMetrics(1, 1));
 
   const connected = wsConnected || httpConnected;
@@ -218,6 +219,7 @@ export function useWorldSocial(
           parcels?: Parcel[];
           notices?: string[];
           economy?: EconomyUpdate;
+          claimedMilestones?: string[];
           worldMetrics?: WorldMetrics;
         };
         if (disposed) return;
@@ -275,10 +277,13 @@ export function useWorldSocial(
               appendTransaction(text, 'declined');
             } else if (text.includes('membatalkan tawaran') || text.includes('dibatalkan')) {
               appendTransaction(text, 'cancelled');
+            } else if (text.startsWith('+') && text.includes('Koin')) {
+              appendTransaction(text, 'accepted');
             }
           }
         }
         if (data.economy) setEconomyUpdate(data.economy);
+        if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (data.worldMetrics) setWorldMetrics(data.worldMetrics);
       } catch {
         setHttpConnected(false);
@@ -432,11 +437,16 @@ export function useWorldSocial(
             coins: Number(message.coins) || 0,
             inventory: (message.inventory || {}) as Record<string, number>,
           });
+          if (Array.isArray(message.claimedMilestones)) {
+            setClaimedMilestones(message.claimedMilestones as string[]);
+          }
         } else if (message.type === 'economy:notice') {
           const noticeText = String(message.text || '');
           emitNotice(noticeText);
           if (noticeText.startsWith('Paket ') && noticeText.includes('dikirim kepada')) {
             appendTransaction(noticeText, 'parcel');
+          } else if (noticeText.startsWith('+') && noticeText.includes('Koin')) {
+            appendTransaction(noticeText, 'accepted');
           }
         } else if (message.type === 'lobby:zone_full') {
           emitNotice(String(message.text || 'Zona penuh.'));
@@ -500,6 +510,10 @@ export function useWorldSocial(
     }));
   }, [wsConnected, economy.inventory]);
 
+  const syncedUnlockedTechsKey = Array.isArray(visualProfile.profileSnapshot?.unlockedTechs)
+    ? (visualProfile.profileSnapshot?.unlockedTechs as string[]).join(',')
+    : '';
+
   useEffect(() => {
     if (!wsConnected) return;
     socketRef.current?.send(JSON.stringify({
@@ -519,6 +533,7 @@ export function useWorldSocial(
     visualProfile.homePos?.z,
     visualProfile.torchLit,
     visualProfile.resourceScore,
+    syncedUnlockedTechsKey,
   ]);
 
   const send = useCallback((payload: Record<string, unknown>) => {
@@ -633,12 +648,14 @@ export function useWorldSocial(
           error?: string;
           notice?: string;
           economy?: EconomyUpdate;
+          claimedMilestones?: string[];
           marketListings?: MarketListing[];
           tradeOffers?: TradeOffer[];
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
         };
         if (data.economy) setEconomyUpdate(data.economy);
+        if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.tradeOffers)) setTradeOffers(data.tradeOffers);
         if (Array.isArray(data.outgoingTradeOffers)) setOutgoingTradeOffers(data.outgoingTradeOffers);
@@ -650,10 +667,20 @@ export function useWorldSocial(
         }
         if (data.notice) {
           emitNotice(data.notice);
-          if (action === 'trade:accept') appendTransaction(data.notice, 'accepted');
-          else if (action === 'trade:decline') appendTransaction(data.notice, 'declined');
-          else if (action === 'trade:cancel') appendTransaction(data.notice, 'cancelled');
-          else if (action === 'post:send' || action === 'post:claim') appendTransaction(data.notice, 'parcel');
+          if (
+            action === 'trade:accept' ||
+            action === 'economy:exchange_coins' ||
+            action === 'economy:claim_milestone' ||
+            action === 'economy:mint_coins'
+          ) {
+            appendTransaction(data.notice, 'accepted');
+          } else if (action === 'trade:decline') {
+            appendTransaction(data.notice, 'declined');
+          } else if (action === 'trade:cancel') {
+            appendTransaction(data.notice, 'cancelled');
+          } else if (action === 'post:send' || action === 'post:claim') {
+            appendTransaction(data.notice, 'parcel');
+          }
         }
         return { ok: true };
       } catch {
@@ -719,6 +746,16 @@ export function useWorldSocial(
     [sendEconomyAction],
   );
 
+  const exchangeCoins = useCallback(
+    (offerId: string) => sendEconomyAction('economy:exchange_coins', { offerId }, true),
+    [sendEconomyAction],
+  );
+
+  const claimMilestone = useCallback(
+    (milestoneId: string) => sendEconomyAction('economy:claim_milestone', { milestoneId }),
+    [sendEconomyAction],
+  );
+
   const spendTechCoins = useCallback(
     (techId: string) => sendEconomyAction('economy:spend_tech', { techId }),
     [sendEconomyAction],
@@ -737,6 +774,7 @@ export function useWorldSocial(
     notice,
     noticeEvent,
     economyUpdate,
+    claimedMilestones,
     worldMetrics,
     sendMove,
     sendChat,
@@ -750,6 +788,8 @@ export function useWorldSocial(
     sendParcel,
     claimParcel,
     mintCoins,
+    exchangeCoins,
+    claimMilestone,
     spendTechCoins,
   };
 }

@@ -330,6 +330,13 @@ button:disabled {
   font-weight: 700;
   color: var(--amber);
   white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 140ms ease;
+}
+
+.header-stat-readout:hover {
+  border-color: rgba(226, 164, 75, 0.55);
+  background: rgba(226, 164, 75, 0.12);
 }
 
 .header-icon-btn {
@@ -2524,7 +2531,232 @@ button:disabled {
   color: var(--sky);
 }
 
+/* Sumber & Cetak Koin Nusantara */
+.coin-hub-panel {
+  border-color: rgba(226, 164, 75, 0.34);
+}
+
+.coin-balance-chip {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 164, 75, 0.4);
+  background: rgba(226, 164, 75, 0.12);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.coin-sources-guide {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.coin-sources-guide > div {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(8, 17, 14, 0.72);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.coin-sources-guide strong {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.coin-sources-guide span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.coin-section-block {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.coin-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coin-section-title h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.coin-section-title > span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.coin-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coin-filter-row button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.coin-filter-row button.active {
+  border-color: var(--amber);
+  background: rgba(226, 164, 75, 0.16);
+  color: var(--amber);
+}
+
+.coin-milestone-grid,
+.coin-exchange-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 10px;
+}
+
+.coin-offer-card {
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: rgba(8, 17, 14, 0.78);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coin-offer-card.ready {
+  border-color: rgba(39, 211, 151, 0.42);
+}
+
+.coin-offer-card.claimed {
+  opacity: 0.72;
+}
+
+.coin-offer-card.locked {
+  opacity: 0.82;
+}
+
+.coin-offer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coin-offer-head strong {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.coin-reward-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(226, 164, 75, 0.16);
+  border: 1px solid rgba(226, 164, 75, 0.35);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.coin-offer-card p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.coin-req-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.coin-req-chips span {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+}
+
+.coin-req-chips span.ok {
+  background: rgba(39, 211, 151, 0.12);
+  border-color: rgba(39, 211, 151, 0.35);
+  color: var(--accent);
+}
+
+.coin-req-chips span.low {
+  background: rgba(224, 108, 101, 0.1);
+  border-color: rgba(224, 108, 101, 0.28);
+  color: #fca5a5;
+}
+
+.coin-offer-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.coin-req-status {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.coin-offer-foot button {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.trade-sub-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.coin-jump-btn {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid rgba(226, 164, 75, 0.45);
+  background: rgba(226, 164, 75, 0.14);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 @media (max-width: 920px) {
+  .coin-sources-guide {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .world-trade-alert {
     top: auto;
     bottom: 128px;
@@ -2532,6 +2764,12 @@ button:disabled {
     right: 12px;
     width: auto;
     transform: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .coin-sources-guide {
+    grid-template-columns: 1fr;
   }
 }
 

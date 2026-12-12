@@ -110,6 +110,7 @@ function runFoundationChecks() {
             sessionToken: enter.sessionToken,
             level: 3,
             inventory: { kayu: 5, batu: 2 },
+            profileSnapshot: { unlockedTechs: ['api'] },
           }),
         });
         await fetch(base + '/api/world/sync', {
@@ -122,6 +123,85 @@ function runFoundationChecks() {
             sessionToken: enterP2.sessionToken,
             level: 5,
             inventory: { serat: 3 },
+          }),
+        });
+
+        // 0. Uji sumber koin: klaim beasiswa level + tolak duplikat + tukar hasil survival
+        const m1 = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        }).then((r) => r.json());
+        assert.equal(m1.ok, true);
+        assert.equal(m1.economy.coins, 30);
+
+        const m1Dup = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        });
+        assert.equal(m1Dup.status, 400);
+
+        const m2 = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'capai_lv3',
+          }),
+        }).then((r) => r.json());
+        assert.equal(m2.ok, true);
+        assert.equal(m2.economy.coins, 70);
+
+        const ex1 = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'economy:exchange_coins',
+            offerId: 'kayu_pack',
+            inventory: { kayu: 5, batu: 2 },
+          }),
+        }).then((r) => r.json());
+        assert.equal(ex1.ok, true);
+        assert.equal(ex1.economy.coins, 78);
+        assert.equal(ex1.economy.inventory.kayu, 1);
+        assert.ok(ex1.claimedMilestones.includes('starter_perintis'));
+        assert.ok(ex1.claimedMilestones.includes('capai_lv3'));
+
+        // Pulihkan stok kayu VERIFY1 untuk pengujian dagang berikutnya
+        await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 3,
+            inventory: { kayu: 5, batu: 2 },
+            profileSnapshot: { unlockedTechs: ['api'] },
           }),
         });
 
@@ -190,6 +270,85 @@ function runFoundationChecks() {
         assert.equal(syncP1AfterAccept.outgoingTradeOffers.length, 0);
         assert.ok(syncP1AfterAccept.notices.some((n) => n.includes('MENERIMA')));
 
+        // 1a. Uji tawaran berbayar saat pembeli 0 koin -> tawaran TIDAK hilang, lalu berhasil setelah klaim koin
+        const paidOffer = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'trade:create',
+            targetPersonalId: 'VERIFY2',
+            item: 'batu',
+            quantity: 1,
+            price: 15,
+          }),
+        }).then((r) => r.json());
+        assert.equal(paidOffer.ok, true);
+
+        const syncP2Paid = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            level: 5,
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP2Paid.tradeOffers.length, 1);
+
+        const failNoCoins = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'trade:accept',
+            offerId: syncP2Paid.tradeOffers[0].id,
+          }),
+        });
+        assert.equal(failNoCoins.status, 400);
+        const failBody = await failNoCoins.json();
+        assert.equal(failBody.tradeOffers.length, 1);
+
+        // VERIFY2 klaim modal awal (+30 koin) lalu terima tawaran dagang 15 koin
+        const p2Starter = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        }).then((r) => r.json());
+        assert.equal(p2Starter.ok, true);
+        assert.equal(p2Starter.economy.coins, 30);
+
+        const paidAcceptOk = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'trade:accept',
+            offerId: syncP2Paid.tradeOffers[0].id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(paidAcceptOk.ok, true);
+        assert.equal(paidAcceptOk.economy.coins, 15);
+        assert.equal(paidAcceptOk.economy.inventory.batu, 1);
+
         // 1b. Uji pembatalan tawaran dagang (trade:cancel) dan notifikasi ke penerima
         const tradeCreateCancel = await fetch(base + '/api/world/economy-action', {
           method: 'POST',
@@ -250,7 +409,7 @@ function runFoundationChecks() {
             item: 'serat',
             quantity: 2,
             message: 'Hadiah',
-            inventory: { kayu: 2, serat: 3 },
+            inventory: { kayu: 2, batu: 1, serat: 3 },
           }),
         }).then((r) => r.json());
         assert.equal(parcelSend.ok, true);
@@ -267,6 +426,7 @@ function runFoundationChecks() {
           }),
         }).then((r) => r.json());
         assert.equal(syncP1.parcels.length, 1);
+        assert.equal(syncP1.economy.coins, 93);
         assert.ok(syncP1.notices.some((n) => n.includes('Paket masuk')));
 
         const parcelClaim = await fetch(base + '/api/world/economy-action', {

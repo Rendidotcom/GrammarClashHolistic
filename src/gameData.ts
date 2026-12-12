@@ -1726,3 +1726,205 @@ export function evaluateSkillAvailability(
   };
 }
 
+export interface CoinExchangeOffer {
+  id: string;
+  label: string;
+  category: 'pemula' | 'olahan' | 'mancing' | 'buruan' | 'emas';
+  requirements: Record<string, number>;
+  coins: number;
+  hint: string;
+}
+
+export const COIN_EXCHANGE_OFFERS: CoinExchangeOffer[] = [
+  {
+    id: 'kayu_pack',
+    label: 'Setor Kayu Hutan',
+    category: 'pemula',
+    requirements: { kayu: 4 },
+    coins: 8,
+    hint: 'Tebang pohon di sekitar Desa Damai atau Hutan',
+  },
+  {
+    id: 'batu_pack',
+    label: 'Setor Batu Kali',
+    category: 'pemula',
+    requirements: { batu: 4 },
+    coins: 10,
+    hint: 'Kumpulkan bongkahan batu alam',
+  },
+  {
+    id: 'arang_pack',
+    label: 'Setor Arang Kayu',
+    category: 'olahan',
+    requirements: { arang: 2 },
+    coins: 14,
+    hint: 'Bakar kayu di Tempa & Lab',
+  },
+  {
+    id: 'bata_pack',
+    label: 'Setor Bata Bakar',
+    category: 'olahan',
+    requirements: { bata: 2 },
+    coins: 18,
+    hint: 'Cetak dan bakar tanah liat menjadi bata',
+  },
+  {
+    id: 'ikan_bakar_1',
+    label: 'Sajian Ikan Panggang',
+    category: 'olahan',
+    requirements: { ikan_bakar: 1 },
+    coins: 24,
+    hint: 'Masak hasil pancingan dengan api',
+  },
+  {
+    id: 'daging_bakar_1',
+    label: 'Sajian Daging Panggang',
+    category: 'olahan',
+    requirements: { daging_bakar: 1 },
+    coins: 26,
+    hint: 'Panggang daging hasil buruan',
+  },
+  {
+    id: 'sup_ikan_1',
+    label: 'Sup Ikan Nutrisi',
+    category: 'olahan',
+    requirements: { sup_ikan_herbal: 1 },
+    coins: 40,
+    hint: 'Masak Lele Kaca + Padi di Tempa & Lab',
+  },
+  {
+    id: 'ikan_lentera_1',
+    label: 'Ikan Lentera Kolam',
+    category: 'mancing',
+    requirements: { ikan_lentera: 1 },
+    coins: 24,
+    hint: 'Pancing di Telaga Teratai Desa (aman untuk pemula)',
+  },
+  {
+    id: 'lele_kaca_1',
+    label: 'Lele Kaca Transparan',
+    category: 'mancing',
+    requirements: { lele_kaca: 1 },
+    coins: 28,
+    hint: 'Pancing di sungai atau telaga bening',
+  },
+  {
+    id: 'ikan_gergaji_1',
+    label: 'Ikan Gergaji Mini',
+    category: 'mancing',
+    requirements: { ikan_gergaji: 1 },
+    coins: 42,
+    hint: 'Pancing di Kolam Kristal Hutan / Danau Purba',
+  },
+  {
+    id: 'nautilus_1',
+    label: 'Nautilus Pelangi',
+    category: 'mancing',
+    requirements: { nautilus_pelangi: 1 },
+    coins: 68,
+    hint: 'Ikan langka dari perairan dalam',
+  },
+  {
+    id: 'belut_1',
+    label: 'Belut Voltase',
+    category: 'mancing',
+    requirements: { belut_listrik: 1 },
+    coins: 78,
+    hint: 'Ikan langka bermuatan listrik',
+  },
+  {
+    id: 'koi_1',
+    label: 'Koi Kristal Legendaris',
+    category: 'mancing',
+    requirements: { koi_kristal: 1 },
+    coins: 95,
+    hint: 'Tangkap dengan Joran Katrol Logam',
+  },
+  {
+    id: 'taring_buas_1',
+    label: 'Taring Hewan Buas',
+    category: 'buruan',
+    requirements: { taring_buas: 1 },
+    coins: 36,
+    hint: 'Hadapi Serigala/Celeng di luar desa',
+  },
+  {
+    id: 'cakar_gunung_1',
+    label: 'Cakar Predator Gunung',
+    category: 'buruan',
+    requirements: { cakar_gunung: 1 },
+    coins: 60,
+    hint: 'Kalahkan Macan Tebing / Beruang Cadas',
+  },
+  {
+    id: 'mint_emas',
+    label: 'Cetak Koin Emas Murni',
+    category: 'emas',
+    requirements: { bijih_emas: 1, batu_bara: 1 },
+    coins: 120,
+    hint: 'Tambang Pegunungan + Teknologi Metalurgi',
+  },
+];
+
+export interface CoinMilestoneSpec {
+  id: string;
+  title: string;
+  description: string;
+  coins: number;
+  minLevel?: number;
+  requiredTech?: string;
+}
+
+export const COIN_MILESTONES: CoinMilestoneSpec[] = [
+  {
+    id: 'starter_perintis',
+    title: 'Modal Awal Perintis (Lv.1+)',
+    description: 'Dana pembekalan awal agar pemain baru dapat belajar berdagang di Bursa.',
+    coins: 30,
+    minLevel: 1,
+  },
+  {
+    id: 'capai_lv3',
+    title: 'Penjelajah Tangguh (Lv.3)',
+    description: 'Penghargaan ketekunan bertahan hidup hingga Level 3.',
+    coins: 40,
+    minLevel: 3,
+  },
+  {
+    id: 'capai_lv5',
+    title: 'Perintis Ahli (Lv.5)',
+    description: 'Penghargaan pengalaman eksplorasi & survival hingga Level 5.',
+    coins: 60,
+    minLevel: 5,
+  },
+  {
+    id: 'capai_lv8',
+    title: 'Penjaga Nusantara (Lv.8)',
+    description: 'Penghargaan penjelajah senior Nusantara hingga Level 8.',
+    coins: 100,
+    minLevel: 8,
+  },
+  {
+    id: 'ilmu_api',
+    title: 'Penemuan Pengendalian Api',
+    description: 'Beasiswa ilmuwan setelah menguasai teknologi Api di tab Peradaban.',
+    coins: 35,
+    requiredTech: 'api',
+  },
+  {
+    id: 'ilmu_pertanian',
+    title: 'Penemuan Pertanian & Cangkul',
+    description: 'Beasiswa pangan setelah menguasai Pertanian di tab Peradaban.',
+    coins: 45,
+    requiredTech: 'pertanian',
+  },
+  {
+    id: 'ilmu_metalurgi',
+    title: 'Penemuan Metalurgi & Tungku',
+    description: 'Beasiswa rekayasa logam setelah membuka Metalurgi.',
+    coins: 70,
+    requiredTech: 'metalurgi',
+  },
+];
+
+

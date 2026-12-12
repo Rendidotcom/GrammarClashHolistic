@@ -268,6 +268,7 @@ const syncRateWindow = new Map<string, { windowStart: number; gained: number }>(
 const adminAuthAttempts = new Map<string, { count: number; resetAt: number }>();
 const pendingEarnings = new Map<string, number>();
 const pendingHttpNotices = new Map<string, string[]>();
+const claimedMilestones = new Map<string, Set<string>>();
 const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
 const parcels = new Map<string, Parcel[]>();
@@ -578,10 +579,69 @@ function drainHttpNotices(personalId: string): string[] {
   return list;
 }
 
+const COIN_EXCHANGE_MAP: Record<string, { label: string; requirements: Record<string, number>; coins: number }> = {
+  kayu_pack: { label: 'Setor Kayu Hutan', requirements: { kayu: 4 }, coins: 8 },
+  batu_pack: { label: 'Setor Batu Kali', requirements: { batu: 4 }, coins: 10 },
+  arang_pack: { label: 'Setor Arang Kayu', requirements: { arang: 2 }, coins: 14 },
+  bata_pack: { label: 'Setor Bata Bakar', requirements: { bata: 2 }, coins: 18 },
+  ikan_bakar_1: { label: 'Sajian Ikan Panggang', requirements: { ikan_bakar: 1 }, coins: 24 },
+  daging_bakar_1: { label: 'Sajian Daging Panggang', requirements: { daging_bakar: 1 }, coins: 26 },
+  sup_ikan_1: { label: 'Sup Ikan Nutrisi', requirements: { sup_ikan_herbal: 1 }, coins: 40 },
+  ikan_lentera_1: { label: 'Ikan Lentera Kolam', requirements: { ikan_lentera: 1 }, coins: 24 },
+  lele_kaca_1: { label: 'Lele Kaca Transparan', requirements: { lele_kaca: 1 }, coins: 28 },
+  ikan_gergaji_1: { label: 'Ikan Gergaji Mini', requirements: { ikan_gergaji: 1 }, coins: 42 },
+  nautilus_1: { label: 'Nautilus Pelangi', requirements: { nautilus_pelangi: 1 }, coins: 68 },
+  belut_1: { label: 'Belut Voltase', requirements: { belut_listrik: 1 }, coins: 78 },
+  koi_1: { label: 'Koi Kristal Legendaris', requirements: { koi_kristal: 1 }, coins: 95 },
+  taring_buas_1: { label: 'Taring Hewan Buas', requirements: { taring_buas: 1 }, coins: 36 },
+  cakar_gunung_1: { label: 'Cakar Predator Gunung', requirements: { cakar_gunung: 1 }, coins: 60 },
+  mint_emas: { label: 'Cetak Koin Emas Murni', requirements: { bijih_emas: 1, batu_bara: 1 }, coins: 120 },
+};
+
+const COIN_MILESTONE_MAP: Record<string, { title: string; coins: number; minLevel?: number; requiredTech?: string }> = {
+  starter_perintis: { title: 'Modal Awal Perintis (Lv.1+)', coins: 30, minLevel: 1 },
+  capai_lv3: { title: 'Penjelajah Tangguh (Lv.3)', coins: 40, minLevel: 3 },
+  capai_lv5: { title: 'Perintis Ahli (Lv.5)', coins: 60, minLevel: 5 },
+  capai_lv8: { title: 'Penjaga Nusantara (Lv.8)', coins: 100, minLevel: 8 },
+  ilmu_api: { title: 'Penemuan Pengendalian Api', coins: 35, requiredTech: 'api' },
+  ilmu_pertanian: { title: 'Penemuan Pertanian & Cangkul', coins: 45, requiredTech: 'pertanian' },
+  ilmu_metalurgi: { title: 'Penemuan Metalurgi & Tungku', coins: 70, requiredTech: 'metalurgi' },
+};
+
+function getClaimedMilestoneSet(personalId: string): Set<string> {
+  let set = claimedMilestones.get(personalId);
+  if (!set) {
+    const acc = registeredAccounts.get(personalId);
+    const saved = acc?.profileSnapshot?._claimedMilestones;
+    set = new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []);
+    claimedMilestones.set(personalId, set);
+  }
+  return set;
+}
+
+async function markMilestoneClaimed(personalId: string, milestoneId: string): Promise<string[]> {
+  const set = getClaimedMilestoneSet(personalId);
+  set.add(milestoneId);
+  const arr = Array.from(set);
+  const acc = await getRegisteredAccount(personalId);
+  if (acc) {
+    acc.profileSnapshot = { ...acc.profileSnapshot, _claimedMilestones: arr };
+    acc.updatedAt = new Date().toISOString();
+    if (databaseEnabled) {
+      await upsertAccount(acc);
+    }
+  }
+  return arr;
+}
+
 function sendEconomyState(player: OnlinePlayer): void {
   const economy = economies.get(player.personalId);
   if (!economy) return;
-  sendWs(player.ws, { type: 'economy:state', ...economy });
+  sendWs(player.ws, {
+    type: 'economy:state',
+    ...economy,
+    claimedMilestones: Array.from(getClaimedMilestoneSet(player.personalId)),
+  });
 }
 
 function sendEconomyNotice(player: OnlinePlayer, text: string): void {
@@ -1430,7 +1490,13 @@ async function startServer() {
     if (body.profileSnapshot) {
       const acc = await getRegisteredAccount(personalId);
       if (acc) {
-        acc.profileSnapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+        const prevClaimed = Array.isArray(acc.profileSnapshot?._claimedMilestones)
+          ? acc.profileSnapshot._claimedMilestones
+          : Array.from(getClaimedMilestoneSet(personalId));
+        acc.profileSnapshot = {
+          ...sanitizeProfileSnapshot(body.profileSnapshot),
+          _claimedMilestones: prevClaimed,
+        };
         acc.updatedAt = new Date().toISOString();
         if (databaseEnabled) {
           await upsertAccount(acc);
@@ -1511,6 +1577,7 @@ async function startServer() {
       parcels: myParcels || [],
       notices,
       economy,
+      claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
       worldMetrics: getCurrentWorldMetrics(),
     });
     } catch (err) {
@@ -1662,6 +1729,7 @@ async function startServer() {
           tradeOffers: myOffers,
           outgoingTradeOffers: myOutgoing,
           parcels: myParcels,
+          claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
         });
       };
 
@@ -1716,9 +1784,16 @@ async function startServer() {
           respondWithState('Data ekonomi penjual tidak tersedia.', 400);
           return;
         }
-        if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || economy.coins < offer.price) {
+        if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity) {
           tradeOffers.delete(offerId);
-          respondWithState('Barang penjual atau koinmu tidak lagi mencukupi.', 400);
+          respondWithState('Stok barang penjual tidak lagi mencukupi.', 400);
+          return;
+        }
+        if (economy.coins < offer.price) {
+          respondWithState(
+            `Koinmu belum cukup (butuh ${offer.price} koin). Buka Bursa Pemain -> Sumber Koin untuk tukar hasil survival atau klaim Beasiswa Level!`,
+            400,
+          );
           return;
         }
         sellerEconomy.inventory[offer.item] -= offer.quantity;
@@ -1899,7 +1974,10 @@ async function startServer() {
         const actualQty = Math.min(listing.quantity, Math.max(1, buyQty));
         const totalCost = actualQty * listing.pricePerUnit;
         if (economy.coins < totalCost) {
-          respondWithState(`Koin tidak cukup (butuh ${totalCost} koin).`, 400);
+          respondWithState(
+            `Koin tidak cukup (butuh ${totalCost} koin). Tukar hasil panen/mancing atau klaim Beasiswa Level di Sumber Koin!`,
+            400,
+          );
           return;
         }
         economy.coins -= totalCost;
@@ -1960,6 +2038,65 @@ async function startServer() {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
         respondWithState('Berhasil mencetak +120 koin!');
+        return;
+      }
+
+      if (action === 'economy:exchange_coins') {
+        const offerId = String(body.offerId || '').trim();
+        const offer = COIN_EXCHANGE_MAP[offerId];
+        if (!offer) {
+          respondWithState('Paket penukaran koin tidak ditemukan.', 404);
+          return;
+        }
+        for (const [mat, qty] of Object.entries(offer.requirements)) {
+          if ((economy.inventory[mat] || 0) < qty) {
+            respondWithState(`Bahan kurang: butuh ${qty}x ${mat.replace(/_/g, ' ')}.`, 400);
+            return;
+          }
+        }
+        for (const [mat, qty] of Object.entries(offer.requirements)) {
+          economy.inventory[mat] -= qty;
+          if (economy.inventory[mat] <= 0) delete economy.inventory[mat];
+        }
+        economy.coins += offer.coins;
+        if (databaseEnabled) {
+          await upsertEconomy(personalId, playerName || personalId, economy);
+        }
+        respondWithState(`+${offer.coins} Koin Nusantara dari ${offer.label}!`);
+        return;
+      }
+
+      if (action === 'economy:claim_milestone') {
+        const milestoneId = String(body.milestoneId || '').trim();
+        const spec = COIN_MILESTONE_MAP[milestoneId];
+        if (!spec) {
+          respondWithState('Beasiswa pencapaian tidak ditemukan.', 404);
+          return;
+        }
+        const claimed = getClaimedMilestoneSet(personalId);
+        if (claimed.has(milestoneId)) {
+          respondWithState('Beasiswa pencapaian ini sudah pernah diklaim.', 400);
+          return;
+        }
+        const acc = await getRegisteredAccount(personalId);
+        const currentLevel = Math.max(actor?.level || 1, Number(acc?.profileSnapshot?.level) || 1);
+        const unlockedTechs = Array.isArray(acc?.profileSnapshot?.unlockedTechs)
+          ? (acc.profileSnapshot.unlockedTechs as string[])
+          : [];
+        if (spec.minLevel && currentLevel < spec.minLevel) {
+          respondWithState(`Capai Level ${spec.minLevel} terlebih dahulu untuk klaim beasiswa ini.`, 400);
+          return;
+        }
+        if (spec.requiredTech && !unlockedTechs.includes(spec.requiredTech)) {
+          respondWithState(`Kuasai teknologi "${spec.requiredTech}" di tab Peradaban terlebih dahulu.`, 400);
+          return;
+        }
+        await markMilestoneClaimed(personalId, milestoneId);
+        economy.coins += spec.coins;
+        if (databaseEnabled) {
+          await upsertEconomy(personalId, playerName || personalId, economy);
+        }
+        respondWithState(`+${spec.coins} Koin dari ${spec.title}!`);
         return;
       }
 
@@ -2305,7 +2442,13 @@ async function startServer() {
         if (msg.profileSnapshot) {
           const acc = await getRegisteredAccount(currentPlayer.personalId);
           if (acc) {
-            acc.profileSnapshot = sanitizeProfileSnapshot(msg.profileSnapshot);
+            const prevClaimed = Array.isArray(acc.profileSnapshot?._claimedMilestones)
+              ? acc.profileSnapshot._claimedMilestones
+              : Array.from(getClaimedMilestoneSet(currentPlayer.personalId));
+            acc.profileSnapshot = {
+              ...sanitizeProfileSnapshot(msg.profileSnapshot),
+              _claimedMilestones: prevClaimed,
+            };
             acc.updatedAt = new Date().toISOString();
             if (databaseEnabled) {
               await upsertAccount(acc);
@@ -2365,6 +2508,69 @@ async function startServer() {
         if (currentEconomy.inventory.batu_bara <= 0) delete currentEconomy.inventory.batu_bara;
         currentEconomy.coins += 120;
         sendEconomyState(currentPlayer);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
+        }
+        return;
+      }
+
+      if (type === 'economy:exchange_coins') {
+        const offerId = String(msg.offerId || '').trim();
+        const offer = COIN_EXCHANGE_MAP[offerId];
+        const currentEconomy = economies.get(currentPlayer.personalId);
+        if (!offer || !currentEconomy) {
+          sendEconomyNotice(currentPlayer, 'Paket penukaran koin tidak ditemukan.');
+          return;
+        }
+        for (const [mat, qty] of Object.entries(offer.requirements)) {
+          if ((currentEconomy.inventory[mat] || 0) < qty) {
+            sendEconomyNotice(currentPlayer, `Bahan kurang: butuh ${qty}x ${mat.replace(/_/g, ' ')}.`);
+            return;
+          }
+        }
+        for (const [mat, qty] of Object.entries(offer.requirements)) {
+          currentEconomy.inventory[mat] -= qty;
+          if (currentEconomy.inventory[mat] <= 0) delete currentEconomy.inventory[mat];
+        }
+        currentEconomy.coins += offer.coins;
+        sendEconomyState(currentPlayer);
+        sendEconomyNotice(currentPlayer, `+${offer.coins} Koin Nusantara dari ${offer.label}!`);
+        if (databaseEnabled) {
+          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
+        }
+        return;
+      }
+
+      if (type === 'economy:claim_milestone') {
+        const milestoneId = String(msg.milestoneId || '').trim();
+        const spec = COIN_MILESTONE_MAP[milestoneId];
+        const currentEconomy = economies.get(currentPlayer.personalId);
+        if (!spec || !currentEconomy) {
+          sendEconomyNotice(currentPlayer, 'Beasiswa pencapaian tidak ditemukan.');
+          return;
+        }
+        const claimed = getClaimedMilestoneSet(currentPlayer.personalId);
+        if (claimed.has(milestoneId)) {
+          sendEconomyNotice(currentPlayer, 'Beasiswa pencapaian ini sudah pernah diklaim.');
+          return;
+        }
+        const acc = await getRegisteredAccount(currentPlayer.personalId);
+        const currentLevel = Math.max(currentPlayer.level || 1, Number(acc?.profileSnapshot?.level) || 1);
+        const unlockedTechs = Array.isArray(acc?.profileSnapshot?.unlockedTechs)
+          ? (acc.profileSnapshot.unlockedTechs as string[])
+          : [];
+        if (spec.minLevel && currentLevel < spec.minLevel) {
+          sendEconomyNotice(currentPlayer, `Capai Level ${spec.minLevel} terlebih dahulu untuk klaim beasiswa ini.`);
+          return;
+        }
+        if (spec.requiredTech && !unlockedTechs.includes(spec.requiredTech)) {
+          sendEconomyNotice(currentPlayer, `Kuasai teknologi "${spec.requiredTech}" di tab Peradaban terlebih dahulu.`);
+          return;
+        }
+        await markMilestoneClaimed(currentPlayer.personalId, milestoneId);
+        currentEconomy.coins += spec.coins;
+        sendEconomyState(currentPlayer);
+        sendEconomyNotice(currentPlayer, `+${spec.coins} Koin dari ${spec.title}!`);
         if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         }
@@ -2484,7 +2690,10 @@ async function startServer() {
         const actualQty = Math.min(listing.quantity, Math.max(1, buyQty));
         const totalCost = actualQty * listing.pricePerUnit;
         if (buyerEconomy.coins < totalCost) {
-          sendEconomyNotice(currentPlayer, `Koin tidak cukup (butuh ${totalCost} koin).`);
+          sendEconomyNotice(
+            currentPlayer,
+            `Koin tidak cukup (butuh ${totalCost} koin). Tukar hasil panen/mancing atau klaim Beasiswa Level di Sumber Koin!`,
+          );
           return;
         }
         buyerEconomy.coins -= totalCost;
@@ -2588,9 +2797,16 @@ async function startServer() {
           sendEconomyNotice(currentPlayer, 'Data penjual sudah tidak tersedia.');
           return;
         }
-        if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || buyerEconomy.coins < offer.price) {
+        if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity) {
           tradeOffers.delete(offerId);
-          sendEconomyNotice(currentPlayer, 'Barang atau koin tidak lagi mencukupi.');
+          sendEconomyNotice(currentPlayer, 'Stok barang penjual tidak lagi mencukupi.');
+          return;
+        }
+        if (buyerEconomy.coins < offer.price) {
+          sendEconomyNotice(
+            currentPlayer,
+            `Koinmu belum cukup (butuh ${offer.price} koin). Buka Bursa Pemain -> Sumber Koin untuk tukar hasil survival atau klaim Beasiswa Level!`,
+          );
           return;
         }
         sellerEconomy.inventory[offer.item] -= offer.quantity;
