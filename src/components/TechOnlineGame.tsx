@@ -919,7 +919,7 @@ export function TechOnlineGame() {
 
   useEffect(() => {
     if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(''), 3000);
+    const timeout = window.setTimeout(() => setToast(''), 5000);
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
@@ -939,8 +939,8 @@ export function TechOnlineGame() {
   }, [social.worldMetrics.worldTier, social.worldMetrics.worldSize]);
 
   useEffect(() => {
-    if (social.notice) setToast(social.notice);
-  }, [social.notice]);
+    if (social.noticeEvent) setToast(social.noticeEvent.text);
+  }, [social.noticeEvent]);
 
   useEffect(() => {
     if (!profile || !social.economyUpdate) return;
@@ -2580,6 +2580,109 @@ export function TechOnlineGame() {
             </div>
           )}
 
+          {/* Floating Interactive Trade & Parcel Notification Card (visible even in Full Screen) */}
+          {(social.tradeOffers.length > 0 || social.parcels.length > 0 || social.outgoingTradeOffers.length > 0) && (
+            <div className="world-trade-alert" role="region" aria-label="Notifikasi Transaksi Pemain">
+              <div className="world-trade-alert-head">
+                <strong>
+                  {social.tradeOffers.length + social.parcels.length > 0
+                    ? `Transaksi Masuk (${social.tradeOffers.length + social.parcels.length})`
+                    : `Menunggu Balasan (${social.outgoingTradeOffers.length})`}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isFullModeActive) void minimizeScreen();
+                    setActiveTab('bursa');
+                    window.setTimeout(() => {
+                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    }, 80);
+                  }}
+                >
+                  Buka Bursa
+                </button>
+              </div>
+              <div className="world-trade-alert-list">
+                {social.tradeOffers.map((offer) => (
+                  <div className="world-trade-alert-row incoming" key={offer.id}>
+                    <div>
+                      <strong>{offer.fromName} mengajak berdagang</strong>
+                      <span>
+                        {offer.quantity}x {itemLabel(offer.item)} ·{' '}
+                        {offer.price === 0 ? 'Gratis (0 koin)' : `${formatCoins(offer.price)} koin`}
+                      </span>
+                    </div>
+                    <div className="world-trade-alert-btns">
+                      <button
+                        type="button"
+                        className="btn-accept"
+                        onClick={async () => {
+                          const res = await social.acceptTrade(offer.id);
+                          if (!res.ok && res.error) setToast(res.error);
+                        }}
+                      >
+                        Terima
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-decline"
+                        onClick={() => void social.declineTrade(offer.id)}
+                      >
+                        Tolak
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {social.parcels.map((parcel) => (
+                  <div className="world-trade-alert-row incoming" key={parcel.id}>
+                    <div>
+                      <strong>Paket dari {parcel.fromName}</strong>
+                      <span>
+                        {parcel.quantity}x {itemLabel(parcel.item)}
+                        {parcel.message ? ` · "${parcel.message}"` : ''}
+                      </span>
+                    </div>
+                    <div className="world-trade-alert-btns">
+                      <button
+                        type="button"
+                        className="btn-accept"
+                        onClick={async () => {
+                          const res = await social.claimParcel(parcel.id);
+                          if (!res.ok && res.error) setToast(res.error);
+                        }}
+                      >
+                        Ambil
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {social.outgoingTradeOffers.map((offer) => (
+                  <div className="world-trade-alert-row outgoing" key={offer.id}>
+                    <div>
+                      <strong>Menunggu {offer.toName || offer.toPersonalId}</strong>
+                      <span>
+                        {offer.quantity}x {itemLabel(offer.item)} ·{' '}
+                        {offer.price === 0 ? 'Gratis' : `${formatCoins(offer.price)} koin`}
+                      </span>
+                    </div>
+                    <div className="world-trade-alert-btns">
+                      <button
+                        type="button"
+                        className="btn-decline"
+                        onClick={() => void social.cancelTrade(offer.id)}
+                      >
+                        Batalkan
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Selected Remote Player Inspector */}
           {selectedRemote && !hudHidden && (
             <div className="inspect-card">
@@ -3607,9 +3710,94 @@ export function TechOnlineGame() {
             {/* Direct Trade & Parcel Post */}
             <section id="bursa-direct-trade" className="panel-box">
               <div className="panel-box-head">
-                <h3><Package size={17} /> Perdagangan Langsung & Kirim Paket</h3>
+                <h3><Package size={17} /> Transaksi, Dagang Langsung & Pos Paket</h3>
                 <span>Tanpa syarat level · Semua perintis Lv.1+ bisa langsung berdagang</span>
               </div>
+
+              {(social.tradeOffers.length > 0 || social.parcels.length > 0 || social.outgoingTradeOffers.length > 0) && (
+                <div className="trade-status-group">
+                  {social.tradeOffers.length > 0 && (
+                    <div className="incoming-list">
+                      <h4 className="trade-sub-label">Tawaran Dagang Masuk ({social.tradeOffers.length})</h4>
+                      {social.tradeOffers.map((offer) => (
+                        <div className="incoming-row highlight" key={offer.id}>
+                          <span>
+                            <strong>{offer.fromName}</strong> menawarkan{' '}
+                            <strong>{offer.quantity}x {itemLabel(offer.item)}</strong> (
+                            {offer.price === 0 ? 'Gratis / 0 koin' : `${formatCoins(offer.price)} koin`})
+                          </span>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-accept"
+                              onClick={async () => {
+                                const res = await social.acceptTrade(offer.id);
+                                if (!res.ok && res.error) setToast(res.error);
+                              }}
+                            >
+                              Terima
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-decline"
+                              onClick={() => void social.declineTrade(offer.id)}
+                            >
+                              Tolak
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {social.parcels.length > 0 && (
+                    <div className="incoming-list">
+                      <h4 className="trade-sub-label">Paket Barang Masuk ({social.parcels.length})</h4>
+                      {social.parcels.map((parcel) => (
+                        <div className="incoming-row highlight" key={parcel.id}>
+                          <span>
+                            Dari <strong>{parcel.fromName}</strong>: <strong>{parcel.quantity}x {itemLabel(parcel.item)}</strong>
+                            {parcel.message ? ` · "${parcel.message}"` : ''}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn-accept"
+                            onClick={async () => {
+                              const res = await social.claimParcel(parcel.id);
+                              if (!res.ok && res.error) setToast(res.error);
+                            }}
+                          >
+                            Ambil Paket
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {social.outgoingTradeOffers.length > 0 && (
+                    <div className="incoming-list">
+                      <h4 className="trade-sub-label">Menunggu Persetujuan Pemain Lain ({social.outgoingTradeOffers.length})</h4>
+                      {social.outgoingTradeOffers.map((offer) => (
+                        <div className="incoming-row outgoing" key={offer.id}>
+                          <span>
+                            Ke <strong>{offer.toName || offer.toPersonalId}</strong>: {offer.quantity}x {itemLabel(offer.item)} (
+                            {offer.price === 0 ? 'Gratis' : `${formatCoins(offer.price)} koin`}) · <em>Menunggu diterima/ditolak</em>
+                          </span>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn-decline"
+                              onClick={() => void social.cancelTrade(offer.id)}
+                            >
+                              Batalkan
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="sub-form">
                 <h4>Tawarkan Barang Langsung ke Pemain Online</h4>
@@ -3688,22 +3876,6 @@ export function TechOnlineGame() {
                 </button>
               </div>
 
-              {social.tradeOffers.length > 0 && (
-                <div className="incoming-list">
-                  {social.tradeOffers.map((offer) => (
-                    <div className="incoming-row" key={offer.id}>
-                      <span>
-                        {offer.fromName}: {offer.quantity}x {itemLabel(offer.item)} ({formatCoins(offer.price)} koin)
-                      </span>
-                      <div>
-                        <button type="button" onClick={() => void social.acceptTrade(offer.id)}>Terima</button>
-                        <button type="button" onClick={() => void social.declineTrade(offer.id)}>Tolak</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
               <div className="sub-form">
                 <h4>Kirim Paket Barang (Pos Perintis)</h4>
                 {onlineOtherPlayers.length > 0 && (
@@ -3775,19 +3947,31 @@ export function TechOnlineGame() {
                 </button>
               </div>
 
-              {social.parcels.length > 0 && (
-                <div className="incoming-list">
-                  {social.parcels.map((parcel) => (
-                    <div className="incoming-row" key={parcel.id}>
-                      <span>
-                        Dari {parcel.fromName}: {parcel.quantity}x {itemLabel(parcel.item)}
-                        {parcel.message ? ` · "${parcel.message}"` : ''}
-                      </span>
-                      <button type="button" onClick={() => void social.claimParcel(parcel.id)}>Ambil</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="sub-form">
+                <h4>Riwayat Transaksi Sesi Ini</h4>
+                {social.transactions.length > 0 ? (
+                  <div className="incoming-list">
+                    {social.transactions.slice(0, 10).map((tx) => (
+                      <div className={`incoming-row tx-row ${tx.status}`} key={tx.id}>
+                        <span>{tx.text}</span>
+                        <small className={`tx-badge ${tx.status}`}>
+                          {tx.status === 'accepted'
+                            ? 'DITERIMA'
+                            : tx.status === 'declined'
+                              ? 'DITOLAK'
+                              : tx.status === 'cancelled'
+                                ? 'DIBATALKAN'
+                                : tx.status === 'parcel'
+                                  ? 'PAKET'
+                                  : 'MENUNGGU'}
+                        </small>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="empty-note">Belum ada transaksi selesai pada sesi ini.</p>
+                )}
+              </div>
             </section>
           </div>
         </main>

@@ -23,9 +23,18 @@ export interface TradeOffer {
   fromPersonalId: string;
   fromName: string;
   toPersonalId: string;
+  toName?: string;
   item: string;
   quantity: number;
   price: number;
+  createdAt?: string;
+}
+
+export interface TransactionRecord {
+  id: string;
+  text: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'parcel';
+  timestamp: string;
 }
 
 export interface MarketListing {
@@ -87,6 +96,7 @@ export function useWorldSocial(
   const conflictRef = useRef(false);
   const knownOfferIdsRef = useRef<Set<string>>(new Set());
   const knownParcelIdsRef = useRef<Set<string>>(new Set());
+  const noticeSeqRef = useRef(0);
 
   const [wsConnected, setWsConnected] = useState(false);
   const [httpConnected, setHttpConnected] = useState(false);
@@ -94,13 +104,39 @@ export function useWorldSocial(
   const [players, setPlayers] = useState<WorldPlayer[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [tradeOffers, setTradeOffers] = useState<TradeOffer[]>([]);
+  const [outgoingTradeOffers, setOutgoingTradeOffers] = useState<TradeOffer[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListing[]>([]);
   const [parcels, setParcels] = useState<Parcel[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [notice, setNotice] = useState('');
+  const [noticeEvent, setNoticeEvent] = useState<{ id: number; text: string } | null>(null);
   const [economyUpdate, setEconomyUpdate] = useState<EconomyUpdate | null>(null);
   const [worldMetrics, setWorldMetrics] = useState<WorldMetrics>(() => computeWorldMetrics(1, 1));
 
   const connected = wsConnected || httpConnected;
+
+  const emitNotice = useCallback((rawText: string) => {
+    const text = rawText.trim();
+    if (!text) return;
+    noticeSeqRef.current += 1;
+    setNotice(text);
+    setNoticeEvent({ id: noticeSeqRef.current, text });
+  }, []);
+
+  const appendTransaction = useCallback((text: string, status: TransactionRecord['status']) => {
+    const clean = text.trim();
+    if (!clean) return;
+    setTransactions((current) => {
+      if (current[0]?.text === clean && current[0]?.status === status) return current;
+      const entry: TransactionRecord = {
+        id: `tx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        text: clean,
+        status,
+        timestamp: new Date().toISOString(),
+      };
+      return [entry, ...current].slice(0, 20);
+    });
+  }, []);
 
   useEffect(() => {
     economyRef.current = economy;
@@ -169,7 +205,7 @@ export function useWorldSocial(
           setHttpConnected(false);
           setWsConnected(false);
           setConnectionMode('conflict');
-          setNotice(errMsg);
+          emitNotice(errMsg);
           return;
         }
         if (!res.ok) return;
@@ -178,7 +214,9 @@ export function useWorldSocial(
           chatHistory?: ChatMessage[];
           marketListings?: MarketListing[];
           tradeOffers?: TradeOffer[];
+          outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
+          notices?: string[];
           economy?: EconomyUpdate;
           worldMetrics?: WorldMetrics;
         };
@@ -196,24 +234,47 @@ export function useWorldSocial(
         }
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.tradeOffers)) {
+          const nextIds = new Set(data.tradeOffers.map((o) => o.id));
+          for (const id of Array.from(knownOfferIdsRef.current)) {
+            if (!nextIds.has(id)) knownOfferIdsRef.current.delete(id);
+          }
           setTradeOffers(data.tradeOffers);
           for (const offer of data.tradeOffers) {
             if (!knownOfferIdsRef.current.has(offer.id)) {
               knownOfferIdsRef.current.add(offer.id);
-              setNotice(
-                `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin). Buka tab Bursa Pemain!`,
+              emitNotice(
+                `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin).`,
               );
             }
           }
         }
+        if (Array.isArray(data.outgoingTradeOffers)) {
+          setOutgoingTradeOffers(data.outgoingTradeOffers);
+        }
         if (Array.isArray(data.parcels)) {
+          const nextParcelIds = new Set(data.parcels.map((p) => p.id));
+          for (const id of Array.from(knownParcelIdsRef.current)) {
+            if (!nextParcelIds.has(id)) knownParcelIdsRef.current.delete(id);
+          }
           setParcels(data.parcels);
           for (const parcel of data.parcels) {
             if (!knownParcelIdsRef.current.has(parcel.id)) {
               knownParcelIdsRef.current.add(parcel.id);
-              setNotice(
-                `Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}. Buka tab Bursa Pemain!`,
-              );
+              emitNotice(`Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}.`);
+            }
+          }
+        }
+        if (Array.isArray(data.notices)) {
+          for (const rawNotice of data.notices) {
+            const text = String(rawNotice || '').trim();
+            if (!text) continue;
+            emitNotice(text);
+            if (text.includes('MENERIMA') || text.includes('Perdagangan berhasil')) {
+              appendTransaction(text, 'accepted');
+            } else if (text.includes('menolak tawaran')) {
+              appendTransaction(text, 'declined');
+            } else if (text.includes('membatalkan tawaran') || text.includes('dibatalkan')) {
+              appendTransaction(text, 'cancelled');
             }
           }
         }
@@ -305,12 +366,30 @@ export function useWorldSocial(
             if (current.some((item) => item.id === incoming.id)) return current;
             return [...current.slice(-59), incoming];
           });
+        } else if (message.type === 'trade:offers_sync') {
+          const incoming = Array.isArray(message.incoming) ? (message.incoming as TradeOffer[]) : [];
+          const outgoing = Array.isArray(message.outgoing) ? (message.outgoing as TradeOffer[]) : [];
+          knownOfferIdsRef.current = new Set(incoming.map((o) => o.id));
+          setTradeOffers(incoming);
+          setOutgoingTradeOffers(outgoing);
+          if (incoming.length > 0) {
+            const latest = incoming[incoming.length - 1];
+            emitNotice(
+              `${latest.fromName} mengajak berdagang: ${latest.quantity}x ${latest.item} (${latest.price} koin).`,
+            );
+          }
+        } else if (message.type === 'trade:outgoing') {
+          const offer = message.offer as TradeOffer;
+          setOutgoingTradeOffers((current) => {
+            if (current.some((item) => item.id === offer.id)) return current;
+            return [...current, offer];
+          });
         } else if (message.type === 'trade:offer') {
           const offer = message.offer as TradeOffer;
           if (!knownOfferIdsRef.current.has(offer.id)) {
             knownOfferIdsRef.current.add(offer.id);
-            setNotice(
-              `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin). Buka tab Bursa Pemain!`,
+            emitNotice(
+              `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin).`,
             );
           }
           setTradeOffers((current) => {
@@ -321,8 +400,8 @@ export function useWorldSocial(
           const parcel = message.parcel as Parcel;
           if (!knownParcelIdsRef.current.has(parcel.id)) {
             knownParcelIdsRef.current.add(parcel.id);
-            setNotice(
-              `Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}. Buka tab Bursa Pemain!`,
+            emitNotice(
+              `Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}.`,
             );
           }
           setParcels((current) => {
@@ -330,26 +409,43 @@ export function useWorldSocial(
             return [...current, parcel];
           });
         } else if (message.type === 'trade:resolved') {
-          knownOfferIdsRef.current.delete(String(message.offerId));
-          setTradeOffers((current) => current.filter((offer) => offer.id !== String(message.offerId)));
+          const resolvedId = String(message.offerId || '');
+          knownOfferIdsRef.current.delete(resolvedId);
+          setTradeOffers((current) => current.filter((offer) => offer.id !== resolvedId));
+          setOutgoingTradeOffers((current) => current.filter((offer) => offer.id !== resolvedId));
+          if (typeof message.summary === 'string' && message.summary.trim()) {
+            const status =
+              message.status === 'accepted' || message.status === 'declined' || message.status === 'cancelled'
+                ? message.status
+                : 'accepted';
+            appendTransaction(message.summary, status);
+          }
         } else if (message.type === 'post:resolved') {
-          knownParcelIdsRef.current.delete(String(message.parcelId));
-          setParcels((current) => current.filter((parcel) => parcel.id !== String(message.parcelId)));
+          const resolvedParcelId = String(message.parcelId || '');
+          knownParcelIdsRef.current.delete(resolvedParcelId);
+          setParcels((current) => current.filter((parcel) => parcel.id !== resolvedParcelId));
+          if (typeof message.summary === 'string' && message.summary.trim()) {
+            appendTransaction(message.summary, 'parcel');
+          }
         } else if (message.type === 'economy:state') {
           setEconomyUpdate({
             coins: Number(message.coins) || 0,
             inventory: (message.inventory || {}) as Record<string, number>,
           });
         } else if (message.type === 'economy:notice') {
-          setNotice(String(message.text || ''));
+          const noticeText = String(message.text || '');
+          emitNotice(noticeText);
+          if (noticeText.startsWith('Paket ') && noticeText.includes('dikirim kepada')) {
+            appendTransaction(noticeText, 'parcel');
+          }
         } else if (message.type === 'lobby:zone_full') {
-          setNotice(String(message.text || 'Zona penuh.'));
+          emitNotice(String(message.text || 'Zona penuh.'));
           setWsConnected(false);
         } else if (message.type === 'lobby:zone') {
           if (message.worldMetrics) {
             setWorldMetrics(message.worldMetrics as WorldMetrics);
           }
-          setNotice(`Terhubung ke Bumi Nusantara (${String(message.current || 1)}/${String(message.capacity || 200)} penjelajah).`);
+          emitNotice(`Terhubung ke Bumi Nusantara (${String(message.current || 1)}/${String(message.capacity || 200)} penjelajah).`);
         }
       });
 
@@ -364,7 +460,7 @@ export function useWorldSocial(
           conflictRef.current = true;
           setConnectionMode('conflict');
           stopHttpFallback();
-          setNotice(
+          emitNotice(
             ev.code === 4001
               ? 'Sesi akun ini dipindahkan ke perangkat atau tab lain.'
               : 'ID Perintis ini sudah dipakai di perangkat lain. Gunakan ID berbeda.',
@@ -394,7 +490,7 @@ export function useWorldSocial(
       socketRef.current?.close();
       socketRef.current = null;
     };
-  }, [playerId, playerName, accountSecret, sessionToken]);
+  }, [playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction]);
 
   useEffect(() => {
     if (!wsConnected) return;
@@ -443,7 +539,7 @@ export function useWorldSocial(
         return { ok: false, error: mod.alasan_singkat || 'Pesan tidak sesuai ketentuan adab obrolan.' };
       }
       if (mod.keputusan === 'SENSOR') {
-        setNotice(mod.alasan_singkat);
+        emitNotice(mod.alasan_singkat);
       }
       const trimmed = mod.pesan_bersih;
       if (conflictRef.current) {
@@ -479,7 +575,7 @@ export function useWorldSocial(
           if (res.status === 403 || res.status === 409) {
             conflictRef.current = true;
             setConnectionMode('conflict');
-            setNotice(errMsg);
+            emitNotice(errMsg);
           }
           return { ok: false, error: errMsg };
         }
@@ -496,7 +592,7 @@ export function useWorldSocial(
         return { ok: false, error: 'Koneksi jaringan terputus saat mengirim pesan.' };
       }
     },
-    [send, playerId, playerName, accountSecret, sessionToken],
+    [send, playerId, playerName, accountSecret, sessionToken, emitNotice],
   );
 
   const sendEconomyAction = useCallback(
@@ -539,26 +635,34 @@ export function useWorldSocial(
           economy?: EconomyUpdate;
           marketListings?: MarketListing[];
           tradeOffers?: TradeOffer[];
+          outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
         };
         if (data.economy) setEconomyUpdate(data.economy);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.tradeOffers)) setTradeOffers(data.tradeOffers);
+        if (Array.isArray(data.outgoingTradeOffers)) setOutgoingTradeOffers(data.outgoingTradeOffers);
         if (Array.isArray(data.parcels)) setParcels(data.parcels);
         if (!res.ok || data.ok === false) {
           const err = data.error || data.notice || 'Transaksi gagal diproses oleh server.';
-          setNotice(err);
+          emitNotice(err);
           return { ok: false, error: err };
         }
-        if (data.notice) setNotice(data.notice);
+        if (data.notice) {
+          emitNotice(data.notice);
+          if (action === 'trade:accept') appendTransaction(data.notice, 'accepted');
+          else if (action === 'trade:decline') appendTransaction(data.notice, 'declined');
+          else if (action === 'trade:cancel') appendTransaction(data.notice, 'cancelled');
+          else if (action === 'post:send' || action === 'post:claim') appendTransaction(data.notice, 'parcel');
+        }
         return { ok: true };
       } catch {
         const err = 'Koneksi jaringan terputus saat memproses transaksi.';
-        setNotice(err);
+        emitNotice(err);
         return { ok: false, error: err };
       }
     },
-    [send, playerId, playerName, accountSecret, sessionToken],
+    [send, playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction],
   );
 
   const listMarketItem = useCallback(
@@ -594,6 +698,11 @@ export function useWorldSocial(
     [sendEconomyAction],
   );
 
+  const cancelTrade = useCallback(
+    (offerId: string) => sendEconomyAction('trade:cancel', { offerId }),
+    [sendEconomyAction],
+  );
+
   const sendParcel = useCallback(
     (targetPersonalId: string, item: string, quantity: number, message: string) =>
       sendEconomyAction('post:send', { targetPersonalId, item, quantity, message }, true),
@@ -621,9 +730,12 @@ export function useWorldSocial(
     players,
     messages,
     tradeOffers,
+    outgoingTradeOffers,
     marketListings,
     parcels,
+    transactions,
     notice,
+    noticeEvent,
     economyUpdate,
     worldMetrics,
     sendMove,
@@ -634,6 +746,7 @@ export function useWorldSocial(
     sendTrade,
     acceptTrade,
     declineTrade,
+    cancelTrade,
     sendParcel,
     claimParcel,
     mintCoins,

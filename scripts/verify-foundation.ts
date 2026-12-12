@@ -143,6 +143,7 @@ function runFoundationChecks() {
           }),
         }).then((r) => r.json());
         assert.equal(tradeCreate.ok, true);
+        assert.equal(tradeCreate.outgoingTradeOffers.length, 1);
 
         const syncP2 = await fetch(base + '/api/world/sync', {
           method: 'POST',
@@ -157,6 +158,7 @@ function runFoundationChecks() {
           }),
         }).then((r) => r.json());
         assert.equal(syncP2.tradeOffers.length, 1);
+        assert.ok(syncP2.notices.some((n) => n.includes('mengajak berdagang')));
 
         const tradeAccept = await fetch(base + '/api/world/economy-action', {
           method: 'POST',
@@ -172,6 +174,67 @@ function runFoundationChecks() {
         }).then((r) => r.json());
         assert.equal(tradeAccept.ok, true);
         assert.equal(tradeAccept.economy.inventory.kayu, 2);
+
+        // Pastikan pengirim menerima notifikasi diterima saat sync
+        const syncP1AfterAccept = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 3,
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP1AfterAccept.outgoingTradeOffers.length, 0);
+        assert.ok(syncP1AfterAccept.notices.some((n) => n.includes('MENERIMA')));
+
+        // 1b. Uji pembatalan tawaran dagang (trade:cancel) dan notifikasi ke penerima
+        const tradeCreateCancel = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'trade:create',
+            targetPersonalId: 'VERIFY2',
+            item: 'batu',
+            quantity: 1,
+            price: 10,
+          }),
+        }).then((r) => r.json());
+        assert.equal(tradeCreateCancel.outgoingTradeOffers.length, 1);
+        const cancelRes = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'trade:cancel',
+            offerId: tradeCreateCancel.outgoingTradeOffers[0].id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(cancelRes.ok, true);
+        assert.equal(cancelRes.outgoingTradeOffers.length, 0);
+
+        const syncP2AfterCancel = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            level: 5,
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP2AfterCancel.tradeOffers.length, 0);
+        assert.ok(syncP2AfterCancel.notices.some((n) => n.includes('membatalkan')));
 
         // 2. Kirim paket dari Lv.5 ke Lv.3 lalu klaim
         const parcelSend = await fetch(base + '/api/world/economy-action', {
@@ -204,6 +267,7 @@ function runFoundationChecks() {
           }),
         }).then((r) => r.json());
         assert.equal(syncP1.parcels.length, 1);
+        assert.ok(syncP1.notices.some((n) => n.includes('Paket masuk')));
 
         const parcelClaim = await fetch(base + '/api/world/economy-action', {
           method: 'POST',

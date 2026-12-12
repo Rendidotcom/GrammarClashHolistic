@@ -157,9 +157,11 @@ interface TradeOffer {
   fromPersonalId: string;
   fromName: string;
   toPersonalId: string;
+  toName: string;
   item: string;
   quantity: number;
   price: number;
+  createdAt: string;
 }
 
 interface MarketListing {
@@ -545,6 +547,7 @@ const pendingEarnings = new Map<string, number>();
 const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
 const parcels = new Map<string, Parcel[]>();
+const pendingNotices = new Map<string, string[]>();
 const activeSessionTokens = new Map<string, { tokenHash: string; lastSeen: number }>();
 const chatHistory: PlazaChatMessage[] = [];
 let peakPopulation = 1;
@@ -571,6 +574,19 @@ async function ensureReady(): Promise<void> {
 
 function normalizePersonalId(raw: unknown): string {
   return String(raw || '').trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 30);
+}
+
+function pushNotice(personalId: string, text: string): void {
+  const list = pendingNotices.get(personalId) || [];
+  list.push(text);
+  if (list.length > 15) list.shift();
+  pendingNotices.set(personalId, list);
+}
+
+function drainNotices(personalId: string): string[] {
+  const list = pendingNotices.get(personalId) || [];
+  pendingNotices.delete(personalId);
+  return list;
 }
 
 function isValidPersonalId(personalId: string): boolean {
@@ -1471,6 +1487,7 @@ app.post('/api/world/sync', async (req, res) => {
 
     sweepStalePlayers();
     const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
+    const myOutgoing = Array.from(tradeOffers.values()).filter((o) => o.fromPersonalId === personalId);
     let myParcels = parcels.get(personalId);
     if (!myParcels && databaseEnabled) {
       myParcels = await loadPendingParcels(personalId);
@@ -1479,6 +1496,7 @@ app.post('/api/world/sync', async (req, res) => {
     const sortedMarket = Array.from(marketListings.values()).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
+    const notices = drainNotices(personalId);
 
     res.json({
       ok: true,
@@ -1486,7 +1504,9 @@ app.post('/api/world/sync', async (req, res) => {
       chatHistory: chatHistory.slice(-40),
       marketListings: sortedMarket,
       tradeOffers: myOffers,
+      outgoingTradeOffers: myOutgoing,
       parcels: myParcels || [],
+      notices,
       economy,
       worldMetrics: getWorldMetrics(),
     });
@@ -1614,6 +1634,7 @@ app.post('/api/world/economy-action', async (req, res) => {
 
     const respondWithState = (notice: string, statusCode = 200) => {
       const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
+      const myOutgoing = Array.from(tradeOffers.values()).filter((o) => o.fromPersonalId === personalId);
       const myParcels = parcels.get(personalId) || [];
       const sortedMarket = Array.from(marketListings.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
@@ -1625,6 +1646,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         economy,
         marketListings: sortedMarket,
         tradeOffers: myOffers,
+        outgoingTradeOffers: myOutgoing,
         parcels: myParcels,
       });
     };
@@ -1654,12 +1676,15 @@ app.post('/api/world/economy-action', async (req, res) => {
         fromPersonalId: personalId,
         fromName: actor?.playerName || playerName || personalId,
         toPersonalId: targetPersonalId,
+        toName: target.playerName,
         item,
         quantity,
         price,
+        createdAt: new Date().toISOString(),
       };
       tradeOffers.set(offer.id, offer);
-      respondWithState(`Tawaran dagang dikirim kepada ${target.playerName}.`);
+      pushNotice(targetPersonalId, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+      respondWithState(`Tawaran dagang dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
       return;
     }
 
@@ -1672,9 +1697,9 @@ app.post('/api/world/economy-action', async (req, res) => {
       }
       const seller = players.get(offer.fromPersonalId);
       const sellerEconomy = economies.get(offer.fromPersonalId) || (await loadEconomy(offer.fromPersonalId));
-      if (!seller || !sellerEconomy) {
+      if (!sellerEconomy) {
         tradeOffers.delete(offerId);
-        respondWithState('Penjual sudah tidak tersedia.', 400);
+        respondWithState('Data ekonomi penjual tidak tersedia.', 400);
         return;
       }
       if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || economy.coins < offer.price) {
@@ -1691,10 +1716,14 @@ app.post('/api/world/economy-action', async (req, res) => {
       economies.set(personalId, economy);
       tradeOffers.delete(offerId);
       if (databaseEnabled) {
-        await upsertEconomy(seller.personalId, seller.playerName, sellerEconomy);
+        await upsertEconomy(offer.fromPersonalId, seller?.playerName || offer.fromName, sellerEconomy);
         await upsertEconomy(personalId, playerName || personalId, economy);
       }
-      respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item}.`);
+      pushNotice(
+        offer.fromPersonalId,
+        `${playerName || personalId} MENERIMA perdagangan ${offer.quantity}x ${offer.item} (+${offer.price} koin).`,
+      );
+      respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item} diterima!`);
       return;
     }
 
@@ -1703,8 +1732,20 @@ app.post('/api/world/economy-action', async (req, res) => {
       const offer = tradeOffers.get(offerId);
       if (offer && offer.toPersonalId === personalId) {
         tradeOffers.delete(offerId);
+        pushNotice(offer.fromPersonalId, `${playerName || personalId} menolak tawaran ${offer.quantity}x ${offer.item}.`);
       }
       respondWithState('Tawaran perdagangan ditolak.');
+      return;
+    }
+
+    if (action === 'trade:cancel') {
+      const offerId = String(body.offerId || '');
+      const offer = tradeOffers.get(offerId);
+      if (offer && offer.fromPersonalId === personalId) {
+        tradeOffers.delete(offerId);
+        pushNotice(offer.toPersonalId, `${offer.fromName} membatalkan tawaran perdagangan.`);
+      }
+      respondWithState('Tawaran perdagangan dibatalkan.');
       return;
     }
 
@@ -1742,6 +1783,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         await createParcel(targetPersonalId, parcel);
         await upsertEconomy(personalId, playerName || personalId, economy);
       }
+      pushNotice(targetPersonalId, `Paket masuk dari ${parcel.fromName}: ${quantity}x ${item}.`);
       respondWithState(`Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
       return;
     }
@@ -1766,7 +1808,7 @@ app.post('/api/world/economy-action', async (req, res) => {
       if (databaseEnabled) {
         await upsertEconomy(personalId, playerName || personalId, economy);
       }
-      respondWithState(`Paket diterima: +${parcel.quantity} ${parcel.item}.`);
+      respondWithState(`Paket diterima dari ${parcel.fromName}: +${parcel.quantity} ${parcel.item}.`);
       return;
     }
 

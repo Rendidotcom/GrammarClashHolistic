@@ -2362,6 +2362,179 @@ button:disabled {
   opacity: 0.85;
 }
 
+/* Notifikasi Transaksi & Dagang Langsung */
+.world-trade-alert {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  width: min(390px, calc(100vw - 28px));
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(11, 23, 19, 0.96);
+  border: 1px solid rgba(39, 211, 151, 0.52);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: panelReveal 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.world-trade-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.world-trade-alert-head button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.world-trade-alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.world-trade-alert-row {
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: rgba(7, 15, 12, 0.92);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.world-trade-alert-row.incoming {
+  border-color: rgba(226, 164, 75, 0.45);
+}
+
+.world-trade-alert-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.world-trade-alert-row strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.world-trade-alert-row span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.world-trade-alert-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.world-trade-alert-btns button,
+.incoming-row button.btn-accept,
+.incoming-row button.btn-decline {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.btn-accept {
+  background: var(--accent) !important;
+  color: var(--accent-ink) !important;
+  border-color: var(--accent) !important;
+}
+
+.btn-decline {
+  background: rgba(224, 108, 101, 0.14) !important;
+  color: #fca5a5 !important;
+  border-color: rgba(224, 108, 101, 0.4) !important;
+}
+
+.trade-status-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(8, 17, 14, 0.72);
+  border: 1px solid var(--line-strong);
+}
+
+.trade-sub-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+.incoming-row.highlight {
+  border-color: rgba(39, 211, 151, 0.48);
+  background: rgba(18, 36, 29, 0.9);
+}
+
+.incoming-row.outgoing {
+  border-color: rgba(226, 164, 75, 0.36);
+}
+
+.tx-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.tx-badge.accepted {
+  background: rgba(39, 211, 151, 0.16);
+  color: var(--accent);
+}
+
+.tx-badge.declined,
+.tx-badge.cancelled {
+  background: rgba(224, 108, 101, 0.16);
+  color: #fca5a5;
+}
+
+.tx-badge.parcel {
+  background: rgba(85, 184, 232, 0.16);
+  color: var(--sky);
+}
+
+@media (max-width: 920px) {
+  .world-trade-alert {
+    top: auto;
+    bottom: 128px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

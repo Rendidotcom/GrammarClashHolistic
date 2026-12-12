@@ -171,9 +171,11 @@ interface TradeOffer {
   fromPersonalId: string;
   fromName: string;
   toPersonalId: string;
+  toName: string;
   item: string;
   quantity: number;
   price: number;
+  createdAt: string;
 }
 
 interface MarketListing {
@@ -265,6 +267,7 @@ const economies = new Map<string, EconomyState>();
 const syncRateWindow = new Map<string, { windowStart: number; gained: number }>();
 const adminAuthAttempts = new Map<string, { count: number; resetAt: number }>();
 const pendingEarnings = new Map<string, number>();
+const pendingHttpNotices = new Map<string, string[]>();
 const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
 const parcels = new Map<string, Parcel[]>();
@@ -562,6 +565,19 @@ function sanitizeInventory(value: unknown): Record<string, number> {
   return Object.fromEntries(entries);
 }
 
+function pushHttpNotice(personalId: string, text: string): void {
+  const list = pendingHttpNotices.get(personalId) || [];
+  list.push(text);
+  if (list.length > 15) list.shift();
+  pendingHttpNotices.set(personalId, list);
+}
+
+function drainHttpNotices(personalId: string): string[] {
+  const list = pendingHttpNotices.get(personalId) || [];
+  pendingHttpNotices.delete(personalId);
+  return list;
+}
+
 function sendEconomyState(player: OnlinePlayer): void {
   const economy = economies.get(player.personalId);
   if (!economy) return;
@@ -569,7 +585,11 @@ function sendEconomyState(player: OnlinePlayer): void {
 }
 
 function sendEconomyNotice(player: OnlinePlayer, text: string): void {
-  sendWs(player.ws, { type: 'economy:notice', text });
+  if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+    sendWs(player.ws, { type: 'economy:notice', text });
+  } else {
+    pushHttpNotice(player.personalId, text);
+  }
 }
 
 function serializePlayers() {
@@ -1471,11 +1491,15 @@ async function startServer() {
     const myPendingOffers = Array.from(tradeOffers.values()).filter(
       (offer) => offer.toPersonalId === personalId,
     );
+    const myOutgoingOffers = Array.from(tradeOffers.values()).filter(
+      (offer) => offer.fromPersonalId === personalId,
+    );
     let myParcels = parcels.get(personalId);
     if (!myParcels && databaseEnabled) {
       myParcels = await loadPendingParcels(personalId);
       parcels.set(personalId, myParcels);
     }
+    const notices = drainHttpNotices(personalId);
 
     res.json({
       ok: true,
@@ -1483,7 +1507,9 @@ async function startServer() {
       chatHistory: chatHistory.slice(-40),
       marketListings: serializeMarket(),
       tradeOffers: myPendingOffers,
+      outgoingTradeOffers: myOutgoingOffers,
       parcels: myParcels || [],
+      notices,
       economy,
       worldMetrics: getCurrentWorldMetrics(),
     });
@@ -1625,6 +1651,7 @@ async function startServer() {
 
       const respondWithState = (notice: string, statusCode = 200) => {
         const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
+        const myOutgoing = Array.from(tradeOffers.values()).filter((o) => o.fromPersonalId === personalId);
         const myParcels = parcels.get(personalId) || [];
         res.status(statusCode).json({
           ok: statusCode < 400,
@@ -1633,6 +1660,7 @@ async function startServer() {
           economy,
           marketListings: serializeMarket(),
           tradeOffers: myOffers,
+          outgoingTradeOffers: myOutgoing,
           parcels: myParcels,
         });
       };
@@ -1661,14 +1689,16 @@ async function startServer() {
           fromPersonalId: personalId,
           fromName: actor?.playerName || playerName || personalId,
           toPersonalId: targetPersonalId,
+          toName: target.playerName,
           item,
           quantity,
           price,
+          createdAt: new Date().toISOString(),
         };
         tradeOffers.set(offer.id, offer);
         sendWs(target.ws, { type: 'trade:offer', offer });
-        sendEconomyNotice(target, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin). Buka tab Bursa Pemain!`);
-        respondWithState(`Tawaran dagang dikirim kepada ${target.playerName}.`);
+        sendEconomyNotice(target, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        respondWithState(`Tawaran dagang dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
         return;
       }
 
@@ -1681,9 +1711,9 @@ async function startServer() {
         }
         const seller = Array.from(players.values()).find((p) => p.personalId === offer.fromPersonalId);
         const sellerEconomy = economies.get(offer.fromPersonalId) || (await loadEconomy(offer.fromPersonalId));
-        if (!seller || !sellerEconomy) {
+        if (!sellerEconomy) {
           tradeOffers.delete(offerId);
-          respondWithState('Penjual sudah tidak tersedia.', 400);
+          respondWithState('Data ekonomi penjual tidak tersedia.', 400);
           return;
         }
         if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || economy.coins < offer.price) {
@@ -1700,13 +1730,18 @@ async function startServer() {
         economies.set(personalId, economy);
         tradeOffers.delete(offerId);
         if (databaseEnabled) {
-          await upsertEconomy(seller.personalId, seller.playerName, sellerEconomy);
+          await upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy);
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
-        sendEconomyState(seller);
-        sendWs(seller.ws, { type: 'trade:resolved', offerId });
-        sendEconomyNotice(seller, `${playerName || personalId} menerima perdagangan ${offer.item}.`);
-        respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item}.`);
+        const sellerNotice = `${playerName || personalId} MENERIMA perdagangan ${offer.quantity}x ${offer.item} (+${offer.price} koin).`;
+        if (seller) {
+          sendEconomyState(seller);
+          sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'accepted', summary: sellerNotice });
+          sendEconomyNotice(seller, sellerNotice);
+        } else {
+          pushHttpNotice(offer.fromPersonalId, sellerNotice);
+        }
+        respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item} diterima!`);
         return;
       }
 
@@ -1716,9 +1751,33 @@ async function startServer() {
         if (offer && offer.toPersonalId === personalId) {
           tradeOffers.delete(offerId);
           const seller = Array.from(players.values()).find((p) => p.personalId === offer.fromPersonalId);
-          if (seller) sendEconomyNotice(seller, `${playerName || personalId} menolak tawaran perdagangan.`);
+          const sellerNotice = `${playerName || personalId} menolak tawaran ${offer.quantity}x ${offer.item}.`;
+          if (seller) {
+            sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: sellerNotice });
+            sendEconomyNotice(seller, sellerNotice);
+          } else {
+            pushHttpNotice(offer.fromPersonalId, sellerNotice);
+          }
         }
         respondWithState('Tawaran perdagangan ditolak.');
+        return;
+      }
+
+      if (action === 'trade:cancel') {
+        const offerId = String(body.offerId || '');
+        const offer = tradeOffers.get(offerId);
+        if (offer && offer.fromPersonalId === personalId) {
+          tradeOffers.delete(offerId);
+          const target = Array.from(players.values()).find((p) => p.personalId === offer.toPersonalId);
+          const targetNotice = `${offer.fromName} membatalkan tawaran perdagangan.`;
+          if (target) {
+            sendWs(target.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: targetNotice });
+            sendEconomyNotice(target, targetNotice);
+          } else {
+            pushHttpNotice(offer.toPersonalId, targetNotice);
+          }
+        }
+        respondWithState('Tawaran perdagangan dibatalkan.');
         return;
       }
 
@@ -1757,9 +1816,12 @@ async function startServer() {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
         const target = Array.from(players.values()).find((p) => p.personalId === targetPersonalId);
+        const parcelNotice = `Paket masuk dari ${parcel.fromName}: ${quantity}x ${item}.`;
         if (target) {
           sendWs(target.ws, { type: 'post:mail', parcel });
-          sendEconomyNotice(target, `Paket masuk dari ${parcel.fromName}: ${quantity}x ${item}. Buka tab Bursa Pemain!`);
+          sendEconomyNotice(target, parcelNotice);
+        } else {
+          pushHttpNotice(targetPersonalId, parcelNotice);
         }
         respondWithState(`Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
         return;
@@ -2173,10 +2235,19 @@ async function startServer() {
         for (const parcel of storedParcels) {
           sendWs(ws, { type: 'post:mail', parcel });
         }
-        for (const offer of tradeOffers.values()) {
-          if (offer.toPersonalId === personalId) {
-            sendWs(ws, { type: 'trade:offer', offer });
-          }
+        const incomingOffers = Array.from(tradeOffers.values()).filter(
+          (offer) => offer.toPersonalId === personalId,
+        );
+        const outgoingOffers = Array.from(tradeOffers.values()).filter(
+          (offer) => offer.fromPersonalId === personalId,
+        );
+        sendWs(ws, {
+          type: 'trade:offers_sync',
+          incoming: incomingOffers,
+          outgoing: outgoingOffers,
+        });
+        for (const noticeText of drainHttpNotices(personalId)) {
+          sendWs(ws, { type: 'economy:notice', text: noticeText });
         }
         broadcastLobbyState();
         return;
@@ -2488,14 +2559,17 @@ async function startServer() {
           fromPersonalId: currentPlayer.personalId,
           fromName: currentPlayer.playerName,
           toPersonalId: targetPersonalId,
+          toName: target.playerName,
           item,
           quantity,
           price,
+          createdAt: new Date().toISOString(),
         };
         tradeOffers.set(offer.id, offer);
         sendWs(target.ws, { type: 'trade:offer', offer });
-        sendEconomyNotice(target, `${currentPlayer.playerName} mengajak berdagang: ${quantity}x ${item} (${price} koin). Buka tab Bursa Pemain!`);
-        sendEconomyNotice(currentPlayer, `Tawaran dikirim langsung kepada ${target.playerName}.`);
+        sendWs(currentPlayer.ws, { type: 'trade:outgoing', offer });
+        sendEconomyNotice(target, `${currentPlayer.playerName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        sendEconomyNotice(currentPlayer, `Tawaran dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
         return;
       }
 
@@ -2507,11 +2581,11 @@ async function startServer() {
           return;
         }
         const seller = Array.from(players.values()).find((player) => player.personalId === offer.fromPersonalId);
-        const sellerEconomy = economies.get(offer.fromPersonalId);
+        const sellerEconomy = economies.get(offer.fromPersonalId) || (await loadEconomy(offer.fromPersonalId));
         const buyerEconomy = economies.get(currentPlayer.personalId);
-        if (!seller || !sellerEconomy || !buyerEconomy) {
+        if (!sellerEconomy || !buyerEconomy) {
           tradeOffers.delete(offerId);
-          sendEconomyNotice(currentPlayer, 'Penjual sudah tidak tersedia.');
+          sendEconomyNotice(currentPlayer, 'Data penjual sudah tidak tersedia.');
           return;
         }
         if ((sellerEconomy.inventory[offer.item] || 0) < offer.quantity || buyerEconomy.coins < offer.price) {
@@ -2526,17 +2600,25 @@ async function startServer() {
         sellerEconomy.coins += offer.price;
         buyerEconomy.coins -= offer.price;
         buyerEconomy.inventory[offer.item] = (buyerEconomy.inventory[offer.item] || 0) + offer.quantity;
+        economies.set(offer.fromPersonalId, sellerEconomy);
+        economies.set(currentPlayer.personalId, buyerEconomy);
         tradeOffers.delete(offerId);
-        sendEconomyState(seller);
-        sendEconomyState(currentPlayer);
         if (databaseEnabled) {
-          await upsertEconomy(seller.personalId, seller.playerName, sellerEconomy);
+          await upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy);
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy);
         }
-        sendWs(seller.ws, { type: 'trade:resolved', offerId });
-        sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
-        sendEconomyNotice(seller, `${currentPlayer.playerName} menerima perdagangan ${offer.item}.`);
-        sendEconomyNotice(currentPlayer, `Perdagangan berhasil: ${offer.quantity} ${offer.item}.`);
+        const sellerSummary = `${currentPlayer.playerName} MENERIMA perdagangan ${offer.quantity}x ${offer.item} (+${offer.price} koin).`;
+        const buyerSummary = `Perdagangan berhasil: +${offer.quantity} ${offer.item} dari ${offer.fromName}.`;
+        if (seller) {
+          sendEconomyState(seller);
+          sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'accepted', summary: sellerSummary });
+          sendEconomyNotice(seller, sellerSummary);
+        } else {
+          pushHttpNotice(offer.fromPersonalId, sellerSummary);
+        }
+        sendEconomyState(currentPlayer);
+        sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'accepted', summary: buyerSummary });
+        sendEconomyNotice(currentPlayer, buyerSummary);
         return;
       }
 
@@ -2545,9 +2627,37 @@ async function startServer() {
         const offer = tradeOffers.get(offerId);
         if (offer && offer.toPersonalId === currentPlayer.personalId) {
           tradeOffers.delete(offerId);
-          sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId });
+          const buyerSummary = `Kamu menolak tawaran ${offer.quantity}x ${offer.item} dari ${offer.fromName}.`;
+          const sellerSummary = `${currentPlayer.playerName} menolak tawaran ${offer.quantity}x ${offer.item}.`;
+          sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: buyerSummary });
+          sendEconomyNotice(currentPlayer, buyerSummary);
           const seller = Array.from(players.values()).find((player) => player.personalId === offer.fromPersonalId);
-          if (seller) sendEconomyNotice(seller, `${currentPlayer.playerName} menolak tawaran perdagangan.`);
+          if (seller) {
+            sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: sellerSummary });
+            sendEconomyNotice(seller, sellerSummary);
+          } else {
+            pushHttpNotice(offer.fromPersonalId, sellerSummary);
+          }
+        }
+        return;
+      }
+
+      if (type === 'trade:cancel') {
+        const offerId = String(msg.offerId || '');
+        const offer = tradeOffers.get(offerId);
+        if (offer && offer.fromPersonalId === currentPlayer.personalId) {
+          tradeOffers.delete(offerId);
+          const senderSummary = `Tawaran ${offer.quantity}x ${offer.item} kepada ${offer.toName} dibatalkan.`;
+          const targetSummary = `${currentPlayer.playerName} membatalkan tawaran perdagangan.`;
+          sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: senderSummary });
+          sendEconomyNotice(currentPlayer, senderSummary);
+          const target = Array.from(players.values()).find((player) => player.personalId === offer.toPersonalId);
+          if (target) {
+            sendWs(target.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: targetSummary });
+            sendEconomyNotice(target, targetSummary);
+          } else {
+            pushHttpNotice(offer.toPersonalId, targetSummary);
+          }
         }
         return;
       }
@@ -2590,12 +2700,15 @@ async function startServer() {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, senderEconomy);
         }
         const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
+        const parcelNotice = `Paket masuk dari ${currentPlayer.playerName}: ${quantity}x ${item}.`;
         if (target) {
           sendWs(target.ws, { type: 'post:mail', parcel });
-          sendEconomyNotice(target, `Paket masuk dari ${currentPlayer.playerName}: ${quantity}x ${item}. Buka tab Bursa Pemain!`);
+          sendEconomyNotice(target, parcelNotice);
+        } else {
+          pushHttpNotice(targetPersonalId, parcelNotice);
         }
         sendEconomyState(currentPlayer);
-        sendEconomyNotice(currentPlayer, `Paket dikirim kepada ${targetPersonalId}.`);
+        sendEconomyNotice(currentPlayer, `Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
         return;
       }
 
@@ -2623,9 +2736,10 @@ async function startServer() {
         if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, economy);
         }
+        const claimSummary = `Paket diterima dari ${parcel.fromName}: +${parcel.quantity} ${parcel.item}.`;
         sendEconomyState(currentPlayer);
-        sendWs(currentPlayer.ws, { type: 'post:resolved', parcelId });
-        sendEconomyNotice(currentPlayer, `Paket diterima: ${parcel.quantity} ${parcel.item}.`);
+        sendWs(currentPlayer.ws, { type: 'post:resolved', parcelId, summary: claimSummary });
+        sendEconomyNotice(currentPlayer, claimSummary);
         return;
       }
 
