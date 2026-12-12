@@ -399,10 +399,13 @@ export function useWorldSocial(
   const sendChat = useCallback(
     async (text: string, channel: ChatChannel = 'dunia'): Promise<{ ok: boolean; error?: string }> => {
       const mod = moderateChatMessage(text);
-      if (!mod.allowed) {
-        return { ok: false, error: mod.reason || 'Pesan tidak sesuai ketentuan adab obrolan.' };
+      if (mod.keputusan === 'BLOKIR' || !mod.allowed) {
+        return { ok: false, error: mod.alasan_singkat || 'Pesan tidak sesuai ketentuan adab obrolan.' };
       }
-      const trimmed = mod.cleanText;
+      if (mod.keputusan === 'SENSOR') {
+        setNotice(mod.alasan_singkat);
+      }
+      const trimmed = mod.pesan_bersih;
       if (conflictRef.current) {
         return {
           ok: false,

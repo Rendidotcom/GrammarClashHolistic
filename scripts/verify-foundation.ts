@@ -107,31 +107,57 @@ function runFoundationChecks() {
   assert.ok(BGM_TRACKS.pertempuran.bpm <= 115, 'BPM pertempuran harus terkendali');
   assert.ok(BGM_TRACKS.pertempuran_boss.bpm <= 122, 'BPM boss harus terkendali');
 
-  // 4. Kontrak Moderasi Obrolan Ramah Anak & Anti-Perundungan
+  // 4. Kontrak Moderasi Obrolan 5 Aturan (Ramah Anak, Sunda, Anti-False Positive, Link/Phishing/PII)
   for (const unsafe of [
     'fuck',
     'ngentot',
-    'ngewe',
-    'ewe',
-    'kanjut',
-    'heunceut',
-    'jancuk',
     'f u c k',
     'ng3nt0t',
     'k0nt0l',
-    'dasar bodoh',
-    'mati aja',
+    'kon tol',
+    'bang sat',
+    'anak haram',
+    'mati aja lu',
+    'gue doxing lu',
+    'dasar kafir',
+    'cek https://scam.com sekarang',
+    'g00gle . com',
+    'contoh(.)com',
+    'join discord.gg/abc',
+    'kirim otp atau password',
+    'wa gw 0812-3456-7890',
+    'email saya test@mail.com',
   ]) {
-    assert.equal(moderateChatMessage(unsafe).allowed, false, `Harus memblokir: ${unsafe}`);
+    const res = moderateChatMessage(unsafe);
+    assert.equal(res.keputusan, 'BLOKIR', `Harus BLOKIR: ${unsafe}`);
+    assert.equal(res.allowed, false, `allowed harus false untuk: ${unsafe}`);
   }
+  const censoredPlayful = moderateChatMessage('wkwk anjir kalah lagi');
+  assert.equal(censoredPlayful.keputusan, 'SENSOR');
+  assert.equal(censoredPlayful.pesan_bersih, 'wkwk *** kalah lagi');
+  assert.equal(censoredPlayful.allowed, true);
+
+  const censoredSunda = moderateChatMessage('cicing sia ulah ribut');
+  assert.equal(censoredSunda.keputusan, 'SENSOR');
+  assert.ok(censoredSunda.pesan_bersih.includes('***'));
+
+  const censoredSpaced = moderateChatMessage('a.n.j.i.n.g kalah mulu');
+  assert.equal(censoredSpaced.keputusan, 'SENSOR');
+  assert.ok(censoredSpaced.pesan_bersih.includes('***'));
+
   for (const safe of [
     'Alat pancing ini berfungsi dengan baik.',
-    'Ayo memancing ikan di pantai saat senja!',
-    'Selamat belajar ilmu pengetahuan alam.',
+    'Ayo memancing ikan di pantai saat senja, santai saja!',
+    'Kasus asuransi dan asumsi analisis bangunan desa sudah siap.',
+    'Siapa mau berburu babi hutan atau lihat hewan monyet di hutan?',
+    'Keren gila pemandangan gunung Nusantara malam ini!',
   ]) {
-    assert.equal(moderateChatMessage(safe).allowed, true, `Tidak boleh memblokir kata aman: ${safe}`);
+    const res = moderateChatMessage(safe);
+    assert.equal(res.keputusan, 'AMAN', `Tidak boleh memblokir/menyensor kata aman: ${safe}`);
+    assert.equal(res.allowed, true);
   }
   assert.ok(sanitizeDisplayChatText('ngentot').includes('disaring'));
+  assert.equal(sanitizeDisplayChatText('wkwk anjir kalah lagi'), 'wkwk *** kalah lagi');
 
   // 5. Kontrak Dunia 3D, Zona Aman, Ikan Aneh, Hewan Buas & Palet Visual Tahap 2
   assert.equal(isPeacefulVillageZone(0, 0, 160), true);

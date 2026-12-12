@@ -433,7 +433,7 @@ async function ensureReady(): Promise<void> {
       if (databaseEnabled && chatHistory.length === 0) {
         const stored = await loadChatHistory(40);
         for (const msg of stored) {
-          chatHistory.push(msg);
+          chatHistory.push({ ...msg, text: sanitizeChatDisplay(msg.text) });
         }
       }
     })();
@@ -457,100 +457,379 @@ function hashSecret(secret: string): string {
   return crypto.createHash('sha256').update(secret).digest('hex');
 }
 
-const V_PROFANITY_WORDS = new Set([
-  'fuck', 'fucking', 'fucker', 'fucked', 'motherfucker', 'mf', 'shit', 'bullshit',
-  'bitch', 'bitches', 'asshole', 'bastard', 'dick', 'cock', 'pussy', 'whore', 'slut',
-  'cunt', 'porn', 'porno', 'hentai', 'bokep', 'ngentot', 'entot', 'ngentod', 'kentot',
-  'kontol', 'kntl', 'memek', 'mmk', 'pepek', 'puki', 'pukimak', 'kimak', 'pantek',
-  'panteq', 'jancok', 'jancuk', 'dancok', 'cok', 'cuk', 'jembut', 'itil', 'toket',
-  'tetek', 'coli', 'colmek', 'ngaceng', 'sange', 'lonte', 'perek', 'pecun', 'jablay',
-  'pelacur', 'anjing', 'anjir', 'anjrit', 'anjg', 'njir', 'njing', 'asu', 'asuu',
-  'bangsat', 'bgst', 'bajingan', 'keparat', 'kampret', 'brengsek', 'tai', 'taik', 'tae',
-  'goblok', 'gblk', 'tolol', 'tll', 'bego', 'idiot', 'dungu', 'bacot', 'bacod', 'bcot',
-  'babi', 'monyet', 'kunyuk', 'setan', 'kys',
+type VModerationDecision = 'AMAN' | 'SENSOR' | 'BLOKIR';
+type VModerationCategory =
+  | 'umpatan_berat'
+  | 'umpatan_sedang'
+  | 'umpatan_ringan'
+  | 'sara'
+  | 'seksual'
+  | 'ancaman'
+  | 'link'
+  | 'phishing'
+  | 'kontak_pribadi';
+
+const V_LEET: Record<string, string> = {
+  '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '9': 'g', '@': 'a', '$': 's', '!': 'i', '|': 'i',
+};
+const V_WHITELIST = new Set([
+  'kasus', 'asumsi', 'asuransi', 'asupan', 'asuhan', 'asuh', 'pantai', 'santai', 'tainted', 'taiwan',
+  'peleton', 'pelerai', 'analisis', 'analisa', 'bangsa', 'bangsawan', 'bangun', 'membangun', 'bangunan',
+  'sialnya', 'bokeh', 'kunyah', 'cukup', 'mencukupi', 'kecukupan', 'cuka', 'cukur', 'siap', 'siapa',
+  'siang', 'rahasia', 'manusia', 'asia', 'indonesia', 'nusantara', 'kontribusi', 'kontrak', 'kontrol',
+  'kontak', 'konteks', 'memerlukan', 'diperlukan', 'perlu', 'memerah', 'pemerah', 'pancing', 'memancing',
+  'seruling', 'beruang', 'serigala', 'celeng', 'macan', 'kuarsa', 'silika', 'tembaga', 'baterai',
+  'obor', 'bambu', 'cangkul', 'beliung', 'kayu', 'batu', 'serat', 'padi', 'ikan', 'kolam', 'telaga',
+  'desa', 'hutan', 'gunung', 'surya', 'sembuh', 'api', 'petir', 'damai', 'teratai', 'lentera', 'nautilus', 'belut', 'koi', 'kristal',
 ]);
-const V_BULLYING_PHRASES = [
-  'mati aja', 'mati aj', 'mati lo', 'mati lu', 'mati kau', 'bunuh diri',
-  'kill yourself', 'go die', 'sampah masyarakat', 'anak haram', 'dasar bodoh',
-  'dasar tolol', 'dasar goblok', 'dasar bego', 'dasar cupu', 'pecundang',
-  'gak guna', 'ga guna', 'tidak berguna', 'muka jelek', 'bapak kau', 'emak kau', 'mak lo',
+const V_SEVERE_SEXUAL = new Set([
+  'kontol', 'konthol', 'kontholl', 'momok', 'memek', 'memeq', 'memex', 'ngentot', 'ngentod', 'entot',
+  'kentot', 'ngewe', 'ewe', 'pepek', 'peler', 'jembut', 'titit', 'sepong', 'pantek', 'panteq', 'kimak',
+  'pukimak', 'puki', 'itil', 'bokep', 'porno', 'porn', 'hentai', 'colmek', 'coli', 'cuki', 'cibai',
+  'toket', 'tetek', 'ngaceng', 'sange', 'lonte', 'pelacur', 'jablay', 'perek', 'sundal', 'bispak', 'pecun',
+  'whore', 'slut', 'pussy', 'cock', 'dick', 'cunt', 'fuck', 'fucking', 'fucker', 'fucked', 'motherfucker',
+]);
+const V_SEVERE_ABUSE = new Set([
+  'jancok', 'jancuk', 'cuk', 'dancok', 'asu', 'bangsat', 'bangsad', 'bajingan', 'keparat', 'sialan',
+  'laknat', 'bedebah', 'asshole', 'bastard', 'bitch', 'bitches', 'shit', 'bullshit', 'murahan', 'kys',
+]);
+const V_SEVERE_SET = new Set([...V_SEVERE_SEXUAL, ...V_SEVERE_ABUSE]);
+const V_SEVERE_SINGLE = new Set(Array.from(V_SEVERE_SET).map((w) => w.replace(/(.)\1+/g, '$1')));
+const V_MODERATE_WORDS = new Set([
+  'anjing', 'anjyng', 'anjeng', 'ajeng', 'anjir', 'anjrit', 'anjink', 'anying', 'anjg', 'ajg', 'anj',
+  'anjim', 'anjay', 'njing', 'njir', 'tai', 'taik', 'tahi', 'brengsek', 'kampret', 'sompret', 'kunyuk',
+  'monyet', 'babi', 'bangke', 'bangkai', 'setan', 'iblis', 'mampus', 'modar', 'tolol', 'goblok', 'goblog',
+  'bego', 'dungu', 'geblek', 'idiot', 'bloon', 'oon', 'tulul', 'kehed', 'belegug', 'bedegong', 'bacot',
+  'bacod', 'congor', 'cocot', 'kntl', 'ktl', 'mmk', 'bgst', 'gblk', 'tlol', 'tll', 'pntk', 'jnck', 'ngntd',
+  'sia', 'siah', 'lutung', 'munding', 'bangor', 'bedul', 'sarap',
+]);
+const V_MODERATE_SINGLE = new Set(Array.from(V_MODERATE_WORDS).map((w) => w.replace(/(.)\1+/g, '$1')));
+const V_MILD_WORDS = new Set([
+  'sampah', 'beban', 'noob', 'nub', 'cupu', 'lemah', 'mokondo', 'kocak', 'gelo', 'edan', 'gila', 'sinting',
+  'stres', 'kampungan', 'norak', 'bocah',
+]);
+const V_SEVERE_PHRASES: Array<{ phrase: string; category: VModerationCategory }> = [
+  { phrase: 'anak anjing', category: 'umpatan_berat' }, { phrase: 'anak haram', category: 'umpatan_berat' },
+  { phrase: 'anak setan', category: 'umpatan_berat' }, { phrase: 'anak babi', category: 'umpatan_berat' },
+  { phrase: 'ibu lu', category: 'umpatan_berat' }, { phrase: 'ibu lo', category: 'umpatan_berat' },
+  { phrase: 'bapak lu', category: 'umpatan_berat' }, { phrase: 'bapak lo', category: 'umpatan_berat' },
+  { phrase: 'bapak kau', category: 'umpatan_berat' }, { phrase: 'emak lu', category: 'umpatan_berat' },
+  { phrase: 'emak lo', category: 'umpatan_berat' }, { phrase: 'emak kau', category: 'umpatan_berat' },
+  { phrase: 'mak lo', category: 'umpatan_berat' }, { phrase: 'mak lu', category: 'umpatan_berat' },
+  { phrase: 'ema sia', category: 'umpatan_berat' }, { phrase: 'bapa sia', category: 'umpatan_berat' },
+  { phrase: 'uninstall aja', category: 'ancaman' }, { phrase: 'bunuh diri', category: 'ancaman' },
+  { phrase: 'mati aja lu', category: 'ancaman' }, { phrase: 'mati aja lo', category: 'ancaman' },
+  { phrase: 'mati aja kau', category: 'ancaman' }, { phrase: 'mati aja', category: 'ancaman' },
+  { phrase: 'mati sana', category: 'ancaman' }, { phrase: 'kill yourself', category: 'ancaman' },
+  { phrase: 'go die', category: 'ancaman' }, { phrase: 'lu beban tim', category: 'ancaman' },
+  { phrase: 'lo beban tim', category: 'ancaman' }, { phrase: 'sampah masyarakat', category: 'ancaman' },
+  { phrase: 'otak udang', category: 'umpatan_berat' }, { phrase: 'otak kosong', category: 'umpatan_berat' },
+  { phrase: 'bocil kematian', category: 'ancaman' }, { phrase: 'gue bunuh lu', category: 'ancaman' },
+  { phrase: 'gw bunuh lu', category: 'ancaman' }, { phrase: 'gue bunuh lo', category: 'ancaman' },
+  { phrase: 'gue cari rumah lu', category: 'ancaman' }, { phrase: 'gw cari rumah lu', category: 'ancaman' },
+  { phrase: 'cari rumah lu', category: 'ancaman' }, { phrase: 'gue doxing lu', category: 'ancaman' },
+  { phrase: 'gw doxing lu', category: 'ancaman' }, { phrase: 'doxing lu', category: 'ancaman' },
+  { phrase: 'gue hack akun lu', category: 'ancaman' }, { phrase: 'gw hack akun lu', category: 'ancaman' },
+  { phrase: 'hack akun lu', category: 'ancaman' }, { phrase: 'dasar kafir', category: 'sara' },
+  { phrase: 'kafir lu', category: 'sara' }, { phrase: 'lu kafir', category: 'sara' },
+  { phrase: 'dasar cina', category: 'sara' }, { phrase: 'cina lu', category: 'sara' },
+  { phrase: 'cina bangsat', category: 'sara' }, { phrase: 'dasar cacat', category: 'sara' },
+  { phrase: 'cacat lu', category: 'sara' }, { phrase: 'lu cacat', category: 'sara' },
+  { phrase: 'dasar autis', category: 'sara' }, { phrase: 'autis lu', category: 'sara' },
+  { phrase: 'lu autis', category: 'sara' }, { phrase: 'dasar bencong', category: 'sara' },
+  { phrase: 'bencong lu', category: 'sara' }, { phrase: 'dasar banci', category: 'sara' },
+  { phrase: 'banci lu', category: 'sara' }, { phrase: 'bangsat sia', category: 'umpatan_berat' },
 ];
-const V_COMPACT_BAD = [
-  'fuck', 'shit', 'bitch', 'asshole', 'pussy', 'porno', 'bokep', 'ngentot',
-  'ngentod', 'kontol', 'memek', 'pepek', 'pukimak', 'pantek', 'jancok', 'jancuk',
-  'jembut', 'lonte', 'pelacur', 'bangsat', 'bajingan', 'goblok', 'anjing',
+const V_MODERATE_PHRASES = [
+  'tai kucing', 'belegug siah', 'belegug sia', 'anjing sia', 'goblog sia', 'kehed sia', 'gelo siah',
+  'edan siah', 'sia mah', 'cicing sia', 'tong loba omong', 'heunteu puguh', 'teuing ah sia',
+  'dasar bodoh', 'bodoh lu', 'bodoh lo', 'lu bodoh', 'lo bodoh', 'bodo amat lu', 'maneh bodoh',
+  'maneh tolol', 'maneh goblog',
+];
+const V_MILD_ATTACK_PHRASES = [
+  'bacot doang', 'tolol tolol an', 'report aja', 'bocil epep', 'lu bot', 'lo bot', 'dasar bot', 'dasar kids',
+];
+const V_COMPACT_SEVERE = [
+  'fuck', 'ngentot', 'ngentod', 'kontol', 'konthol', 'memek', 'pepek', 'pukimak', 'pantek', 'jancok',
+  'jancuk', 'dancok', 'jembut', 'lonte', 'pelacur', 'jablay', 'bangsat', 'bajingan', 'keparat', 'colmek',
   'bunuhdiri', 'killyourself',
 ];
-const V_LEET: Record<string, string> = {
-  '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '6': 'g', '7': 't', '8': 'b', '@': 'a', '$': 's', '!': 'i',
-};
-const V_PROFANITY_SINGLE = new Set(Array.from(V_PROFANITY_WORDS).map((w) => w.replace(/(.)\1+/g, '$1')));
+const V_COMPACT_MODERATE = [
+  'anjing', 'anjyng', 'anjeng', 'goblok', 'goblog', 'tolol', 'belegug', 'kampret', 'bacot',
+];
+const V_LINK_PLATFORMS = [
+  'bit.ly', 'tinyurl.com', 'tinyurl', 'cutt.ly', 's.id', 'shorturl', 'rebrand.ly', 't.co', 'goo.gl',
+  'ow.ly', 'is.gd', 'linktr.ee', 'tiny.cc', 'discord.gg', 'discord.com/invite', 't.me/', 'telegram.me',
+  'wa.me', 'chat.whatsapp.com', 'instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be', 'facebook.com',
+  'fb.me', 'twitch.tv', 'trakteer.id', 'saweria.co', 'trakteer', 'saweria',
+];
+const V_LINK_INVITES = [
+  'cek link di bio', 'klik link', 'join grup wa', 'masuk grup wa', 'add wa gue', 'add wa gw', 'add wa aku',
+  'dm gue di ig', 'dm gw di ig', 'chat di telegram', 'beli gold murah di', 'jual akun di',
+  'top up murah di', 'gratis diamond klik', 'gratis gold klik',
+];
+const V_PHISHING = [
+  'login ulang', 'verifikasi akun', 'akun kamu diblokir klik', 'akun anda diblokir', 'hadiah gratis dari gm',
+  'gm minta password', 'kirim password', 'kirim otp', 'kirim kode verifikasi',
+];
+const V_TLD = 'com|net|org|id|co\\.id|xyz|gg|me|io|ly|link|site|online|shop|store|top|club|info|biz|cc|tk|ml|ga|cf|app|dev|tv|to|co';
+const V_SPACED_TLD = 'com|net|org|co\\.id|xyz|gg|info|biz|site|online|shop|store|top|club|app|dev|link|ly|tk|ml|ga|cf';
+const V_URL_RE = new RegExp(`(?:https?:\\/\\/|ftp:\\/\\/|hxxps?:\\/\\/|www\\.|[a-z0-9-]{2,}\\.(?:${V_TLD})(?:\\/|$|\\s|[,;!?]))`, 'i');
+const V_OBF_DOMAIN_RE = new RegExp(
+  `(?:\\b(?:w\\s+w\\s+w|h\\s+t\\s+t\\s+p\\s*s?)\\b|[a-z0-9-]{2,}\\s*(?:\\(\\s*(?:dot|\\.)\\s*\\)|\\[\\s*(?:dot|\\.)\\s*\\]|\\{\\s*(?:dot|\\.)\\s*\\}|d\\s*o\\s*t|d0t|titik)\\s*(?:${V_TLD}|c0m|c\\s+o\\s+m|co\\s+titik\\s+id)\\b|[a-z0-9-]{2,}\\s*[.,;]\\s*(?:${V_SPACED_TLD}|c0m|c\\s+o\\s+m)\\b|\\b(?:dotcom|dot\\s*com|d0t\\s*c0m|titik\\s*com|titik\\s*co\\s*titik\\s*id)\\b)`,
+  'i',
+);
+const V_IP_RE = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{2,5})?\b/;
+const V_PHONE_RE = /(?:\+62|62|08)(?:[\s.\-]?\d){7,13}/;
+const V_EMAIL_RE = /[a-z0-9._%+-]+\s*(?:@|\(at\)|\[at\])\s*[a-z0-9.-]+\s*(?:\.|dot)\s*[a-z]{2,}/i;
 
-function detectUnsafeChat(rawText: string): 'profanity' | 'bullying' | null {
-  const stripped = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').toLowerCase();
-  let mapped = '';
-  for (let i = 0; i < stripped.length; i += 1) {
-    mapped += V_LEET[stripped[i]] ?? stripped[i];
+function vNormalizeUnicode(text: string): string {
+  const cleaned = text.replace(/[\u200B-\u200D\uFEFF]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  let out = '';
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const code = cleaned.charCodeAt(i);
+    out += code >= 0xff01 && code <= 0xff5e ? String.fromCharCode(code - 0xfee0) : cleaned[i];
   }
-  const normalized = mapped.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!normalized) return null;
-  for (const phrase of V_BULLYING_PHRASES) {
-    if (normalized.includes(phrase)) return 'bullying';
+  return out;
+}
+
+function vApplyLeet(token: string): string {
+  let out = '';
+  for (let i = 0; i < token.length; i += 1) out += V_LEET[token[i]] ?? token[i];
+  return out;
+}
+
+function vClassifyWord(rawWord: string): 'severe_sexual' | 'severe_abuse' | 'moderate' | 'mild' | null {
+  if (!/[a-z@$!]/.test(rawWord)) return null;
+  const leet = vApplyLeet(rawWord.toLowerCase()).replace(/[^a-z]/g, '');
+  if (!leet || V_WHITELIST.has(leet)) return null;
+  const c2 = leet.replace(/(.)\1{2,}/g, '$1$1');
+  const c1 = leet.replace(/(.)\1+/g, '$1');
+  if (V_WHITELIST.has(c2) || V_WHITELIST.has(c1)) return null;
+  if (V_SEVERE_SEXUAL.has(leet) || V_SEVERE_SEXUAL.has(c2)) return 'severe_sexual';
+  if (V_SEVERE_ABUSE.has(leet) || V_SEVERE_ABUSE.has(c2)) return 'severe_abuse';
+  if (V_SEVERE_SINGLE.has(c1) && leet.length >= 4) {
+    return Array.from(V_SEVERE_SEXUAL).some((w) => w.replace(/(.)\1+/g, '$1') === c1) ? 'severe_sexual' : 'severe_abuse';
   }
-  for (const w of normalized.split(' ').filter(Boolean)) {
-    const c2 = w.replace(/(.)\1{2,}/g, '$1$1');
-    const c1 = w.replace(/(.)\1+/g, '$1');
-    if (V_PROFANITY_WORDS.has(w) || V_PROFANITY_WORDS.has(c2) || V_PROFANITY_SINGLE.has(c1)) {
-      return 'profanity';
+  if (V_MODERATE_WORDS.has(leet) || V_MODERATE_WORDS.has(c2) || (leet.length >= 3 && V_MODERATE_SINGLE.has(c1))) {
+    return 'moderate';
+  }
+  for (const root of V_COMPACT_SEVERE) {
+    if (leet.includes(root) || c2.includes(root)) {
+      return V_SEVERE_SEXUAL.has(root) || root === 'ngentod' || root === 'konthol' ? 'severe_sexual' : 'severe_abuse';
     }
-    if (V_COMPACT_BAD.some((root) => w.includes(root) || c2.includes(root))) {
-      return 'profanity';
-    }
   }
-  const rawTokens = stripped.split(/[^a-z0-9@$!]+/).filter(Boolean);
-  let shortRun = '';
-  for (let i = 0; i <= rawTokens.length; i += 1) {
-    const tok = rawTokens[i] || '';
-    if (tok.length > 0 && tok.length <= 2) {
-      for (let j = 0; j < tok.length; j += 1) shortRun += V_LEET[tok[j]] ?? tok[j];
-    } else {
-      if (shortRun.length >= 3) {
-        const s1 = shortRun.replace(/(.)\1+/g, '$1');
-        if (V_COMPACT_BAD.some((bw) => shortRun.includes(bw) || s1.includes(bw.replace(/(.)\1+/g, '$1')))) {
-          return 'profanity';
-        }
-      }
-      shortRun = '';
-    }
+  for (const root of V_COMPACT_MODERATE) {
+    if (leet.includes(root) || c2.includes(root)) return 'moderate';
   }
+  if (V_MILD_WORDS.has(leet) || V_MILD_WORDS.has(c2)) return 'mild';
   return null;
 }
 
-function moderateVercelChat(rawText: string): { allowed: boolean; cleanText: string; reason?: string } {
-  const cleanText = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
-  if (!cleanText) return { allowed: false, cleanText: '', reason: 'Pesan masih kosong.' };
-  const issue = detectUnsafeChat(cleanText);
-  if (issue === 'bullying') {
-    return {
-      allowed: false,
-      cleanText,
-      reason: 'Pesan ditahan: Mari jaga adab, budaya saling menghormati, dan hindari perundungan.',
-    };
+function moderateVercelChat(rawText: string): {
+  keputusan: VModerationDecision;
+  kategori: VModerationCategory[];
+  pesan_bersih: string;
+  tingkat_pelanggaran: 0 | 1 | 2 | 3;
+  alasan_singkat: string;
+  allowed: boolean;
+  cleanText: string;
+  reason?: string;
+} {
+  const cleanInput = vNormalizeUnicode(String(rawText || '')).replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!cleanInput) {
+    return { keputusan: 'BLOKIR', kategori: [], pesan_bersih: '', tingkat_pelanggaran: 0, alasan_singkat: 'Pesan chat tidak boleh kosong.', allowed: false, cleanText: '', reason: 'Pesan chat tidak boleh kosong.' };
   }
-  if (issue === 'profanity') {
-    return {
-      allowed: false,
-      cleanText,
-      reason: 'Pesan ditahan: Mohon gunakan bahasa sopan dan ramah anak demi kenyamanan bersama.',
-    };
+  const lower = cleanInput.toLowerCase();
+  const leetLower = vApplyLeet(lower);
+  const safetyCats: VModerationCategory[] = [];
+  if (V_PHISHING.some((p) => leetLower.includes(p))) safetyCats.push('phishing');
+  if (
+    V_URL_RE.test(cleanInput) ||
+    V_OBF_DOMAIN_RE.test(cleanInput) ||
+    V_OBF_DOMAIN_RE.test(leetLower) ||
+    V_IP_RE.test(cleanInput) ||
+    V_LINK_PLATFORMS.some((d) => lower.includes(d) || leetLower.includes(d)) ||
+    V_LINK_INVITES.some((p) => leetLower.includes(p)) ||
+    (/\b(garis miring|slash)\b/.test(lower) && /\b(dot|titik|com|id|http|www|gg|ly)\b/.test(leetLower))
+  ) {
+    safetyCats.push('link');
   }
-  return { allowed: true, cleanText };
+  if (V_EMAIL_RE.test(cleanInput) || V_PHONE_RE.test(cleanInput)) safetyCats.push('kontak_pribadi');
+  if (safetyCats.length > 0) {
+    const alasan = safetyCats.includes('phishing')
+      ? 'Pesan diblokir karena terindikasi penipuan akun atau phishing.'
+      : safetyCats.includes('kontak_pribadi')
+        ? 'Demi keamanan pemain, nomor HP atau email pribadi tidak boleh dibagikan di chat umum.'
+        : 'Pesan diblokir karena mengandung tautan web atau ajakan keluar dari game.';
+    return { keputusan: 'BLOKIR', kategori: safetyCats, pesan_bersih: '', tingkat_pelanggaran: 3, alasan_singkat: alasan, allowed: false, cleanText: '', reason: alasan };
+  }
+
+  const normalized = cleanInput
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((tok) => (/[a-z@$!]/.test(tok) ? vApplyLeet(tok) : tok).replace(/[^a-z0-9]/g, ' '))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const categories = new Set<VModerationCategory>();
+  for (const item of V_SEVERE_PHRASES) {
+    if (normalized.includes(item.phrase)) {
+      categories.add(item.category);
+      const alasan = item.category === 'ancaman'
+        ? 'Pesan diblokir karena mengandung ancaman, perundungan berat, atau ujaran berbahaya.'
+        : item.category === 'sara'
+          ? 'Pesan diblokir karena mengandung penghinaan atau diskriminasi SARA.'
+          : 'Pesan diblokir karena mengandung umpatan berat atau penghinaan kepada keluarga.';
+      return { keputusan: 'BLOKIR', kategori: Array.from(categories), pesan_bersih: '', tingkat_pelanggaran: 3, alasan_singkat: alasan, allowed: false, cleanText: '', reason: alasan };
+    }
+  }
+
+  const spans: Array<{ start: number; end: number; text: string }> = [];
+  const regex = /[^\s.,;:!?()[\]{}"'/<>\\|+_=~`]+/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(cleanInput)) !== null) spans.push({ start: m.index, end: m.index + m[0].length, text: m[0] });
+
+  const censorRanges: Array<{ start: number; end: number }> = [];
+  let hasSevere = false;
+  let hasModerate = false;
+  let hasHostileMild = false;
+  let hasPlayfulMild = false;
+  const isHostile = /\b(lu|lo|elu|elo|kau|kamu|kalian|dasar|mati|report|beban|sampah|bocil|sia|siah|maneh)\b/.test(normalized);
+  const isPlayful = /\b(wkwk+|haha+|hehe+|hihi+|awok+|lol|xixi+|bro|cuy|sob|gue|aku|saya)\b/.test(normalized);
+
+  if (/[\u{1F415}\u{1F436}]/u.test(cleanInput) && isHostile) {
+    hasModerate = true;
+    categories.add('umpatan_sedang');
+  }
+
+  for (const span of spans) {
+    const leetClean = vApplyLeet(span.text.toLowerCase()).replace(/[^a-z]/g, '');
+    const cls = vClassifyWord(span.text);
+    if (cls === 'severe_sexual') {
+      hasSevere = true;
+      categories.add('umpatan_berat');
+      categories.add('seksual');
+    } else if (cls === 'severe_abuse') {
+      hasSevere = true;
+      categories.add('umpatan_berat');
+    } else if (cls === 'moderate') {
+      if ((leetClean === 'monyet' || leetClean === 'babi') && /\b(hewan|hutan|berburu|belajar|pelajaran|ilmu|gambar|lihat|makan|ekor|celeng|liar|gunung)\b/.test(normalized) && !isHostile) {
+        continue;
+      }
+      hasModerate = true;
+      categories.add('umpatan_sedang');
+      censorRanges.push({ start: span.start, end: span.end });
+    } else if (cls === 'mild') {
+      if (leetClean === 'kocak' && !/\b(goblok|tolol|bego|anjing|bangsat|sampah|beban|cupu|noob|bocah)\b/.test(normalized)) continue;
+      if ((leetClean === 'gila' || leetClean === 'edan' || leetClean === 'gelo') && /\b(keren|bagus|mantap|indah|hebat|seru|asik|epic|cantik|pemandangan)\b/.test(normalized)) continue;
+      if (isHostile && !isPlayful) {
+        hasHostileMild = true;
+        categories.add('umpatan_ringan');
+      } else {
+        hasPlayfulMild = true;
+        categories.add('umpatan_ringan');
+      }
+    }
+  }
+
+  let shortRun = '';
+  let runStartIdx = -1;
+  for (let i = 0; i <= spans.length; i += 1) {
+    const sp = spans[i];
+    const alpha = sp ? vApplyLeet(sp.text.toLowerCase()).replace(/[^a-z]/g, '') : '';
+    if (sp && alpha.length > 0 && alpha.length <= 2) {
+      if (runStartIdx === -1) runStartIdx = i;
+      shortRun += alpha;
+    } else {
+      if (shortRun.length >= 3) {
+        const s2 = shortRun.replace(/(.)\1{2,}/g, '$1$1');
+        const s1 = shortRun.replace(/(.)\1+/g, '$1');
+        if (V_COMPACT_SEVERE.some((r) => shortRun.includes(r) || s2.includes(r) || s1.includes(r.replace(/(.)\1+/g, '$1'))) || V_SEVERE_SET.has(shortRun) || V_SEVERE_SET.has(s2)) {
+          hasSevere = true;
+          categories.add('umpatan_berat');
+        } else if (V_COMPACT_MODERATE.some((r) => shortRun.includes(r) || s2.includes(r) || s1.includes(r.replace(/(.)\1+/g, '$1'))) || V_MODERATE_WORDS.has(shortRun) || V_MODERATE_WORDS.has(s2)) {
+          hasModerate = true;
+          categories.add('umpatan_sedang');
+          if (spans[runStartIdx] && spans[i - 1]) censorRanges.push({ start: spans[runStartIdx].start, end: spans[i - 1].end });
+        }
+      }
+      shortRun = '';
+      runStartIdx = -1;
+    }
+  }
+
+  for (let i = 0; i < spans.length - 1; i += 1) {
+    const wA = vApplyLeet(spans[i].text.toLowerCase()).replace(/[^a-z]/g, '');
+    const wB = vApplyLeet(spans[i + 1].text.toLowerCase()).replace(/[^a-z]/g, '');
+    if (!wA || !wB || wA.length > 5 || wB.length > 5) continue;
+    if (V_WHITELIST.has(wA) && V_WHITELIST.has(wB)) continue;
+    const combined = `${wA}${wB}`;
+    if (V_SEVERE_SET.has(combined) || V_COMPACT_SEVERE.includes(combined)) {
+      hasSevere = true;
+      categories.add('umpatan_berat');
+    } else if (V_MODERATE_WORDS.has(combined) || V_COMPACT_MODERATE.includes(combined)) {
+      hasModerate = true;
+      categories.add('umpatan_sedang');
+      censorRanges.push({ start: spans[i].start, end: spans[i + 1].end });
+    }
+  }
+
+  for (const phrase of V_MODERATE_PHRASES) {
+    const re = new RegExp(`\\b${phrase.replace(/\s+/g, '\\s+')}\\b`, 'i');
+    if (re.test(normalized)) {
+      hasModerate = true;
+      categories.add('umpatan_sedang');
+      const rawMatch = cleanInput.match(re);
+      if (rawMatch && typeof rawMatch.index === 'number') {
+        censorRanges.push({ start: rawMatch.index, end: rawMatch.index + rawMatch[0].length });
+      }
+    }
+  }
+
+  if (V_MILD_ATTACK_PHRASES.some((p) => normalized.includes(p)) && !isPlayful) {
+    hasHostileMild = true;
+    categories.add('umpatan_ringan');
+  }
+
+  if (hasSevere) {
+    const reason = 'Pesan diblokir karena mengandung umpatan berat yang melanggar adab dan etika bermain.';
+    return { keputusan: 'BLOKIR', kategori: Array.from(categories), pesan_bersih: '', tingkat_pelanggaran: 3, alasan_singkat: reason, allowed: false, cleanText: '', reason };
+  }
+  if (hasHostileMild && !hasModerate) {
+    const reason = 'Pesan diblokir karena bernada menyerang atau merendahkan pemain lain.';
+    return { keputusan: 'BLOKIR', kategori: Array.from(categories), pesan_bersih: '', tingkat_pelanggaran: 2, alasan_singkat: reason, allowed: false, cleanText: '', reason };
+  }
+  if (hasModerate) {
+    const sorted = [...censorRanges].sort((a, b) => a.start - b.start);
+    const merged: Array<{ start: number; end: number }> = [];
+    for (const r of sorted) {
+      const last = merged[merged.length - 1];
+      if (last && r.start <= last.end + 1) last.end = Math.max(last.end, r.end);
+      else merged.push({ ...r });
+    }
+    let out = '';
+    let cur = 0;
+    for (const r of merged) {
+      out += cleanInput.slice(cur, r.start) + '***';
+      cur = r.end;
+    }
+    out = (out + cleanInput.slice(cur)).replace(/\s+/g, ' ').trim();
+    const finalText = out === cleanInput ? '***' : out;
+    const reason = 'Sebagian kata kasar pada pesan disensor otomatis menjadi *** demi menjaga kenyamanan bersama.';
+    return { keputusan: 'SENSOR', kategori: Array.from(categories), pesan_bersih: finalText, tingkat_pelanggaran: isPlayful ? 1 : 2, alasan_singkat: reason, allowed: true, cleanText: finalText, reason };
+  }
+  if (hasPlayfulMild) {
+    return { keputusan: 'AMAN', kategori: Array.from(categories), pesan_bersih: cleanInput, tingkat_pelanggaran: 1, alasan_singkat: 'Pesan bernada candaan ringan, tetap jaga kesopanan.', allowed: true, cleanText: cleanInput };
+  }
+  return { keputusan: 'AMAN', kategori: [], pesan_bersih: cleanInput, tingkat_pelanggaran: 0, alasan_singkat: 'Pesan aman, sopan, dan sesuai etika komunitas.', allowed: true, cleanText: cleanInput };
 }
 
 function sanitizeChatDisplay(rawText: string): string {
-  const t = String(rawText || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-  if (!t) return '';
-  return detectUnsafeChat(t) ? '[Pesan disaring demi menjaga adab & kenyamanan anak]' : t;
+  const mod = moderateVercelChat(rawText);
+  return mod.keputusan === 'BLOKIR' ? '[Pesan disaring demi menjaga adab, keamanan & kenyamanan anak]' : mod.pesan_bersih;
 }
 
 function timingSafeCompareString(a: string, b: string): boolean {
@@ -1079,11 +1358,19 @@ app.post('/api/world/chat', async (req, res) => {
       return;
     }
     const mod = moderateVercelChat(rawText);
-    if (!mod.allowed) {
-      res.status(400).json({ error: mod.reason || 'Mohon gunakan bahasa sopan dan ramah anak.' });
+    if (mod.keputusan === 'BLOKIR' || !mod.allowed) {
+      res.status(400).json({
+        error: mod.alasan_singkat || 'Mohon gunakan bahasa sopan dan ramah anak.',
+        moderation: {
+          keputusan: mod.keputusan,
+          kategori: mod.kategori,
+          tingkat_pelanggaran: mod.tingkat_pelanggaran,
+          alasan_singkat: mod.alasan_singkat,
+        },
+      });
       return;
     }
-    const text = mod.cleanText;
+    const text = mod.pesan_bersih;
     const secretHash = hashSecret(accountSecret);
     if (sessionToken && !verifySignedSessionToken(sessionToken, personalId, secretHash)) {
       res.status(403).json({ error: 'Sesi chat kedaluwarsa. Muat ulang halaman.' });
@@ -1111,7 +1398,16 @@ app.post('/api/world/chat', async (req, res) => {
       wrappedDistance(sender.x, sender.y, sender.x, sender.y, worldSize);
     }
 
-    res.json({ ok: true, message: chatMsg });
+    res.json({
+      ok: true,
+      message: chatMsg,
+      moderation: {
+        keputusan: mod.keputusan,
+        kategori: mod.kategori,
+        tingkat_pelanggaran: mod.tingkat_pelanggaran,
+        alasan_singkat: mod.alasan_singkat,
+      },
+    });
   } catch (err) {
     console.error('[Vercel World] chat failed:', err);
     res.status(500).json({ error: 'Gagal mengirim pesan.' });

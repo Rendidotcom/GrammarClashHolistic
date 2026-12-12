@@ -1499,11 +1499,19 @@ async function startServer() {
       return;
     }
     const mod = moderateChatMessage(rawText);
-    if (!mod.allowed) {
-      res.status(400).json({ error: mod.reason || 'Mohon gunakan bahasa yang sopan dan ramah anak.' });
+    if (mod.keputusan === 'BLOKIR' || !mod.allowed) {
+      res.status(400).json({
+        error: mod.alasan_singkat || 'Mohon gunakan bahasa yang sopan dan ramah anak.',
+        moderation: {
+          keputusan: mod.keputusan,
+          kategori: mod.kategori,
+          tingkat_pelanggaran: mod.tingkat_pelanggaran,
+          alasan_singkat: mod.alasan_singkat,
+        },
+      });
       return;
     }
-    const text = mod.cleanText;
+    const text = mod.pesan_bersih;
     const secretHash = hashSecret(accountSecret);
     const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
     const registeredHash = accountSecretHashes.get(personalId);
@@ -1947,12 +1955,15 @@ async function startServer() {
           rawChannel === 'bursa' ? 'bursa' : rawChannel === 'area' ? 'area' : 'dunia';
         if (!rawText) return;
         const mod = moderateChatMessage(rawText);
-        if (!mod.allowed) {
+        if (mod.keputusan === 'BLOKIR' || !mod.allowed) {
           sendEconomyNotice(
             currentPlayer,
-            mod.reason || 'Mohon gunakan bahasa yang sopan dan ramah anak di obrolan dunia.',
+            mod.alasan_singkat || 'Mohon gunakan bahasa yang sopan dan ramah anak di obrolan dunia.',
           );
           return;
+        }
+        if (mod.keputusan === 'SENSOR') {
+          sendEconomyNotice(currentPlayer, mod.alasan_singkat);
         }
         const chatMsg: PlazaChatMessage = {
           id: `msg_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
@@ -1960,7 +1971,7 @@ async function startServer() {
           senderName: currentPlayer.playerName,
           senderEra: currentPlayer.era,
           channel,
-          text: mod.cleanText,
+          text: mod.pesan_bersih,
           timestamp: new Date().toISOString(),
         };
         chatHistory.push(chatMsg);
