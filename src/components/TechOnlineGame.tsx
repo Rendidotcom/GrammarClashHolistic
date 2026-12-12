@@ -20,9 +20,11 @@ import {
   Lock,
   LogOut,
   Map,
+  Maximize,
   Maximize2,
   Menu,
   MessageSquare,
+  Minimize,
   Minimize2,
   Moon,
   Package,
@@ -721,8 +723,11 @@ export function TechOnlineGame() {
   const [toast, setToast] = useState('');
 
   // HUD & World controls
+  const shellRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<WorldSceneHandle>(null);
   const isCompactScreen = typeof window !== 'undefined' && window.innerWidth <= 820;
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
+  const [isStageExpanded, setIsStageExpanded] = useState(false);
   const [hudHidden, setHudHidden] = useState(false);
   const [infoMinimized, setInfoMinimized] = useState(isCompactScreen);
   const [radarMinimized, setRadarMinimized] = useState(false);
@@ -1998,11 +2003,85 @@ export function TechOnlineGame() {
         castElementalSkill('heal');
       } else if (e.key === 'h' || e.key === 'H') {
         setHudHidden((h) => !h);
+      } else if (e.key === 'f' || e.key === 'F') {
+        if (isBrowserFullscreen || isStageExpanded) {
+          void minimizeScreen();
+        } else {
+          void enterFullScreen();
+        }
       }
     };
     window.addEventListener('keydown', onHotkey);
     return () => window.removeEventListener('keydown', onHotkey);
-  }, [profile, activeTab, activeQuizTech, worldHud.zoneSafety]);
+  }, [profile, activeTab, activeQuizTech, worldHud.zoneSafety, isBrowserFullscreen, isStageExpanded]);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const active = Boolean(document.fullscreenElement || doc.webkitFullscreenElement);
+      setIsBrowserFullscreen(active);
+      if (!active) {
+        setIsStageExpanded(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const enterFullScreen = async () => {
+    setIsStageExpanded(true);
+    setMobileNavOpen(false);
+    const target = (shellRef.current || document.documentElement) as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (!document.fullscreenElement) {
+        if (typeof target.requestFullscreen === 'function') {
+          await target.requestFullscreen();
+        } else if (typeof target.webkitRequestFullscreen === 'function') {
+          await target.webkitRequestFullscreen();
+        }
+      }
+    } catch {
+      // Tetap gunakan mode layar luas penuh 100vh bila iframe/browser membatasi Fullscreen API
+    }
+  };
+
+  const minimizeScreen = async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const wasFullscreen = Boolean(document.fullscreenElement || doc.webkitFullscreenElement || isStageExpanded);
+    setIsStageExpanded(false);
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        await document.exitFullscreen();
+      } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+        await doc.webkitExitFullscreen();
+      }
+    } catch {
+      // Abaikan bila browser menolak keluar fullscreen secara terprogram
+    }
+    // Bila memang sedang tidak di mode layar penuh & berada di Dunia Bumi, ringkas/buka panel HUD
+    if (!wasFullscreen && activeTab === 'dunia') {
+      const allMinimized = infoMinimized && radarMinimized && vitalsMinimized && !chatOpen;
+      if (allMinimized) {
+        setInfoMinimized(false);
+        setRadarMinimized(false);
+        setVitalsMinimized(false);
+      } else {
+        setInfoMinimized(true);
+        setRadarMinimized(true);
+        setVitalsMinimized(true);
+        setChatOpen(false);
+      }
+    }
+  };
 
   if (!profile) {
     return (
@@ -2053,8 +2132,13 @@ export function TechOnlineGame() {
 
   const filteredChat = social.messages.filter((m) => !m.channel || m.channel === chatChannel);
 
+  const isFullModeActive = isBrowserFullscreen || (activeTab === 'dunia' && isStageExpanded);
+
   return (
-    <div className="mmo-shell">
+    <div
+      ref={shellRef}
+      className={activeTab === 'dunia' && isStageExpanded ? 'mmo-shell stage-focused' : 'mmo-shell'}
+    >
       {/* 3-Zone Top Bar Contract */}
       <header className="mmo-header">
         <AppLogo />
@@ -2097,6 +2181,24 @@ export function TechOnlineGame() {
             title="Mixer BGM, SFX & Suara Alam"
           >
             <SlidersHorizontal size={15} />
+          </button>
+          <button
+            type="button"
+            className={isFullModeActive ? 'header-icon-btn active-mixer' : 'header-icon-btn'}
+            onClick={() => void enterFullScreen()}
+            aria-label="Full Screen"
+            title="Full Screen / Layar Penuh (F)"
+          >
+            <Maximize size={15} />
+          </button>
+          <button
+            type="button"
+            className="header-icon-btn"
+            onClick={() => void minimizeScreen()}
+            aria-label="Minimize"
+            title={isFullModeActive ? 'Minimize / Keluar dari Layar Penuh' : 'Minimize / Ringkas Panel HUD'}
+          >
+            <Minimize size={15} />
           </button>
           <button
             type="button"
@@ -2304,9 +2406,53 @@ export function TechOnlineGame() {
             </div>
           )}
 
+          {/* Floating Window Bar when HUD hidden & Stage expanded */}
+          {hudHidden && (
+            <div className="hud-top-right">
+              <div className="world-screen-bar" role="group" aria-label="Kontrol Layar">
+                <button
+                  type="button"
+                  className={isFullModeActive ? 'active' : ''}
+                  onClick={() => void enterFullScreen()}
+                  title="Full Screen / Layar Penuh (F)"
+                >
+                  <Maximize size={13} />
+                  <span>Full Screen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void minimizeScreen()}
+                  title="Minimize / Kembalikan Layar & Bilah Menu"
+                >
+                  <Minimize size={13} />
+                  <span>Minimize</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Top-Right Radar Minimap & Atmosphere Switch */}
           {!hudHidden && (
             <div className="hud-top-right">
+              <div className="world-screen-bar" role="group" aria-label="Kontrol Layar">
+                <button
+                  type="button"
+                  className={isFullModeActive ? 'active' : ''}
+                  onClick={() => void enterFullScreen()}
+                  title="Full Screen / Layar Penuh (F)"
+                >
+                  <Maximize size={12} />
+                  <span>Full Screen</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void minimizeScreen()}
+                  title={isFullModeActive ? 'Minimize / Keluar Layar Penuh' : 'Minimize / Ringkas HUD'}
+                >
+                  <Minimize size={12} />
+                  <span>Minimize</span>
+                </button>
+              </div>
               {radarMinimized ? (
                 <button
                   type="button"
@@ -2657,6 +2803,21 @@ export function TechOnlineGame() {
               >
                 {hudHidden ? <Eye size={13} /> : <EyeOff size={13} />}
                 <span>{hudHidden ? 'Tampilkan HUD' : 'Mode Luas'}</span>
+              </button>
+              <button
+                type="button"
+                className={isFullModeActive ? 'hud-toggle-btn active-screen' : 'hud-toggle-btn'}
+                onClick={() => {
+                  if (isFullModeActive) {
+                    void minimizeScreen();
+                  } else {
+                    void enterFullScreen();
+                  }
+                }}
+                title={isFullModeActive ? 'Minimize / Kembalikan Ukuran Normal' : 'Full Screen (F)'}
+              >
+                {isFullModeActive ? <Minimize size={13} /> : <Maximize size={13} />}
+                <span>{isFullModeActive ? 'Minimize' : 'Full Screen'}</span>
               </button>
             </div>
 
