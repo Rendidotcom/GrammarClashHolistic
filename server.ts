@@ -267,7 +267,6 @@ const accountSecretHashes = new Map<string, string>();
 const economies = new Map<string, EconomyState>();
 const syncRateWindow = new Map<string, { windowStart: number; gained: number }>();
 const adminAuthAttempts = new Map<string, { count: number; resetAt: number }>();
-const pendingEarnings = new Map<string, number>();
 const pendingHttpNotices = new Map<string, string[]>();
 const claimedMilestones = new Map<string, Set<string>>();
 const tradeOffers = new Map<string, TradeOffer>();
@@ -1504,7 +1503,7 @@ async function startServer() {
     const acc = registeredAccounts.get(personalId);
     const tokenOk = Boolean(sess && sessionToken && timingSafeCompareString(sess.tokenHash, hashSecret(sessionToken)));
     const secretOk = Boolean(acc && accountSecret && timingSafeCompareString(acc.secretHash, hashSecret(accountSecret)));
-    if (tokenOk || secretOk) {
+    if (tokenOk || (!sess && secretOk)) {
       releaseAccountSession(personalId, 'Logged out');
     }
     res.json({ ok: true });
@@ -2168,19 +2167,17 @@ async function startServer() {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
         const sellerOnline = Array.from(players.values()).find((p) => p.personalId === listing.sellerId);
-        const sellerEconomy = economies.get(listing.sellerId) || (await loadEconomy(listing.sellerId));
-        if (sellerEconomy) {
-          sellerEconomy.coins += totalCost;
-          economies.set(listing.sellerId, sellerEconomy);
-          if (databaseEnabled) {
-            await upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy);
-          }
-          if (sellerOnline) {
-            sendEconomyState(sellerOnline);
-            sendEconomyNotice(sellerOnline, `${playerName || personalId} membeli ${actualQty}x ${listing.item} (+${totalCost} koin)!`);
-          }
-        } else {
-          pendingEarnings.set(listing.sellerId, (pendingEarnings.get(listing.sellerId) || 0) + totalCost);
+        const sellerEconomy =
+          economies.get(listing.sellerId) ||
+          (await loadEconomy(listing.sellerId)) || { coins: 0, inventory: {} };
+        sellerEconomy.coins += totalCost;
+        economies.set(listing.sellerId, sellerEconomy);
+        if (databaseEnabled) {
+          await upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy);
+        }
+        if (sellerOnline) {
+          sendEconomyState(sellerOnline);
+          sendEconomyNotice(sellerOnline, `${playerName || personalId} membeli ${actualQty}x ${listing.item} (+${totalCost} koin)!`);
         }
         broadcastMarketState();
         respondWithState(`Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
@@ -2537,11 +2534,6 @@ async function startServer() {
           coins: 0,
           inventory: cappedInitialInventory,
         };
-        const pendingCoins = pendingEarnings.get(personalId) || 0;
-        if (pendingCoins > 0) {
-          economy.coins += pendingCoins;
-          pendingEarnings.delete(personalId);
-        }
         economies.set(personalId, economy);
         if (databaseEnabled) {
           await upsertEconomy(personalId, playerName, economy);
@@ -2555,9 +2547,6 @@ async function startServer() {
           worldMetrics: getCurrentWorldMetrics(),
         });
         sendEconomyState(currentPlayer);
-        if (pendingCoins > 0) {
-          sendEconomyNotice(currentPlayer, `Penjualan bursa saat offline masuk: +${pendingCoins} koin.`);
-        }
         const storedParcels = parcels.get(personalId) || (await loadPendingParcels(personalId));
         parcels.set(personalId, storedParcels);
         for (const parcel of storedParcels) {
@@ -2882,16 +2871,21 @@ async function startServer() {
         }
 
         const sellerOnline = Array.from(players.values()).find((p) => p.personalId === listing.sellerId);
-        const sellerEconomy = economies.get(listing.sellerId);
-        if (sellerOnline && sellerEconomy) {
-          sellerEconomy.coins += totalCost;
+        const sellerEconomy =
+          economies.get(listing.sellerId) ||
+          (await loadEconomy(listing.sellerId)) || { coins: 0, inventory: {} };
+        sellerEconomy.coins += totalCost;
+        economies.set(listing.sellerId, sellerEconomy);
+        if (sellerOnline) {
           sendEconomyState(sellerOnline);
           sendEconomyNotice(sellerOnline, `${currentPlayer.playerName} membeli ${actualQty}x ${listing.item} (+${totalCost} koin)!`);
-          if (databaseEnabled) {
-            await upsertEconomy(sellerOnline.personalId, sellerOnline.playerName, sellerEconomy);
-          }
-        } else {
-          pendingEarnings.set(listing.sellerId, (pendingEarnings.get(listing.sellerId) || 0) + totalCost);
+        }
+        if (databaseEnabled) {
+          await upsertEconomy(
+            listing.sellerId,
+            sellerOnline?.playerName || listing.sellerName,
+            sellerEconomy,
+          );
         }
         broadcastMarketState();
         sendEconomyNotice(currentPlayer, `Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);

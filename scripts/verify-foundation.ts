@@ -63,8 +63,31 @@ function runFoundationChecks() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'login', personalId: 'VERIFY1', playerName: 'Verifier', accountSecret: secret }),
         }).then((r) => r.json());
-        assert.equal(enter.ok, true);
-        const badChat = await fetch(base + '/api/world/chat', {
+        assert.ok(enter.sessionToken);
+        const takeover = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'login',
+            forceTakeover: true,
+            personalId: 'VERIFY1',
+            playerName: 'Verifier',
+            accountSecret: secret,
+          }),
+        }).then((r) => r.json());
+        assert.ok(takeover.sessionToken);
+        assert.notEqual(takeover.sessionToken, enter.sessionToken);
+        const staleLogout = await fetch(base + '/api/auth/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            sessionToken: enter.sessionToken,
+            accountSecret: secret,
+          }),
+        });
+        assert.equal(staleLogout.status, 200);
+        const staleSync = await fetch(base + '/api/world/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -72,6 +95,29 @@ function runFoundationChecks() {
             playerName: 'Verifier',
             accountSecret: secret,
             sessionToken: enter.sessionToken,
+          }),
+        });
+        assert.equal(staleSync.status, 409);
+        const currentSync = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Verifier',
+            accountSecret: secret,
+            sessionToken: takeover.sessionToken,
+          }),
+        });
+        assert.equal(currentSync.status, 200);
+        enter.sessionToken = takeover.sessionToken;
+        const badChat = await fetch(base + '/api/world/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Verifier',
+            accountSecret: secret,
+            sessionToken: takeover.sessionToken,
             text: 'f u c k ngentot',
             channel: 'dunia',
           }),
@@ -84,7 +130,7 @@ function runFoundationChecks() {
             personalId: 'VERIFY1',
             playerName: 'Verifier',
             accountSecret: secret,
-            sessionToken: enter.sessionToken,
+            sessionToken: takeover.sessionToken,
             text: 'Salam damai dari Desa Nusantara!',
             channel: 'dunia',
           }),
@@ -98,7 +144,7 @@ function runFoundationChecks() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'login', personalId: 'VERIFY2', playerName: 'Lv5Buyer', accountSecret: secretP2 }),
         }).then((r) => r.json());
-        assert.equal(enterP2.ok, true);
+        assert.ok(enterP2.sessionToken);
 
         await fetch(base + '/api/world/sync', {
           method: 'POST',

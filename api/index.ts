@@ -543,7 +543,6 @@ const SESSION_SECRET =
 const players = new Map<string, ActivePlayerState>();
 const registeredAccounts = new Map<string, RegisteredAccount>();
 const economies = new Map<string, EconomyState>();
-const pendingEarnings = new Map<string, number>();
 const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
 const parcels = new Map<string, Parcel[]>();
@@ -1481,7 +1480,14 @@ app.post('/api/auth/logout', async (req, res) => {
   await ensureReady();
   const body = (req.body || {}) as Record<string, unknown>;
   const personalId = normalizePersonalId(body.personalId);
-  if (personalId) {
+  const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+  const activeSession = personalId ? activeSessionTokens.get(personalId) : undefined;
+  if (
+    personalId &&
+    activeSession &&
+    sessionToken &&
+    activeSession.tokenHash === hashSecret(sessionToken)
+  ) {
     players.delete(personalId);
     activeSessionTokens.delete(personalId);
   }
@@ -1506,10 +1512,9 @@ app.post('/api/world/sync', async (req, res) => {
       res.status(403).json({ error: 'Token sesi kedaluwarsa. Muat ulang halaman.' });
       return;
     }
-    const existingSess = activeSessionTokens.get(personalId);
-    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
-    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
-      res.status(409).json({ error: 'Sesi akun ini sudah digantikan oleh perangkat atau tab lain.' });
+    const activeSession = activeSessionTokens.get(personalId);
+    if (activeSession && (!sessionToken || activeSession.tokenHash !== hashSecret(sessionToken))) {
+      res.status(409).json({ error: 'Sesi akun ini telah dipindahkan ke perangkat atau tab lain.' });
       return;
     }
 
@@ -1549,7 +1554,9 @@ app.post('/api/world/sync', async (req, res) => {
       resourceScore: Math.max(0, Math.min(10000000, Math.floor(Number(body.resourceScore) || 0))),
       lastSeen: Date.now(),
     });
-    if (sessionToken) {
+    if (sessionToken && activeSession) {
+      activeSession.lastSeen = Date.now();
+    } else if (sessionToken) {
       activeSessionTokens.set(personalId, { tokenHash: hashSecret(sessionToken), lastSeen: Date.now() });
     }
 
@@ -1569,11 +1576,6 @@ app.post('/api/world/sync', async (req, res) => {
         }
       }
       economy.inventory = nextInventory;
-    }
-    const pendingCoins = pendingEarnings.get(personalId) || 0;
-    if (pendingCoins > 0) {
-      economy.coins += pendingCoins;
-      pendingEarnings.delete(personalId);
     }
     economies.set(personalId, economy);
     if (databaseEnabled) {
@@ -1672,10 +1674,9 @@ app.post('/api/world/chat', async (req, res) => {
       res.status(403).json({ error: 'Sesi chat kedaluwarsa. Muat ulang halaman.' });
       return;
     }
-    const existingSess = activeSessionTokens.get(personalId);
-    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
-    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
-      res.status(409).json({ error: 'Sesi akun sudah digantikan di perangkat atau tab lain.' });
+    const activeSession = activeSessionTokens.get(personalId);
+    if (activeSession && (!sessionToken || activeSession.tokenHash !== hashSecret(sessionToken))) {
+      res.status(409).json({ error: 'Sesi akun ini telah dipindahkan ke perangkat atau tab lain.' });
       return;
     }
 
@@ -2016,15 +2017,13 @@ app.post('/api/world/economy-action', async (req, res) => {
       if (databaseEnabled) {
         await upsertEconomy(personalId, playerName || personalId, economy);
       }
-      const sellerEconomy = economies.get(listing.sellerId) || (await loadEconomy(listing.sellerId));
-      if (sellerEconomy) {
-        sellerEconomy.coins += totalCost;
-        economies.set(listing.sellerId, sellerEconomy);
-        if (databaseEnabled) {
-          await upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy);
-        }
-      } else {
-        pendingEarnings.set(listing.sellerId, (pendingEarnings.get(listing.sellerId) || 0) + totalCost);
+      const sellerEconomy =
+        economies.get(listing.sellerId) ||
+        (await loadEconomy(listing.sellerId)) || { coins: 0, inventory: {} };
+      sellerEconomy.coins += totalCost;
+      economies.set(listing.sellerId, sellerEconomy);
+      if (databaseEnabled) {
+        await upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy);
       }
       respondWithState(`Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
       return;
