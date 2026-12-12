@@ -79,6 +79,8 @@ export interface WorldPlayer {
   homePos?: { x: number; z: number } | null;
   torchLit?: boolean;
   resourceScore?: number;
+  coins?: number;
+  inventory?: Record<string, number>;
 }
 
 export interface FarmPlotState {

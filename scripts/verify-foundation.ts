@@ -239,6 +239,9 @@ function runFoundationChecks() {
         }).then((r) => r.json());
         assert.equal(syncP2.tradeOffers.length, 1);
         assert.ok(syncP2.notices.some((n) => n.includes('mengajak berdagang')));
+        const p1VisibleToP2 = (syncP2.players || []).find((p) => p.personalId === 'VERIFY1');
+        assert.ok(p1VisibleToP2 && p1VisibleToP2.inventory && typeof p1VisibleToP2.coins === 'number');
+        assert.equal(p1VisibleToP2.inventory.kayu, 5);
 
         const tradeAccept = await fetch(base + '/api/world/economy-action', {
           method: 'POST',
@@ -254,6 +257,9 @@ function runFoundationChecks() {
         }).then((r) => r.json());
         assert.equal(tradeAccept.ok, true);
         assert.equal(tradeAccept.economy.inventory.kayu, 2);
+        const p1AfterAccept = (tradeAccept.players || []).find((p) => p.personalId === 'VERIFY1');
+        assert.ok(p1AfterAccept && p1AfterAccept.inventory);
+        assert.equal(p1AfterAccept.inventory.kayu, 3);
 
         // Pastikan pengirim menerima notifikasi diterima saat sync
         const syncP1AfterAccept = await fetch(base + '/api/world/sync', {

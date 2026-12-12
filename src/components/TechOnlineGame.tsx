@@ -50,6 +50,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AudioMixerPanel } from './AudioMixerPanel';
+import { DualTradeDesk } from './DualTradeDesk';
 import {
   ARMORS,
   COIN_EXCHANGE_OFFERS,
@@ -783,6 +784,8 @@ export function TechOnlineGame() {
   const [postItem, setPostItem] = useState('kayu');
   const [postQuantity, setPostQuantity] = useState(1);
   const [postMessage, setPostMessage] = useState('');
+  const [liveTradeModalOpen, setLiveTradeModalOpen] = useState(false);
+  const [tradeDeskMode, setTradeDeskMode] = useState<'trade' | 'parcel'>('trade');
   const [coinCategory, setCoinCategory] = useState<'semua' | CoinExchangeOffer['category']>('semua');
 
   const currentEra = useMemo(
@@ -2127,6 +2130,9 @@ export function TechOnlineGame() {
 
   const pendingBursaCount = social.tradeOffers.length + social.parcels.length;
   const onlineOtherPlayers = social.players.filter((p) => p.personalId !== profile.id);
+  const liveSelectedRemote = selectedRemote
+    ? social.players.find((p) => p.personalId === selectedRemote.personalId) || selectedRemote
+    : null;
 
   const navItems: { id: TabKey; label: string }[] = [
     { id: 'dunia', label: 'Dunia Bumi' },
@@ -2618,6 +2624,25 @@ export function TechOnlineGame() {
                   )}
                   <button
                     type="button"
+                    className="btn-accept"
+                    onClick={() => {
+                      const focusPartnerId =
+                        social.tradeOffers[0]?.fromPersonalId ||
+                        social.outgoingTradeOffers[0]?.toPersonalId ||
+                        '';
+                      if (focusPartnerId) {
+                        setTradeTarget(focusPartnerId);
+                        setPostTarget(focusPartnerId);
+                      }
+                      setTradeDeskMode(social.parcels.length > 0 && social.tradeOffers.length === 0 ? 'parcel' : 'trade');
+                      setLiveTradeModalOpen(true);
+                      social.refreshNow();
+                    }}
+                  >
+                    Meja 2 Layar
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       if (isFullModeActive) void minimizeScreen();
                       setActiveTab('bursa');
@@ -2712,17 +2737,19 @@ export function TechOnlineGame() {
           )}
 
           {/* Selected Remote Player Inspector */}
-          {selectedRemote && !hudHidden && (
+          {liveSelectedRemote && !hudHidden && (
             <div className="inspect-card">
               <div className="inspect-head">
                 <div>
-                  <strong>{selectedRemote.playerName}</strong>
+                  <strong>{liveSelectedRemote.playerName}</strong>
                   <div className="hud-meta-row">
-                    <span>Lv.{selectedRemote.level || 1}</span>
+                    <span>Lv.{liveSelectedRemote.level || 1}</span>
                     <span>·</span>
-                    <span style={{ color: ERA_COLORS[(selectedRemote.era as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
-                      {ERA_LABELS[(selectedRemote.era as keyof typeof ERA_LABELS) || 'kegelapan']}
+                    <span style={{ color: ERA_COLORS[(liveSelectedRemote.era as keyof typeof ERA_COLORS) || 'kegelapan'] }}>
+                      {ERA_LABELS[(liveSelectedRemote.era as keyof typeof ERA_LABELS) || 'kegelapan']}
                     </span>
+                    <span>·</span>
+                    <span>{formatCoins(liveSelectedRemote.coins ?? 0)} Koin</span>
                   </div>
                 </div>
                 <button type="button" onClick={() => setSelectedRemote(null)} aria-label="Tutup">
@@ -2730,25 +2757,27 @@ export function TechOnlineGame() {
                 </button>
               </div>
               <div className="inspect-gear">
-                <span>Senjata: {itemLabel(selectedRemote.equippedWeapon || 'tangan-kosong')}</span>
-                <span>Pakaian: {itemLabel(selectedRemote.equippedArmor || 'kain-lusuh')}</span>
-                <span>Rumah: {selectedRemote.homeTier ? `Tingkat ${selectedRemote.homeTier}` : 'Belum dibangun'}</span>
+                <span>Senjata: {itemLabel(liveSelectedRemote.equippedWeapon || 'tangan-kosong')}</span>
+                <span>Pakaian: {itemLabel(liveSelectedRemote.equippedArmor || 'kain-lusuh')}</span>
+                <span>Rumah: {liveSelectedRemote.homeTier ? `Tingkat ${liveSelectedRemote.homeTier}` : 'Belum dibangun'}</span>
+                <span>
+                  Tas Rekan:{' '}
+                  {Object.entries(liveSelectedRemote.inventory || {})
+                    .filter(([, q]) => q > 0)
+                    .slice(0, 3)
+                    .map(([k, q]) => `${itemLabel(k)} x${q}`)
+                    .join(', ') || 'Kosong'}
+                </span>
               </div>
               <div className="inspect-actions">
                 <button
                   type="button"
                   onClick={() => {
-                    setTradeTarget(selectedRemote.personalId);
-                    setActiveTab('bursa');
-                    setToast(
-                      `Target dagang: ${selectedRemote.playerName} (${selectedRemote.personalId}). Pilih barang lalu kirim tawaran!`,
-                    );
-                    window.setTimeout(() => {
-                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                      });
-                    }, 70);
+                    setTradeTarget(liveSelectedRemote.personalId);
+                    setPostTarget(liveSelectedRemote.personalId);
+                    setTradeDeskMode('trade');
+                    setLiveTradeModalOpen(true);
+                    social.refreshNow();
                   }}
                 >
                   Ajak Berdagang
@@ -2756,17 +2785,11 @@ export function TechOnlineGame() {
                 <button
                   type="button"
                   onClick={() => {
-                    setPostTarget(selectedRemote.personalId);
-                    setActiveTab('bursa');
-                    setToast(
-                      `Penerima paket: ${selectedRemote.playerName} (${selectedRemote.personalId}). Pilih barang lalu kirim paket!`,
-                    );
-                    window.setTimeout(() => {
-                      document.getElementById('bursa-direct-trade')?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'start',
-                      });
-                    }, 70);
+                    setTradeTarget(liveSelectedRemote.personalId);
+                    setPostTarget(liveSelectedRemote.personalId);
+                    setTradeDeskMode('parcel');
+                    setLiveTradeModalOpen(true);
+                    social.refreshNow();
                   }}
                 >
                   Kirim Paket
@@ -3891,278 +3914,54 @@ export function TechOnlineGame() {
               </div>
             </section>
 
-            {/* Direct Trade & Parcel Post */}
-            <section id="bursa-direct-trade" className="panel-box">
+            {/* Direct Trade & Parcel Post — Meja 2 Layar Inventori */}
+            <section id="bursa-direct-trade" className="panel-box span-2">
               <div className="panel-box-head">
-                <h3><Package size={17} /> Transaksi, Dagang Langsung & Pos Paket</h3>
-                <span>Tanpa syarat level · Semua perintis Lv.1+ bisa langsung berdagang</span>
+                <h3><Package size={17} /> Meja Berdagang 2 Layar & Pos Paket</h3>
+                <span>Inventori kedua pemain tampil langsung · Semua perintis Lv.1+ bisa langsung berdagang</span>
               </div>
 
-              {(social.tradeOffers.length > 0 || social.parcels.length > 0 || social.outgoingTradeOffers.length > 0) && (
-                <div className="trade-status-group">
-                  {social.tradeOffers.length > 0 && (
-                    <div className="incoming-list">
-                      <div className="trade-sub-row">
-                        <h4 className="trade-sub-label">Tawaran Dagang Masuk ({social.tradeOffers.length})</h4>
-                        {social.tradeOffers.some((o) => o.price > profile.coins) && (
-                          <button type="button" className="coin-jump-btn" onClick={openCoinHub}>
-                            Koin kurang? Cari Koin di atas
-                          </button>
-                        )}
-                      </div>
-                      {social.tradeOffers.map((offer) => (
-                        <div className="incoming-row highlight" key={offer.id}>
-                          <span>
-                            <strong>{offer.fromName}</strong> menawarkan{' '}
-                            <strong>{offer.quantity}x {itemLabel(offer.item)}</strong> (
-                            {offer.price === 0 ? 'Gratis / 0 koin' : `${formatCoins(offer.price)} koin`})
-                          </span>
-                          <div>
-                            <button
-                              type="button"
-                              className="btn-accept"
-                              onClick={async () => {
-                                const res = await social.acceptTrade(offer.id);
-                                if (!res.ok && res.error) setToast(res.error);
-                              }}
-                            >
-                              Terima
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-decline"
-                              onClick={() => void social.declineTrade(offer.id)}
-                            >
-                              Tolak
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {social.parcels.length > 0 && (
-                    <div className="incoming-list">
-                      <h4 className="trade-sub-label">Paket Barang Masuk ({social.parcels.length})</h4>
-                      {social.parcels.map((parcel) => (
-                        <div className="incoming-row highlight" key={parcel.id}>
-                          <span>
-                            Dari <strong>{parcel.fromName}</strong>: <strong>{parcel.quantity}x {itemLabel(parcel.item)}</strong>
-                            {parcel.message ? ` · "${parcel.message}"` : ''}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn-accept"
-                            onClick={async () => {
-                              const res = await social.claimParcel(parcel.id);
-                              if (!res.ok && res.error) setToast(res.error);
-                            }}
-                          >
-                            Ambil Paket
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {social.outgoingTradeOffers.length > 0 && (
-                    <div className="incoming-list">
-                      <h4 className="trade-sub-label">Menunggu Persetujuan Pemain Lain ({social.outgoingTradeOffers.length})</h4>
-                      {social.outgoingTradeOffers.map((offer) => (
-                        <div className="incoming-row outgoing" key={offer.id}>
-                          <span>
-                            Ke <strong>{offer.toName || offer.toPersonalId}</strong>: {offer.quantity}x {itemLabel(offer.item)} (
-                            {offer.price === 0 ? 'Gratis' : `${formatCoins(offer.price)} koin`}) · <em>Menunggu diterima/ditolak</em>
-                          </span>
-                          <div>
-                            <button
-                              type="button"
-                              className="btn-decline"
-                              onClick={() => void social.cancelTrade(offer.id)}
-                            >
-                              Batalkan
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="sub-form">
-                <h4>Tawarkan Barang Langsung ke Pemain Online</h4>
-                {onlineOtherPlayers.length > 0 && (
-                  <select
-                    aria-label="Pilih pemain online untuk berdagang"
-                    value={onlineOtherPlayers.some((p) => p.personalId === tradeTarget) ? tradeTarget : ''}
-                    onChange={(e) => {
-                      if (e.target.value) setTradeTarget(e.target.value);
-                    }}
-                  >
-                    <option value="">Pilih cepat pemain online ({onlineOtherPlayers.length})...</option>
-                    {onlineOtherPlayers.map((p) => (
-                      <option key={p.personalId} value={p.personalId}>
-                        {p.playerName} · Lv.{p.level || 1} ({p.personalId})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <div className="form-grid-4">
-                  <input
-                    value={tradeTarget}
-                    onChange={(e) => setTradeTarget(e.target.value.toUpperCase())}
-                    placeholder="ID Pemain (misal TO-ADI)"
-                  />
-                  <select value={tradeItem} onChange={(e) => setTradeItem(e.target.value)}>
-                    {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
-                    {inventoryKeys.map((id) => (
-                      <option key={id} value={id}>
-                        {itemLabel(id)} (Stok: {profile.inventory[id]})
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={tradeQuantity}
-                    onChange={(e) => setTradeQuantity(Math.max(1, Number(e.target.value) || 1))}
-                    title="Jumlah barang"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    value={tradePrice}
-                    onChange={(e) => setTradePrice(Math.max(0, Number(e.target.value) || 0))}
-                    title="Harga total (koin)"
-                  />
-                </div>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={async () => {
-                    const targetId = tradeTarget.trim().toUpperCase();
-                    if (!targetId) {
-                      setToast('Masukkan atau pilih ID Pemain tujuan terlebih dahulu.');
-                      return;
-                    }
-                    if (targetId === profile.id) {
-                      setToast('Tidak bisa berdagang dengan akun sendiri.');
-                      return;
-                    }
-                    if (!tradeItem || (profile.inventory[tradeItem] || 0) <= 0) {
-                      setToast('Tas kosong atau barang belum dipilih. Kumpulkan barang terlebih dahulu!');
-                      return;
-                    }
-                    if (tradeQuantity > (profile.inventory[tradeItem] || 0)) {
-                      setToast(`Stok ${itemLabel(tradeItem)} tidak cukup (tersedia ${profile.inventory[tradeItem] || 0}).`);
-                      return;
-                    }
-                    const res = await social.sendTrade(targetId, tradeItem, tradeQuantity, tradePrice);
-                    if (!res.ok && res.error) setToast(res.error);
-                  }}
-                >
-                  Kirim Tawaran Langsung
-                </button>
-              </div>
-
-              <div className="sub-form">
-                <h4>Kirim Paket Barang (Pos Perintis)</h4>
-                {onlineOtherPlayers.length > 0 && (
-                  <select
-                    aria-label="Pilih pemain online penerima paket"
-                    value={onlineOtherPlayers.some((p) => p.personalId === postTarget) ? postTarget : ''}
-                    onChange={(e) => {
-                      if (e.target.value) setPostTarget(e.target.value);
-                    }}
-                  >
-                    <option value="">Pilih cepat penerima online ({onlineOtherPlayers.length})...</option>
-                    {onlineOtherPlayers.map((p) => (
-                      <option key={p.personalId} value={p.personalId}>
-                        {p.playerName} · Lv.{p.level || 1} ({p.personalId})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                <div className="form-grid-4">
-                  <input
-                    value={postTarget}
-                    onChange={(e) => setPostTarget(e.target.value.toUpperCase())}
-                    placeholder="ID Penerima"
-                  />
-                  <select value={postItem} onChange={(e) => setPostItem(e.target.value)}>
-                    {inventoryKeys.length === 0 && <option value="">Tas kosong</option>}
-                    {inventoryKeys.map((id) => (
-                      <option key={id} value={id}>
-                        {itemLabel(id)} (Stok: {profile.inventory[id]})
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="number"
-                    min={1}
-                    max={99}
-                    value={postQuantity}
-                    onChange={(e) => setPostQuantity(Math.max(1, Number(e.target.value) || 1))}
-                    title="Jumlah kirim"
-                  />
-                  <input value={postMessage} onChange={(e) => setPostMessage(e.target.value)} placeholder="Catatan..." />
-                </div>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  onClick={async () => {
-                    const targetId = postTarget.trim().toUpperCase();
-                    if (!targetId) {
-                      setToast('Masukkan atau pilih ID Penerima paket terlebih dahulu.');
-                      return;
-                    }
-                    if (targetId === profile.id) {
-                      setToast('Tidak bisa mengirim paket ke akun sendiri.');
-                      return;
-                    }
-                    if (!postItem || (profile.inventory[postItem] || 0) <= 0) {
-                      setToast('Tas kosong atau barang belum dipilih. Kumpulkan barang terlebih dahulu!');
-                      return;
-                    }
-                    if (postQuantity > (profile.inventory[postItem] || 0)) {
-                      setToast(`Stok ${itemLabel(postItem)} tidak cukup (tersedia ${profile.inventory[postItem] || 0}).`);
-                      return;
-                    }
-                    const res = await social.sendParcel(targetId, postItem, postQuantity, postMessage);
-                    if (!res.ok && res.error) setToast(res.error);
-                  }}
-                >
-                  Kirim Paket
-                </button>
-              </div>
-
-              <div className="sub-form">
-                <h4>Riwayat Transaksi Sesi Ini</h4>
-                {social.transactions.length > 0 ? (
-                  <div className="incoming-list">
-                    {social.transactions.slice(0, 10).map((tx) => (
-                      <div className={`incoming-row tx-row ${tx.status}`} key={tx.id}>
-                        <span>{tx.text}</span>
-                        <small className={`tx-badge ${tx.status}`}>
-                          {tx.status === 'accepted'
-                            ? 'DITERIMA'
-                            : tx.status === 'declined'
-                              ? 'DITOLAK'
-                              : tx.status === 'cancelled'
-                                ? 'DIBATALKAN'
-                                : tx.status === 'parcel'
-                                  ? 'PAKET'
-                                  : 'MENUNGGU'}
-                        </small>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="empty-note">Belum ada transaksi selesai pada sesi ini.</p>
-                )}
-              </div>
+              <DualTradeDesk
+                playerId={profile.id}
+                playerName={profile.name}
+                playerLevel={profile.level}
+                playerCoins={profile.coins}
+                playerInventory={profile.inventory}
+                onlineOtherPlayers={onlineOtherPlayers}
+                tradeOffers={social.tradeOffers}
+                outgoingTradeOffers={social.outgoingTradeOffers}
+                parcels={social.parcels}
+                transactions={social.transactions}
+                mode={tradeDeskMode}
+                onModeChange={setTradeDeskMode}
+                tradeTarget={tradeTarget}
+                onTradeTargetChange={setTradeTarget}
+                tradeItem={tradeItem}
+                onTradeItemChange={setTradeItem}
+                tradeQuantity={tradeQuantity}
+                onTradeQuantityChange={setTradeQuantity}
+                tradePrice={tradePrice}
+                onTradePriceChange={setTradePrice}
+                postTarget={postTarget}
+                onPostTargetChange={setPostTarget}
+                postItem={postItem}
+                onPostItemChange={setPostItem}
+                postQuantity={postQuantity}
+                onPostQuantityChange={setPostQuantity}
+                postMessage={postMessage}
+                onPostMessageChange={setPostMessage}
+                onSendTrade={social.sendTrade}
+                onAcceptTrade={social.acceptTrade}
+                onDeclineTrade={social.declineTrade}
+                onCancelTrade={social.cancelTrade}
+                onSendParcel={social.sendParcel}
+                onClaimParcel={social.claimParcel}
+                onRefresh={social.refreshNow}
+                onOpenCoinHub={openCoinHub}
+                onToast={setToast}
+                itemLabel={itemLabel}
+                formatCoins={formatCoins}
+              />
             </section>
           </div>
         </main>
@@ -4320,6 +4119,81 @@ export function TechOnlineGame() {
             </div>
           </section>
         </main>
+      )}
+
+      {/* Live 2-Screen Trade & Parcel Modal directly inside Dunia Bumi */}
+      {liveTradeModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="live-trade-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setLiveTradeModalOpen(false);
+          }}
+        >
+          <div className="live-trade-modal">
+            <div className="live-trade-modal-head">
+              <div>
+                <span className="kicker">Transaksi Langsung Antar Perintis</span>
+                <h2 id="live-trade-title">Meja Berdagang & Pos Paket (2 Layar Inventori)</h2>
+              </div>
+              <button
+                type="button"
+                className="live-trade-close-btn"
+                onClick={() => setLiveTradeModalOpen(false)}
+                aria-label="Tutup meja transaksi"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <DualTradeDesk
+              compact
+              playerId={profile.id}
+              playerName={profile.name}
+              playerLevel={profile.level}
+              playerCoins={profile.coins}
+              playerInventory={profile.inventory}
+              onlineOtherPlayers={onlineOtherPlayers}
+              tradeOffers={social.tradeOffers}
+              outgoingTradeOffers={social.outgoingTradeOffers}
+              parcels={social.parcels}
+              transactions={social.transactions}
+              mode={tradeDeskMode}
+              onModeChange={setTradeDeskMode}
+              tradeTarget={tradeTarget}
+              onTradeTargetChange={setTradeTarget}
+              tradeItem={tradeItem}
+              onTradeItemChange={setTradeItem}
+              tradeQuantity={tradeQuantity}
+              onTradeQuantityChange={setTradeQuantity}
+              tradePrice={tradePrice}
+              onTradePriceChange={setTradePrice}
+              postTarget={postTarget}
+              onPostTargetChange={setPostTarget}
+              postItem={postItem}
+              onPostItemChange={setPostItem}
+              postQuantity={postQuantity}
+              onPostQuantityChange={setPostQuantity}
+              postMessage={postMessage}
+              onPostMessageChange={setPostMessage}
+              onSendTrade={social.sendTrade}
+              onAcceptTrade={social.acceptTrade}
+              onDeclineTrade={social.declineTrade}
+              onCancelTrade={social.cancelTrade}
+              onSendParcel={social.sendParcel}
+              onClaimParcel={social.claimParcel}
+              onRefresh={social.refreshNow}
+              onOpenCoinHub={() => {
+                setLiveTradeModalOpen(false);
+                openCoinHub();
+              }}
+              onToast={setToast}
+              itemLabel={itemLabel}
+              formatCoins={formatCoins}
+            />
+          </div>
+        </div>
       )}
 
       {/* Real-World Tech Comprehension Quiz Modal */}

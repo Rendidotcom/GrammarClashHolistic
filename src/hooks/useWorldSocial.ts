@@ -147,6 +147,8 @@ export function useWorldSocial(
     visualRef.current = visualProfile;
   }, [visualProfile]);
 
+  const forceSyncRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     if (!playerId || !playerName || !accountSecret || !sessionToken) return;
     let disposed = false;
@@ -297,7 +299,7 @@ export function useWorldSocial(
         if (!disposed && socketRef.current?.readyState !== WebSocket.OPEN) {
           void runHttpSync();
         }
-      }, 1300);
+      }, 1000);
     };
 
     const stopHttpFallback = () => {
@@ -358,6 +360,13 @@ export function useWorldSocial(
           setMessages(rawHist.map((m) => ({ ...m, text: sanitizeDisplayChatText(m.text) })));
           if (Array.isArray(message.marketListings)) {
             setMarketListings(message.marketListings as MarketListing[]);
+          }
+          if (message.worldMetrics) {
+            setWorldMetrics(message.worldMetrics as WorldMetrics);
+          }
+        } else if (message.type === 'lobby:positions') {
+          if (Array.isArray(message.players)) {
+            setPlayers(message.players as WorldPlayer[]);
           }
           if (message.worldMetrics) {
             setWorldMetrics(message.worldMetrics as WorldMetrics);
@@ -479,7 +488,7 @@ export function useWorldSocial(
         }
         if (!disposed) {
           startHttpFallback();
-          reconnectTimer = window.setTimeout(connect, 5000);
+          reconnectTimer = window.setTimeout(connect, 2000);
         }
       });
       socket.addEventListener('error', () => {
@@ -488,10 +497,34 @@ export function useWorldSocial(
       });
     };
 
+    const syncImmediately = () => {
+      if (disposed || conflictRef.current) return;
+      if (socketRef.current?.readyState === WebSocket.OPEN) {
+        socketRef.current.send(JSON.stringify({ type: 'ping' }));
+        socketRef.current.send(JSON.stringify({
+          type: 'economy:sync',
+          inventory: economyRef.current.inventory,
+        }));
+      } else {
+        void runHttpSync();
+      }
+    };
+    forceSyncRef.current = syncImmediately;
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      syncImmediately();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
     connect();
 
     return () => {
       disposed = true;
+      forceSyncRef.current = null;
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('pagehide', releaseOnPageHide);
       window.removeEventListener('beforeunload', releaseOnPageHide);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
@@ -623,10 +656,11 @@ export function useWorldSocial(
         };
       }
       if (socketRef.current?.readyState === WebSocket.OPEN) {
-        if (syncInventoryBefore) {
-          send({ type: 'economy:sync', inventory: economyRef.current.inventory });
-        }
-        send({ type: action, ...payload });
+        send({
+          type: action,
+          ...payload,
+          ...(syncInventoryBefore ? { inventory: economyRef.current.inventory } : {}),
+        });
         return { ok: true };
       }
       try {
@@ -647,6 +681,7 @@ export function useWorldSocial(
           ok?: boolean;
           error?: string;
           notice?: string;
+          players?: WorldPlayer[];
           economy?: EconomyUpdate;
           claimedMilestones?: string[];
           marketListings?: MarketListing[];
@@ -654,6 +689,7 @@ export function useWorldSocial(
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
         };
+        if (Array.isArray(data.players)) setPlayers(data.players);
         if (data.economy) setEconomyUpdate(data.economy);
         if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
@@ -761,6 +797,10 @@ export function useWorldSocial(
     [sendEconomyAction],
   );
 
+  const refreshNow = useCallback(() => {
+    forceSyncRef.current?.();
+  }, []);
+
   return {
     connected,
     connectionMode,
@@ -791,5 +831,6 @@ export function useWorldSocial(
     exchangeCoins,
     claimMilestone,
     spendTechCoins,
+    refreshNow,
   };
 }

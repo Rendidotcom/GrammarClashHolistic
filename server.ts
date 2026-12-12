@@ -277,9 +277,9 @@ const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
 const WORLD_ZONE = 'bumi-nusantara';
 const WORLD_CAPACITY = 200;
-const HTTP_ACTIVE_TTL_MS = 5000;
-const WS_STALE_TTL_MS = 14000;
-const AUTH_GRACE_TTL_MS = 3500;
+const HTTP_ACTIVE_TTL_MS = 45000;
+const WS_STALE_TTL_MS = 65000;
+const AUTH_GRACE_TTL_MS = 6000;
 let peakWorldPopulation = 1;
 let quickMatchWaiterId: string | null = null;
 
@@ -652,27 +652,88 @@ function sendEconomyNotice(player: OnlinePlayer, text: string): void {
   }
 }
 
+function findPlayerByPersonalId(personalId: string): OnlinePlayer | undefined {
+  let fallback: OnlinePlayer | undefined;
+  for (const p of players.values()) {
+    if (p.personalId !== personalId) continue;
+    if (p.ws && p.ws.readyState === WebSocket.OPEN) return p;
+    fallback = p;
+  }
+  return fallback;
+}
+
+function applyInventorySync(personalId: string, rawInventory: unknown): boolean {
+  if (!rawInventory || typeof rawInventory !== 'object' || Array.isArray(rawInventory)) return false;
+  const currentEconomy = economies.get(personalId);
+  if (!currentEconomy) return false;
+  const incomingInv = sanitizeInventory(rawInventory);
+  const now = Date.now();
+  let rate = syncRateWindow.get(personalId);
+  if (!rate || now - rate.windowStart > 10000) {
+    rate = { windowStart: now, gained: 0 };
+  }
+
+  let changed = false;
+  const nextInventory: Record<string, number> = {};
+  for (const itemId of VALID_ITEM_IDS) {
+    const prevQty = currentEconomy.inventory[itemId] || 0;
+    const nextQty = incomingInv[itemId] || 0;
+    if (nextQty <= 0) {
+      if (prevQty > 0) changed = true;
+      continue;
+    }
+    if (nextQty > prevQty) {
+      const delta = Math.min(24, nextQty - prevQty);
+      if (rate.gained + delta <= 120) {
+        nextInventory[itemId] = prevQty + delta;
+        rate.gained += delta;
+        changed = true;
+      } else {
+        nextInventory[itemId] = prevQty;
+      }
+    } else {
+      if (nextQty !== prevQty) changed = true;
+      nextInventory[itemId] = nextQty;
+    }
+  }
+  syncRateWindow.set(personalId, rate);
+  currentEconomy.inventory = nextInventory;
+  return changed;
+}
+
 function serializePlayers() {
-  return Array.from(players.values()).map((p) => ({
-    socketId: p.socketId,
-    personalId: p.personalId,
-    playerName: p.playerName,
-    x: p.x,
-    y: p.y,
-    status: p.status,
-    wins: p.wins,
-    matches: p.matches,
-    era: p.era,
-    level: p.level,
-    equippedWeapon: p.equippedWeapon,
-    equippedArmor: p.equippedArmor,
-    equippedTool: p.equippedTool,
-    activeVehicle: p.activeVehicle,
-    homeTier: p.homeTier,
-    homePos: p.homePos,
-    torchLit: p.torchLit,
-    resourceScore: p.resourceScore,
-  }));
+  const byPersonalId = new Map<string, OnlinePlayer>();
+  for (const p of players.values()) {
+    const existing = byPersonalId.get(p.personalId);
+    if (!existing || (p.ws && p.ws.readyState === WebSocket.OPEN && (!existing.ws || existing.ws.readyState !== WebSocket.OPEN))) {
+      byPersonalId.set(p.personalId, p);
+    }
+  }
+  return Array.from(byPersonalId.values()).map((p) => {
+    const eco = economies.get(p.personalId);
+    return {
+      socketId: p.socketId,
+      personalId: p.personalId,
+      playerName: p.playerName,
+      x: p.x,
+      y: p.y,
+      status: p.status,
+      wins: p.wins,
+      matches: p.matches,
+      era: p.era,
+      level: p.level,
+      equippedWeapon: p.equippedWeapon,
+      equippedArmor: p.equippedArmor,
+      equippedTool: p.equippedTool,
+      activeVehicle: p.activeVehicle,
+      homeTier: p.homeTier,
+      homePos: p.homePos,
+      torchLit: p.torchLit,
+      resourceScore: p.resourceScore,
+      coins: eco?.coins ?? 0,
+      inventory: eco?.inventory ?? {},
+    };
+  });
 }
 
 function serializeMarket() {
@@ -694,6 +755,17 @@ function broadcastLobbyState(): void {
     marketListings: serializeMarket(),
     worldMetrics,
     quickMatchWaiting: Boolean(quickMatchWaiterId && players.has(quickMatchWaiterId)),
+  };
+  for (const p of players.values()) {
+    sendWs(p.ws, payload);
+  }
+}
+
+function broadcastLobbyPositions(): void {
+  const payload = {
+    type: 'lobby:positions',
+    players: serializePlayers(),
+    worldMetrics: getCurrentWorldMetrics(),
   };
   for (const p of players.values()) {
     sendWs(p.ws, payload);
@@ -1551,7 +1623,10 @@ async function startServer() {
     economies.set(personalId, economy);
 
     if (!existingWs) {
-      broadcastLobbyState();
+      broadcastLobbyPositions();
+    } else if (economy) {
+      // Keep WS player snapshot alive and broadcast updated inventory if sync carried changes
+      existingWs.lastSeen = now;
     }
 
     const myPendingOffers = Array.from(tradeOffers.values()).filter(
@@ -1725,6 +1800,7 @@ async function startServer() {
           error: statusCode >= 400 ? notice : undefined,
           notice,
           economy,
+          players: serializePlayers(),
           marketListings: serializeMarket(),
           tradeOffers: myOffers,
           outgoingTradeOffers: myOutgoing,
@@ -1738,11 +1814,14 @@ async function startServer() {
         const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
         const quantity = Math.floor(Number(body.quantity));
         const price = Math.floor(Number(body.price));
-        const target = Array.from(players.values()).find((p) => p.personalId === targetPersonalId);
-        if (!targetPersonalId || targetPersonalId === personalId || !target) {
-          respondWithState('Pemain tujuan tidak sedang online di dunia.', 400);
+        const targetOnline = findPlayerByPersonalId(targetPersonalId);
+        const targetKnownAcc = targetOnline ? null : await getRegisteredAccount(targetPersonalId);
+        const targetKnownEco = targetOnline || targetKnownAcc ? null : economies.get(targetPersonalId);
+        if (!targetPersonalId || targetPersonalId === personalId || (!targetOnline && !targetKnownAcc && !targetKnownEco)) {
+          respondWithState('ID Pemain tujuan belum ditemukan atau belum masuk dunia.', 400);
           return;
         }
+        const resolvedTargetName = targetOnline?.playerName || targetKnownAcc?.playerName || targetPersonalId;
         if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
           respondWithState('Penawaran perdagangan tidak valid.', 400);
           return;
@@ -1757,16 +1836,21 @@ async function startServer() {
           fromPersonalId: personalId,
           fromName: actor?.playerName || playerName || personalId,
           toPersonalId: targetPersonalId,
-          toName: target.playerName,
+          toName: resolvedTargetName,
           item,
           quantity,
           price,
           createdAt: new Date().toISOString(),
         };
         tradeOffers.set(offer.id, offer);
-        sendWs(target.ws, { type: 'trade:offer', offer });
-        sendEconomyNotice(target, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
-        respondWithState(`Tawaran dagang dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
+        if (targetOnline?.ws && targetOnline.ws.readyState === WebSocket.OPEN) {
+          sendWs(targetOnline.ws, { type: 'trade:offer', offer });
+          sendEconomyNotice(targetOnline, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        } else {
+          pushHttpNotice(targetPersonalId, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        }
+        broadcastLobbyPositions();
+        respondWithState(`Tawaran dagang dikirim ke ${resolvedTargetName}. Menunggu diterima/ditolak.`);
         return;
       }
 
@@ -1816,6 +1900,7 @@ async function startServer() {
         } else {
           pushHttpNotice(offer.fromPersonalId, sellerNotice);
         }
+        broadcastLobbyPositions();
         respondWithState(`Perdagangan berhasil: +${offer.quantity} ${offer.item} diterima!`);
         return;
       }
@@ -1825,7 +1910,7 @@ async function startServer() {
         const offer = tradeOffers.get(offerId);
         if (offer && offer.toPersonalId === personalId) {
           tradeOffers.delete(offerId);
-          const seller = Array.from(players.values()).find((p) => p.personalId === offer.fromPersonalId);
+          const seller = findPlayerByPersonalId(offer.fromPersonalId);
           const sellerNotice = `${playerName || personalId} menolak tawaran ${offer.quantity}x ${offer.item}.`;
           if (seller) {
             sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: sellerNotice });
@@ -1843,7 +1928,7 @@ async function startServer() {
         const offer = tradeOffers.get(offerId);
         if (offer && offer.fromPersonalId === personalId) {
           tradeOffers.delete(offerId);
-          const target = Array.from(players.values()).find((p) => p.personalId === offer.toPersonalId);
+          const target = findPlayerByPersonalId(offer.toPersonalId);
           const targetNotice = `${offer.fromName} membatalkan tawaran perdagangan.`;
           if (target) {
             sendWs(target.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: targetNotice });
@@ -1890,14 +1975,15 @@ async function startServer() {
           await createParcel(targetPersonalId, parcel);
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
-        const target = Array.from(players.values()).find((p) => p.personalId === targetPersonalId);
+        const target = findPlayerByPersonalId(targetPersonalId);
         const parcelNotice = `Paket masuk dari ${parcel.fromName}: ${quantity}x ${item}.`;
-        if (target) {
+        if (target?.ws && target.ws.readyState === WebSocket.OPEN) {
           sendWs(target.ws, { type: 'post:mail', parcel });
           sendEconomyNotice(target, parcelNotice);
         } else {
           pushHttpNotice(targetPersonalId, parcelNotice);
         }
+        broadcastLobbyPositions();
         respondWithState(`Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
         return;
       }
@@ -1922,6 +2008,7 @@ async function startServer() {
         if (databaseEnabled) {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
+        broadcastLobbyPositions();
         respondWithState(`Paket diterima: +${parcel.quantity} ${parcel.item}.`);
         return;
       }
@@ -2062,6 +2149,7 @@ async function startServer() {
         if (databaseEnabled) {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
+        broadcastLobbyPositions();
         respondWithState(`+${offer.coins} Koin Nusantara dari ${offer.label}!`);
         return;
       }
@@ -2096,6 +2184,7 @@ async function startServer() {
         if (databaseEnabled) {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
+        broadcastLobbyPositions();
         respondWithState(`+${spec.coins} Koin dari ${spec.title}!`);
         return;
       }
@@ -2400,7 +2489,7 @@ async function startServer() {
         const worldSize = getCurrentWorldMetrics().worldSize;
         currentPlayer.x = Number(wrapCoord(x, worldSize).toFixed(2));
         currentPlayer.y = Number(wrapCoord(y, worldSize).toFixed(2));
-        broadcastLobbyState();
+        broadcastLobbyPositions();
         return;
       }
 
@@ -2455,7 +2544,7 @@ async function startServer() {
             }
           }
         }
-        broadcastLobbyState();
+        broadcastLobbyPositions();
         return;
       }
 
@@ -2463,32 +2552,10 @@ async function startServer() {
         // Coins are strictly server-authoritative and cannot be modified via economy:sync.
         const currentEconomy = economies.get(currentPlayer.personalId);
         if (!currentEconomy) return;
-        const incomingInv = sanitizeInventory(msg.inventory);
-        const now = Date.now();
-        let rate = syncRateWindow.get(currentPlayer.personalId);
-        if (!rate || now - rate.windowStart > 10000) {
-          rate = { windowStart: now, gained: 0 };
+        const changed = applyInventorySync(currentPlayer.personalId, msg.inventory);
+        if (changed) {
+          broadcastLobbyPositions();
         }
-
-        const nextInventory: Record<string, number> = {};
-        for (const itemId of VALID_ITEM_IDS) {
-          const prevQty = currentEconomy.inventory[itemId] || 0;
-          const nextQty = incomingInv[itemId] || 0;
-          if (nextQty <= 0) continue;
-          if (nextQty > prevQty) {
-            const delta = Math.min(24, nextQty - prevQty);
-            if (rate.gained + delta <= 120) {
-              nextInventory[itemId] = prevQty + delta;
-              rate.gained += delta;
-            } else {
-              nextInventory[itemId] = prevQty;
-            }
-          } else {
-            nextInventory[itemId] = nextQty;
-          }
-        }
-        syncRateWindow.set(currentPlayer.personalId, rate);
-        currentEconomy.inventory = nextInventory;
         if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         }
@@ -2515,6 +2582,9 @@ async function startServer() {
       }
 
       if (type === 'economy:exchange_coins') {
+        if (msg.inventory) {
+          applyInventorySync(currentPlayer.personalId, msg.inventory);
+        }
         const offerId = String(msg.offerId || '').trim();
         const offer = COIN_EXCHANGE_MAP[offerId];
         const currentEconomy = economies.get(currentPlayer.personalId);
@@ -2534,6 +2604,7 @@ async function startServer() {
         }
         currentEconomy.coins += offer.coins;
         sendEconomyState(currentPlayer);
+        broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `+${offer.coins} Koin Nusantara dari ${offer.label}!`);
         if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
@@ -2570,6 +2641,7 @@ async function startServer() {
         await markMilestoneClaimed(currentPlayer.personalId, milestoneId);
         currentEconomy.coins += spec.coins;
         sendEconomyState(currentPlayer);
+        broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `+${spec.coins} Koin dari ${spec.title}!`);
         if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
@@ -2744,16 +2816,22 @@ async function startServer() {
       }
 
       if (type === 'trade:create') {
+        if (msg.inventory) {
+          applyInventorySync(currentPlayer.personalId, msg.inventory);
+        }
         const targetPersonalId = normalizePersonalId(msg.targetPersonalId);
         const item = String(msg.item || '').trim().toLowerCase().slice(0, 32);
         const quantity = Math.floor(Number(msg.quantity));
         const price = Math.floor(Number(msg.price));
-        const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
+        const target = findPlayerByPersonalId(targetPersonalId);
+        const targetKnownAcc = target ? null : await getRegisteredAccount(targetPersonalId);
+        const targetKnownEco = target || targetKnownAcc ? null : economies.get(targetPersonalId);
         const senderEconomy = economies.get(currentPlayer.personalId);
-        if (!target || targetPersonalId === currentPlayer.personalId || !senderEconomy) {
-          sendEconomyNotice(currentPlayer, 'Pemain tujuan tidak sedang online di dunia.');
+        if ((!target && !targetKnownAcc && !targetKnownEco) || targetPersonalId === currentPlayer.personalId || !senderEconomy) {
+          sendEconomyNotice(currentPlayer, 'ID Pemain tujuan belum ditemukan atau belum masuk dunia.');
           return;
         }
+        const resolvedTargetName = target?.playerName || targetKnownAcc?.playerName || targetPersonalId;
         if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
           sendEconomyNotice(currentPlayer, 'Penawaran perdagangan tidak valid.');
           return;
@@ -2768,17 +2846,22 @@ async function startServer() {
           fromPersonalId: currentPlayer.personalId,
           fromName: currentPlayer.playerName,
           toPersonalId: targetPersonalId,
-          toName: target.playerName,
+          toName: resolvedTargetName,
           item,
           quantity,
           price,
           createdAt: new Date().toISOString(),
         };
         tradeOffers.set(offer.id, offer);
-        sendWs(target.ws, { type: 'trade:offer', offer });
+        if (target?.ws && target.ws.readyState === WebSocket.OPEN) {
+          sendWs(target.ws, { type: 'trade:offer', offer });
+          sendEconomyNotice(target, `${currentPlayer.playerName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        } else {
+          pushHttpNotice(targetPersonalId, `${currentPlayer.playerName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
+        }
         sendWs(currentPlayer.ws, { type: 'trade:outgoing', offer });
-        sendEconomyNotice(target, `${currentPlayer.playerName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
-        sendEconomyNotice(currentPlayer, `Tawaran dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
+        broadcastLobbyPositions();
+        sendEconomyNotice(currentPlayer, `Tawaran dikirim ke ${resolvedTargetName}. Menunggu diterima/ditolak.`);
         return;
       }
 
@@ -2789,7 +2872,7 @@ async function startServer() {
           sendEconomyNotice(currentPlayer, 'Penawaran perdagangan tidak ditemukan.');
           return;
         }
-        const seller = Array.from(players.values()).find((player) => player.personalId === offer.fromPersonalId);
+        const seller = findPlayerByPersonalId(offer.fromPersonalId);
         const sellerEconomy = economies.get(offer.fromPersonalId) || (await loadEconomy(offer.fromPersonalId));
         const buyerEconomy = economies.get(currentPlayer.personalId);
         if (!sellerEconomy || !buyerEconomy) {
@@ -2835,6 +2918,7 @@ async function startServer() {
         sendEconomyState(currentPlayer);
         sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'accepted', summary: buyerSummary });
         sendEconomyNotice(currentPlayer, buyerSummary);
+        broadcastLobbyPositions();
         return;
       }
 
@@ -2847,7 +2931,7 @@ async function startServer() {
           const sellerSummary = `${currentPlayer.playerName} menolak tawaran ${offer.quantity}x ${offer.item}.`;
           sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: buyerSummary });
           sendEconomyNotice(currentPlayer, buyerSummary);
-          const seller = Array.from(players.values()).find((player) => player.personalId === offer.fromPersonalId);
+          const seller = findPlayerByPersonalId(offer.fromPersonalId);
           if (seller) {
             sendWs(seller.ws, { type: 'trade:resolved', offerId, status: 'declined', summary: sellerSummary });
             sendEconomyNotice(seller, sellerSummary);
@@ -2867,7 +2951,7 @@ async function startServer() {
           const targetSummary = `${currentPlayer.playerName} membatalkan tawaran perdagangan.`;
           sendWs(currentPlayer.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: senderSummary });
           sendEconomyNotice(currentPlayer, senderSummary);
-          const target = Array.from(players.values()).find((player) => player.personalId === offer.toPersonalId);
+          const target = findPlayerByPersonalId(offer.toPersonalId);
           if (target) {
             sendWs(target.ws, { type: 'trade:resolved', offerId, status: 'cancelled', summary: targetSummary });
             sendEconomyNotice(target, targetSummary);
@@ -2879,6 +2963,9 @@ async function startServer() {
       }
 
       if (type === 'post:send') {
+        if (msg.inventory) {
+          applyInventorySync(currentPlayer.personalId, msg.inventory);
+        }
         const targetPersonalId = normalizePersonalId(msg.targetPersonalId);
         const item = String(msg.item || '').trim().toLowerCase().slice(0, 32);
         const quantity = Math.floor(Number(msg.quantity));
@@ -2915,15 +3002,16 @@ async function startServer() {
           await createParcel(targetPersonalId, parcel);
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, senderEconomy);
         }
-        const target = Array.from(players.values()).find((player) => player.personalId === targetPersonalId);
+        const target = findPlayerByPersonalId(targetPersonalId);
         const parcelNotice = `Paket masuk dari ${currentPlayer.playerName}: ${quantity}x ${item}.`;
-        if (target) {
+        if (target?.ws && target.ws.readyState === WebSocket.OPEN) {
           sendWs(target.ws, { type: 'post:mail', parcel });
           sendEconomyNotice(target, parcelNotice);
         } else {
           pushHttpNotice(targetPersonalId, parcelNotice);
         }
         sendEconomyState(currentPlayer);
+        broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
         return;
       }
@@ -2956,6 +3044,7 @@ async function startServer() {
         sendEconomyState(currentPlayer);
         sendWs(currentPlayer.ws, { type: 'post:resolved', parcelId, summary: claimSummary });
         sendEconomyNotice(currentPlayer, claimSummary);
+        broadcastLobbyPositions();
         return;
       }
 
@@ -3158,7 +3247,8 @@ async function startServer() {
       });
     });
 
-    ws.on('close', () => {
+    ws.on('close', (code, reasonBuf) => {
+      const reason = String(reasonBuf || '');
       if (quickMatchWaiterId === socketId) {
         quickMatchWaiterId = null;
       }
@@ -3171,12 +3261,31 @@ async function startServer() {
         }
       }
       players.delete(socketId);
+      const isIntentionalReplacementOrLogout =
+        code === 4001 ||
+        code === 1008 ||
+        reason === 'Logged out' ||
+        reason === 'Page unload' ||
+        reason === 'Replaced by own reconnect' ||
+        reason === 'Replaced by account re-login';
       if (currentPlayer) {
         const hasAnotherConnection = Array.from(players.values()).some(
           (p) => p.personalId === currentPlayer?.personalId,
         );
         if (!hasAnotherConnection) {
-          activeSessions.delete(currentPlayer.personalId);
+          if (!isIntentionalReplacementOrLogout && activeSessions.has(currentPlayer.personalId)) {
+            // Preserve player smoothly as HTTP-grace presence during transient WS drops / tab switches
+            const httpKey = `http_${currentPlayer.personalId}`;
+            players.set(httpKey, {
+              ...currentPlayer,
+              socketId: httpKey,
+              roomId: null,
+              lastSeen: Date.now(),
+              ws: undefined,
+            });
+          } else {
+            activeSessions.delete(currentPlayer.personalId);
+          }
         }
       }
       broadcastLobbyState();

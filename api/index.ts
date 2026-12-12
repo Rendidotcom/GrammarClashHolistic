@@ -556,7 +556,18 @@ let claimedAdminCredential: { salt: string; hash: string } | null = null;
 let customQuestions: QuestionItem[] = [];
 let dbInitPromise: Promise<void> | null = null;
 
-const ACTIVE_TTL_MS = 12000;
+const ACTIVE_TTL_MS = 45000;
+
+function serializePlayersWithEconomy() {
+  return Array.from(players.values()).map((p) => {
+    const eco = economies.get(p.personalId);
+    return {
+      ...p,
+      coins: eco?.coins ?? 0,
+      inventory: eco?.inventory ?? {},
+    };
+  });
+}
 
 async function ensureReady(): Promise<void> {
   if (!dbInitPromise) {
@@ -1562,7 +1573,7 @@ app.post('/api/world/sync', async (req, res) => {
 
     res.json({
       ok: true,
-      players: Array.from(players.values()),
+      players: serializePlayersWithEconomy(),
       chatHistory: chatHistory.slice(-40),
       marketListings: sortedMarket,
       tradeOffers: myOffers,
@@ -1707,6 +1718,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         error: statusCode >= 400 ? notice : undefined,
         notice,
         economy,
+        players: serializePlayersWithEconomy(),
         marketListings: sortedMarket,
         tradeOffers: myOffers,
         outgoingTradeOffers: myOutgoing,
@@ -1722,10 +1734,13 @@ app.post('/api/world/economy-action', async (req, res) => {
       const price = Math.floor(Number(body.price));
       sweepStalePlayers();
       const target = players.get(targetPersonalId);
-      if (!targetPersonalId || targetPersonalId === personalId || !target) {
-        respondWithState('Pemain tujuan tidak sedang online di dunia.', 400);
+      const targetKnownAcc = target ? null : await getAccount(targetPersonalId);
+      const targetKnownEco = target || targetKnownAcc ? null : economies.get(targetPersonalId);
+      if (!targetPersonalId || targetPersonalId === personalId || (!target && !targetKnownAcc && !targetKnownEco)) {
+        respondWithState('ID Pemain tujuan belum ditemukan atau belum masuk dunia.', 400);
         return;
       }
+      const resolvedTargetName = target?.playerName || targetKnownAcc?.playerName || targetPersonalId;
       if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
         respondWithState('Penawaran perdagangan tidak valid.', 400);
         return;
@@ -1740,7 +1755,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         fromPersonalId: personalId,
         fromName: actor?.playerName || playerName || personalId,
         toPersonalId: targetPersonalId,
-        toName: target.playerName,
+        toName: resolvedTargetName,
         item,
         quantity,
         price,
@@ -1748,7 +1763,7 @@ app.post('/api/world/economy-action', async (req, res) => {
       };
       tradeOffers.set(offer.id, offer);
       pushNotice(targetPersonalId, `${offer.fromName} mengajak berdagang: ${quantity}x ${item} (${price} koin).`);
-      respondWithState(`Tawaran dagang dikirim ke ${target.playerName}. Menunggu diterima/ditolak.`);
+      respondWithState(`Tawaran dagang dikirim ke ${resolvedTargetName}. Menunggu diterima/ditolak.`);
       return;
     }
 
