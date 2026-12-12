@@ -106,6 +106,7 @@ import {
 
 const STORAGE_KEY = 'techonline_earth_profiles_v2';
 const ACTIVE_KEY = 'techonline_earth_active_v2';
+const ACTIVE_TOKEN_KEY = 'techonline_earth_token_v2';
 
 type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'alam' | 'bursa' | 'rumah';
 type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian';
@@ -180,6 +181,30 @@ function safeSetStorage(key: string, value: string): void {
 function safeRemoveStorage(key: string): void {
   try {
     window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+function safeGetSessionStorage(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetSessionStorage(key: string, value: string): void {
+  try {
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota or iframe privacy restrictions
+  }
+}
+
+function safeRemoveSessionStorage(key: string): void {
+  try {
+    window.sessionStorage.removeItem(key);
   } catch {
     // Ignore storage restriction
   }
@@ -276,6 +301,11 @@ interface IdCheckStatus {
   playerName?: string | null;
 }
 
+interface EnterAccountResult {
+  error: string | null;
+  canTakeover?: boolean;
+}
+
 function LoginScreen({
   savedProfiles,
   initialError,
@@ -292,7 +322,9 @@ function LoginScreen({
     name: string;
     pin: string;
     existingProfile?: PlayerProfile;
-  }) => Promise<string | null>;
+    forceTakeover?: boolean;
+    previousSessionToken?: string;
+  }) => Promise<EnterAccountResult>;
   onRemoveSaved: (id: string) => void;
 }) {
   const [accountId, setAccountId] = useState('');
@@ -300,6 +332,12 @@ function LoginScreen({
   const [pin, setPin] = useState('');
   const [mode, setMode] = useState<'create' | 'login'>(savedProfiles.length > 0 ? 'login' : 'create');
   const [error, setError] = useState(initialError);
+  const [takeoverTarget, setTakeoverTarget] = useState<{
+    id: string;
+    name: string;
+    pin: string;
+    existingProfile?: PlayerProfile;
+  } | null>(null);
   const [onlineRoster, setOnlineRoster] = useState<OnlineRosterEntry[]>([]);
   const [idCheck, setIdCheck] = useState<IdCheckStatus | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -383,27 +421,67 @@ function LoginScreen({
       return;
     }
     setError('');
-    const err = await onEnter({
+    setTakeoverTarget(null);
+    const result = await onEnter({
       mode,
       id,
       name,
       pin: cleanPin,
       existingProfile: mode === 'login' ? savedMatch || undefined : undefined,
     });
-    if (err) setError(err);
+    if (result.error) {
+      setError(result.error);
+      if (result.canTakeover) {
+        setTakeoverTarget({
+          id,
+          name,
+          pin: cleanPin,
+          existingProfile: mode === 'login' ? savedMatch || undefined : undefined,
+        });
+      }
+    }
   };
 
   const quickResume = async (saved: PlayerProfile) => {
     if (isSubmitting) return;
     setError('');
-    const err = await onEnter({
-      mode: 'resume',
+    setTakeoverTarget(null);
+    const result = await onEnter({
+      mode: 'login',
       id: saved.id,
       name: saved.name,
       pin: '',
       existingProfile: saved,
     });
-    if (err) setError(err);
+    if (result.error) {
+      setError(result.error);
+      if (result.canTakeover) {
+        setTakeoverTarget({
+          id: saved.id,
+          name: saved.name,
+          pin: '',
+          existingProfile: saved,
+        });
+      }
+    }
+  };
+
+  const confirmTakeover = async () => {
+    if (!takeoverTarget || isSubmitting) return;
+    setError('');
+    const result = await onEnter({
+      mode: 'login',
+      id: takeoverTarget.id,
+      name: takeoverTarget.name,
+      pin: takeoverTarget.pin,
+      existingProfile: takeoverTarget.existingProfile,
+      forceTakeover: true,
+    });
+    if (result.error) {
+      setError(result.error);
+    } else {
+      setTakeoverTarget(null);
+    }
   };
 
   return (
@@ -672,6 +750,16 @@ function LoginScreen({
             {error && (
               <div className="mt-3 flex flex-col gap-2">
                 <p className="form-error m-0">{error}</p>
+                {takeoverTarget && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void confirmTakeover()}
+                    className="self-start rounded border border-amber-300/45 bg-amber-300/15 px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-300/25 disabled:opacity-40"
+                  >
+                    Ambil Alih Sesi {takeoverTarget.id} ke Perangkat Ini
+                  </button>
+                )}
                 {mode === 'create' &&
                   normalizedId.length >= 3 &&
                   (savedMatch || currentIdCheck?.registered || error.includes('sudah terdaftar') || error.includes('riwayat')) && (
@@ -681,15 +769,26 @@ function LoginScreen({
                       onClick={() => {
                         setMode('login');
                         setError('');
+                        setTakeoverTarget(null);
                         void (async () => {
-                          const err = await onEnter({
+                          const res = await onEnter({
                             mode: 'login',
                             id: normalizedId,
                             name: playerName.trim(),
                             pin: pin.trim(),
                             existingProfile: savedMatch || undefined,
                           });
-                          if (err) setError(err);
+                          if (res.error) {
+                            setError(res.error);
+                            if (res.canTakeover) {
+                              setTakeoverTarget({
+                                id: normalizedId,
+                                name: playerName.trim(),
+                                pin: pin.trim(),
+                                existingProfile: savedMatch || undefined,
+                              });
+                            }
+                          }
                         })();
                       }}
                       className="self-start rounded border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-400/25 disabled:opacity-40"
@@ -900,19 +999,34 @@ export function TechOnlineGame() {
   );
 
   useEffect(() => {
-    const rawActiveId = safeGetStorage(ACTIVE_KEY);
+    // Bersihkan sisa ACTIVE_KEY di localStorage lama agar tab berbeda tidak saling membajak sesi
+    safeRemoveStorage(ACTIVE_KEY);
+    const rawActiveId = safeGetSessionStorage(ACTIVE_KEY);
     if (!rawActiveId) return;
     const activeId = normalizePersonalId(rawActiveId);
     const saved = profiles[activeId] || profiles[rawActiveId];
-    if (!saved) return;
+    if (!saved) {
+      safeRemoveSessionStorage(ACTIVE_KEY);
+      safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
+      return;
+    }
+    const prevToken = safeGetSessionStorage(ACTIVE_TOKEN_KEY) || '';
     void enterAccount({
       mode: 'resume',
       id: saved.id,
       name: saved.name,
       pin: '',
       existingProfile: saved,
+      previousSessionToken: prevToken,
     });
   }, []);
+
+  useEffect(() => {
+    if (social.connectionMode === 'conflict') {
+      safeRemoveSessionStorage(ACTIVE_KEY);
+      safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
+    }
+  }, [social.connectionMode]);
 
   useEffect(() => {
     if (!profile) return;
@@ -995,19 +1109,23 @@ export function TechOnlineGame() {
     name,
     pin,
     existingProfile,
+    forceTakeover,
+    previousSessionToken,
   }: {
     mode: 'create' | 'login' | 'resume';
     id: string;
     name: string;
     pin: string;
     existingProfile?: PlayerProfile;
-  }): Promise<string | null> => {
+    forceTakeover?: boolean;
+    previousSessionToken?: string;
+  }): Promise<EnterAccountResult> => {
     const cleanId = normalizePersonalId(id);
     const localSaved = existingProfile || profiles[cleanId];
     if (mode === 'create' && localSaved) {
       const msg = 'ID akun sudah ada di riwayat perangkat ini. Pindah ke Masuk Akun atau klik Lanjutkan Akun Ini.';
       setLoginError(msg);
-      return msg;
+      return { error: msg };
     }
 
     const baseProfile = localSaved || createProfile(cleanId, name || cleanId);
@@ -1026,6 +1144,8 @@ export function TechOnlineGame() {
           playerName: baseProfile.name,
           accountSecret: baseProfile.accountSecret,
           pin,
+          forceTakeover: Boolean(forceTakeover),
+          previousSessionToken: previousSessionToken || undefined,
           profileSnapshot: localSaved
             ? {
                 era: getPlayerEra(localSaved.unlockedTechs),
@@ -1052,6 +1172,7 @@ export function TechOnlineGame() {
       let data: {
         ok?: boolean;
         error?: string;
+        canTakeover?: boolean;
         sessionToken?: string;
         playerName?: string;
         economy?: { coins: number; inventory: Record<string, number> } | null;
@@ -1067,7 +1188,8 @@ export function TechOnlineGame() {
 
       if (!res.ok || !data.sessionToken) {
         if (mode === 'resume') {
-          safeRemoveStorage(ACTIVE_KEY);
+          safeRemoveSessionStorage(ACTIVE_KEY);
+          safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
         }
         const errText =
           data.error ||
@@ -1077,7 +1199,7 @@ export function TechOnlineGame() {
               ? 'Server login tidak merespons (404). Muat ulang halaman atau buka dari alamat server utama game.'
               : `Gagal masuk (kode ${res.status}). Coba lagi.`);
         setLoginError(errText);
-        return errText;
+        return { error: errText, canTakeover: Boolean(data.canTakeover) };
       }
 
       const snap = data.profileSnapshot || {};
@@ -1128,16 +1250,17 @@ export function TechOnlineGame() {
         safeSetStorage(STORAGE_KEY, JSON.stringify(next));
         return next;
       });
-      safeSetStorage(ACTIVE_KEY, cleanId);
+      safeSetSessionStorage(ACTIVE_KEY, cleanId);
+      safeSetSessionStorage(ACTIVE_TOKEN_KEY, data.sessionToken);
       setLoginError('');
-      return null;
+      return { error: null };
     } catch (err) {
       const isTimeout = err instanceof DOMException && err.name === 'AbortError';
       const msg = isTimeout
         ? 'Koneksi ke server melebihi batas waktu. Coba lagi.'
         : 'Tidak dapat terhubung ke server untuk verifikasi akun. Coba lagi.';
       setLoginError(msg);
-      return msg;
+      return { error: msg };
     } finally {
       window.clearTimeout(timeoutId);
       setAuthBusy(false);
@@ -1151,8 +1274,9 @@ export function TechOnlineGame() {
       safeSetStorage(STORAGE_KEY, JSON.stringify(next));
       return next;
     });
-    if (safeGetStorage(ACTIVE_KEY) === id) {
-      safeRemoveStorage(ACTIVE_KEY);
+    if (safeGetSessionStorage(ACTIVE_KEY) === id) {
+      safeRemoveSessionStorage(ACTIVE_KEY);
+      safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
     }
   };
 
@@ -1160,6 +1284,8 @@ export function TechOnlineGame() {
     const active = profile;
     const token = sessionToken;
     safeRemoveStorage(ACTIVE_KEY);
+    safeRemoveSessionStorage(ACTIVE_KEY);
+    safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
     setSessionToken('');
     setProfile(null);
     setLoginError('');
@@ -2257,6 +2383,43 @@ export function TechOnlineGame() {
           />
         </div>
       </header>
+
+      {social.connectionMode === 'conflict' && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-400/35 bg-rose-950/90 px-4 py-2 text-xs text-rose-100"
+        >
+          <span>
+            <strong>Sesi Digantikan / Konflik Lintas Perangkat:</strong> Akun <strong>{profile.id}</strong> sedang aktif di perangkat atau tab lain sehingga transaksi di sini dijeda.
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={() =>
+                void enterAccount({
+                  mode: 'login',
+                  id: profile.id,
+                  name: profile.name,
+                  pin: '',
+                  existingProfile: profile,
+                  forceTakeover: true,
+                })
+              }
+              className="rounded border border-emerald-300/45 bg-emerald-400/20 px-2.5 py-1 font-bold text-emerald-100 hover:bg-emerald-400/30 disabled:opacity-40"
+            >
+              Ambil Alih Sesi ke Sini
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded border border-rose-300/40 bg-rose-400/20 px-2.5 py-1 font-bold text-rose-100 hover:bg-rose-400/30"
+            >
+              Keluar &amp; Ganti Akun
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* DUNIA BUMI: Full-Viewport Albion / Ragnarok 3D Open World */}
       {activeTab === 'dunia' && (

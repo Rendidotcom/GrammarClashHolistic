@@ -157,6 +157,7 @@ interface OnlinePlayer {
   resourceScore: number;
   roomId: string | null;
   lastSeen: number;
+  sessionTokenHash?: string;
   ws?: WebSocket;
 }
 
@@ -277,8 +278,8 @@ const duelRooms = new Map<string, ServerDuelRoom>();
 const chatHistory: PlazaChatMessage[] = [];
 const WORLD_ZONE = 'bumi-nusantara';
 const WORLD_CAPACITY = 200;
-const HTTP_ACTIVE_TTL_MS = 45000;
-const WS_STALE_TTL_MS = 65000;
+const HTTP_ACTIVE_TTL_MS = 18000;
+const WS_STALE_TTL_MS = 28000;
 const AUTH_GRACE_TTL_MS = 6000;
 let peakWorldPopulation = 1;
 let quickMatchWaiterId: string | null = null;
@@ -358,7 +359,7 @@ function sweepStaleSessions(now = Date.now()): boolean {
     const hasFreshHttp = Array.from(players.values()).some(
       (p) => p.personalId === pid && !p.ws && now - p.lastSeen < HTTP_ACTIVE_TTL_MS,
     );
-    const inGrace = now - sess.issuedAt < AUTH_GRACE_TTL_MS && now - sess.lastSeen < AUTH_GRACE_TTL_MS;
+    const inGrace = now - sess.lastSeen < AUTH_GRACE_TTL_MS;
     if (!hasOpenWs && !hasFreshHttp && !inGrace) {
       activeSessions.delete(pid);
     }
@@ -373,14 +374,20 @@ function isAccountCurrentlyActive(personalId: string, excludeTokenHash?: string 
   if (excludeTokenHash && existingSession && existingSession.tokenHash === excludeTokenHash) {
     return false;
   }
+  if (existingSession && excludeTokenHash && existingSession.tokenHash !== excludeTokenHash) {
+    return true;
+  }
   for (const plr of players.values()) {
     if (plr.personalId !== personalId) continue;
+    if (excludeTokenHash && plr.sessionTokenHash && plr.sessionTokenHash === excludeTokenHash) {
+      continue;
+    }
     if (plr.ws && plr.ws.readyState === WebSocket.OPEN && now - plr.lastSeen <= WS_STALE_TTL_MS) {
       return true;
     }
     if (!plr.ws && now - plr.lastSeen < HTTP_ACTIVE_TTL_MS) return true;
   }
-  if (existingSession && now - existingSession.issuedAt < AUTH_GRACE_TTL_MS) {
+  if (existingSession && now - existingSession.lastSeen < AUTH_GRACE_TTL_MS) {
     return true;
   }
   return false;
@@ -398,11 +405,13 @@ function issuePlayerSession(personalId: string): string {
   return token;
 }
 
-function releaseAccountSession(personalId: string, reason: string, closeCode = 1000): void {
+function releaseAccountSession(personalId: string, reason: string, closeCode = 1000, silent = false): void {
   activeSessions.delete(personalId);
+  let removed = false;
   for (const [key, player] of players.entries()) {
     if (player.personalId !== personalId) continue;
     players.delete(key);
+    removed = true;
     if (player.ws && player.ws.readyState === WebSocket.OPEN) {
       try {
         player.ws.close(closeCode, reason);
@@ -411,7 +420,9 @@ function releaseAccountSession(personalId: string, reason: string, closeCode = 1
       }
     }
   }
-  broadcastLobbyState();
+  if (removed && !silent) {
+    broadcastLobbyPositions();
+  }
 }
 
 function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
@@ -1234,9 +1245,11 @@ async function startServer() {
     try {
     const body = (req.body || {}) as Record<string, unknown>;
     const mode = body.mode === 'create' ? 'create' : body.mode === 'resume' ? 'resume' : 'login';
+    const forceTakeover = Boolean(body.forceTakeover);
     const personalId = normalizePersonalId(body.personalId);
     const rawName = String(body.playerName || '').trim().slice(0, 40);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const previousSessionToken = typeof body.previousSessionToken === 'string' ? body.previousSessionToken.trim() : '';
     const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
 
     if (!isValidPersonalId(personalId)) {
@@ -1256,12 +1269,14 @@ async function startServer() {
     }
 
     const secretHash = hashSecret(accountSecret);
+    const prevTokenHash = previousSessionToken ? hashSecret(previousSessionToken) : null;
     const existing = await getRegisteredAccount(personalId);
 
     if (mode === 'create') {
       if (isAccountCurrentlyActive(personalId)) {
         res.status(409).json({
           code: 'ACCOUNT_ACTIVE',
+          canTakeover: false,
           error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
         });
         return;
@@ -1310,12 +1325,16 @@ async function startServer() {
 
     // Login or Resume existing/legacy account
     if (!existing) {
-      if (isAccountCurrentlyActive(personalId)) {
+      if (isAccountCurrentlyActive(personalId, prevTokenHash) && !forceTakeover) {
         res.status(409).json({
           code: 'ACCOUNT_ACTIVE',
+          canTakeover: mode !== 'resume',
           error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
         });
         return;
+      }
+      if (forceTakeover) {
+        releaseAccountSession(personalId, 'Replaced by account re-login', 4001, true);
       }
       // Restore or initialize legacy player cleanly when server memory restarted or migrating from earlier version
       const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
@@ -1362,20 +1381,44 @@ async function startServer() {
       return;
     }
 
-    const accountIsActive = isAccountCurrentlyActive(personalId);
-    if (accountIsActive && !secretMatches) {
+    // Auto-resume from a different/older device that lost ownership must NEVER silently steal secretHash
+    if (mode === 'resume' && !secretMatches && !pinMatches) {
       res.status(409).json({
-        code: 'ACCOUNT_ACTIVE',
-        error: `Akun ${personalId} sedang dipakai bermain di perangkat atau tab lain. Tidak bisa masuk bersamaan.`,
+        code: 'STALE_DEVICE_SESSION',
+        canTakeover: isUnpinnedAccount,
+        error: `Akun ${personalId} terakhir masuk dari perangkat lain. Klik Masuk atau Ambil Alih Sesi untuk melanjutkan di sini.`,
       });
       return;
     }
-    if (accountIsActive) {
-      releaseAccountSession(personalId, 'Replaced by account re-login', 4001);
+
+    const existingSess = activeSessions.get(personalId);
+    const sameTabRefresh = Boolean(
+      mode === 'resume' &&
+        secretMatches &&
+        prevTokenHash &&
+        existingSess &&
+        existingSess.tokenHash === prevTokenHash,
+    );
+    const accountIsActive = isAccountCurrentlyActive(personalId, sameTabRefresh ? prevTokenHash : null);
+    if (accountIsActive && !forceTakeover && !sameTabRefresh) {
+      res.status(409).json({
+        code: 'ACCOUNT_ACTIVE',
+        canTakeover: mode !== 'resume' && (secretMatches || pinMatches || isUnpinnedAccount),
+        error: `Akun ${personalId} sedang aktif di perangkat atau tab lain. Tutup sesi lama atau klik Ambil Alih Sesi.`,
+      });
+      return;
+    }
+    if (accountIsActive || sameTabRefresh) {
+      releaseAccountSession(
+        personalId,
+        sameTabRefresh ? 'Replaced by own reconnect' : 'Replaced by account re-login',
+        sameTabRefresh ? 1000 : 4001,
+        true,
+      );
     }
 
-    // Bind device secret on legacy/unpinned recovery or valid PIN login
-    if (isUnpinnedAccount || (!secretMatches && pinMatches)) {
+    // Bind device secret on explicit legacy/unpinned login or valid PIN login
+    if ((isUnpinnedAccount && mode !== 'resume') || (!secretMatches && pinMatches)) {
       existing.secretHash = secretHash;
       accountSecretHashes.set(personalId, secretHash);
       registeredAccounts.set(personalId, existing);
@@ -1484,7 +1527,12 @@ async function startServer() {
     const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
     const registeredHash = accountSecretHashes.get(personalId);
     if (registeredHash && !timingSafeCompareString(registeredHash, secretHash)) {
-      res.status(403).json({ error: 'ID akun ini dilindungi sesi pemilik asli.' });
+      res.status(403).json({ error: 'ID akun ini dilindungi sesi perangkat terbaru. Masuk ulang untuk mengambil alih.' });
+      return;
+    }
+    const existingSess = activeSessions.get(personalId);
+    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+      res.status(409).json({ error: 'Sesi akun ini sudah digantikan oleh perangkat atau tab lain.' });
       return;
     }
     if (isAccountCurrentlyActive(personalId, tokenHash)) {
@@ -1493,10 +1541,9 @@ async function startServer() {
     }
     accountSecretHashes.set(personalId, secretHash);
     if (tokenHash) {
-      const sess = activeSessions.get(personalId);
-      if (sess && sess.tokenHash === tokenHash) {
-        sess.lastSeen = Date.now();
-      } else if (!sess) {
+      if (existingSess && existingSess.tokenHash === tokenHash) {
+        existingSess.lastSeen = Date.now();
+      } else if (!existingSess) {
         activeSessions.set(personalId, {
           personalId,
           tokenHash,
@@ -1507,11 +1554,21 @@ async function startServer() {
     }
 
     const httpKey = `http_${personalId}`;
-    // Prefer active WS session if already open for this player
-    const existingWs = Array.from(players.values()).find(
+    const now = Date.now();
+    // Prefer healthy open WS session for this player; close stale zombie WS if client fell back to HTTP
+    let existingWs = Array.from(players.values()).find(
       (p) => p.personalId === personalId && p.ws && p.ws.readyState === WebSocket.OPEN,
     );
-    const now = Date.now();
+    if (existingWs && (body.forceHttpFallback === true || now - existingWs.lastSeen > 8000)) {
+      const staleSocket = existingWs.ws;
+      players.delete(existingWs.socketId);
+      existingWs = undefined;
+      try {
+        staleSocket?.close(1000, 'Superseded by HTTP sync');
+      } catch {
+        // ignore
+      }
+    }
     const rawEra = String(body.era || 'kegelapan').slice(0, 24);
     const rawWeapon = String(body.equippedWeapon || 'tangan-kosong').slice(0, 32);
     const rawArmor = String(body.equippedArmor || 'kain-lusuh').slice(0, 32);
@@ -1532,6 +1589,15 @@ async function startServer() {
     const py = Number.isFinite(Number(body.y))
       ? Number(wrapCoord(Number(body.y), worldMetrics.worldSize).toFixed(2))
       : 0;
+    const parsedEra = VALID_ERA_SET.has(rawEra) ? rawEra : 'kegelapan';
+    const parsedLevel = Math.max(1, Math.min(999, Math.floor(Number(body.level) || 1)));
+    const parsedWeapon = VALID_WEAPON_SET.has(rawWeapon) ? rawWeapon : 'tangan-kosong';
+    const parsedArmor = VALID_ARMOR_SET.has(rawArmor) ? rawArmor : 'kain-lusuh';
+    const parsedTool = VALID_TOOL_SET.has(rawTool) ? rawTool : 'tangan';
+    const parsedVehicle = rawVehicle && VALID_VEHICLE_SET.has(rawVehicle) ? rawVehicle : null;
+    const parsedHomeTier = Math.max(0, Math.min(5, Math.floor(Number(body.homeTier) || 0)));
+    const parsedTorchLit = Boolean(body.torchLit);
+    const parsedResourceScore = Math.max(0, Math.min(10000000, Math.floor(Number(body.resourceScore) || 0)));
 
     if (!existingWs) {
       const currentEntry = players.get(httpKey);
@@ -1544,19 +1610,33 @@ async function startServer() {
         status: 'idle',
         wins: currentEntry?.wins || 0,
         matches: currentEntry?.matches || 0,
-        era: VALID_ERA_SET.has(rawEra) ? rawEra : 'kegelapan',
-        level: Math.max(1, Math.min(999, Math.floor(Number(body.level) || 1))),
-        equippedWeapon: VALID_WEAPON_SET.has(rawWeapon) ? rawWeapon : 'tangan-kosong',
-        equippedArmor: VALID_ARMOR_SET.has(rawArmor) ? rawArmor : 'kain-lusuh',
-        equippedTool: VALID_TOOL_SET.has(rawTool) ? rawTool : 'tangan',
-        activeVehicle: rawVehicle && VALID_VEHICLE_SET.has(rawVehicle) ? rawVehicle : null,
-        homeTier: Math.max(0, Math.min(5, Math.floor(Number(body.homeTier) || 0))),
+        era: parsedEra,
+        level: parsedLevel,
+        equippedWeapon: parsedWeapon,
+        equippedArmor: parsedArmor,
+        equippedTool: parsedTool,
+        activeVehicle: parsedVehicle,
+        homeTier: parsedHomeTier,
         homePos,
-        torchLit: Boolean(body.torchLit),
-        resourceScore: Math.max(0, Math.min(10000000, Math.floor(Number(body.resourceScore) || 0))),
+        torchLit: parsedTorchLit,
+        resourceScore: parsedResourceScore,
         roomId: null,
         lastSeen: now,
+        sessionTokenHash: tokenHash || currentEntry?.sessionTokenHash,
       });
+    } else {
+      existingWs.era = parsedEra;
+      existingWs.level = parsedLevel;
+      existingWs.equippedWeapon = parsedWeapon;
+      existingWs.equippedArmor = parsedArmor;
+      existingWs.equippedTool = parsedTool;
+      existingWs.activeVehicle = parsedVehicle;
+      existingWs.homeTier = parsedHomeTier;
+      existingWs.homePos = homePos;
+      existingWs.torchLit = parsedTorchLit;
+      existingWs.resourceScore = parsedResourceScore;
+      existingWs.lastSeen = now;
+      if (tokenHash) existingWs.sessionTokenHash = tokenHash;
     }
 
     if (body.profileSnapshot) {
@@ -1581,17 +1661,19 @@ async function startServer() {
     const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
     const incomingInv = sanitizeInventory(body.inventory);
     let economy: EconomyState;
+    let inventoryUpdated = false;
     if (!storedEconomy) {
       const cappedInitial = Object.fromEntries(
         Object.entries(incomingInv).map(([k, v]) => [k, Math.min(40, v)]),
       );
       economy = { coins: 0, inventory: cappedInitial };
+      inventoryUpdated = true;
       if (databaseEnabled) {
         await upsertEconomy(personalId, playerName || personalId, economy);
       }
     } else {
       economy = storedEconomy;
-      if (!existingWs && body.inventory && typeof body.inventory === 'object') {
+      if (body.inventory && typeof body.inventory === 'object') {
         let rate = syncRateWindow.get(personalId);
         if (!rate || now - rate.windowStart > 10000) {
           rate = { windowStart: now, gained: 0 };
@@ -1612,21 +1694,24 @@ async function startServer() {
           } else {
             nextInventory[itemId] = nextQty;
           }
+          if ((nextInventory[itemId] || 0) !== prevQty) {
+            inventoryUpdated = true;
+          }
+        }
+        if (Object.keys(economy.inventory).some((k) => !nextInventory[k])) {
+          inventoryUpdated = true;
         }
         syncRateWindow.set(personalId, rate);
         economy.inventory = nextInventory;
-        if (databaseEnabled) {
+        if (databaseEnabled && inventoryUpdated) {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
       }
     }
     economies.set(personalId, economy);
 
-    if (!existingWs) {
+    if (!existingWs || inventoryUpdated) {
       broadcastLobbyPositions();
-    } else if (economy) {
-      // Keep WS player snapshot alive and broadcast updated inventory if sync carried changes
-      existingWs.lastSeen = now;
     }
 
     const myPendingOffers = Array.from(tradeOffers.values()).filter(
@@ -1698,14 +1783,18 @@ async function startServer() {
       res.status(403).json({ error: 'Sesi akun tidak cocok. Silakan keluar dan masuk ulang.' });
       return;
     }
+    const existingSess = activeSessions.get(personalId);
+    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+      res.status(409).json({ error: 'Sesi akun sudah digantikan di perangkat atau tab lain.' });
+      return;
+    }
     if (isAccountCurrentlyActive(personalId, tokenHash)) {
       res.status(409).json({ error: 'Akun sedang dipakai di perangkat atau tab lain.' });
       return;
     }
     accountSecretHashes.set(personalId, secretHash);
     if (tokenHash) {
-      const sess = activeSessions.get(personalId);
-      if (sess && sess.tokenHash === tokenHash) sess.lastSeen = Date.now();
+      if (existingSess && existingSess.tokenHash === tokenHash) existingSess.lastSeen = Date.now();
     }
 
     const sender = Array.from(players.values()).find((p) => p.personalId === personalId);
@@ -1760,14 +1849,18 @@ async function startServer() {
         res.status(403).json({ error: 'Sesi akun tidak cocok. Silakan keluar dan masuk ulang.' });
         return;
       }
+      const existingSess = activeSessions.get(personalId);
+      if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+        res.status(409).json({ error: 'Sesi akun sudah digantikan di perangkat atau tab lain.' });
+        return;
+      }
       if (isAccountCurrentlyActive(personalId, tokenHash)) {
         res.status(409).json({ error: 'Akun sedang dipakai di perangkat atau tab lain.' });
         return;
       }
       accountSecretHashes.set(personalId, secretHash);
       if (tokenHash) {
-        const sess = activeSessions.get(personalId);
-        if (sess && sess.tokenHash === tokenHash) sess.lastSeen = Date.now();
+        if (existingSess && existingSess.tokenHash === tokenHash) existingSess.lastSeen = Date.now();
       }
 
       const actor = Array.from(players.values()).find((p) => p.personalId === personalId);
@@ -2330,6 +2423,15 @@ async function startServer() {
           ws.close(1008, 'Account ownership mismatch');
           return;
         }
+        const existingSess = activeSessions.get(personalId);
+        if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+          sendWs(ws, {
+            type: 'economy:notice',
+            text: `Sesi akun ${personalId} sudah dipindahkan ke perangkat atau tab lain.`,
+          });
+          ws.close(4001, 'Replaced by another session');
+          return;
+        }
         if (isAccountCurrentlyActive(personalId, tokenHash)) {
           sendWs(ws, {
             type: 'economy:notice',
@@ -2340,10 +2442,9 @@ async function startServer() {
         }
         accountSecretHashes.set(personalId, secretHash);
         if (tokenHash) {
-          const sess = activeSessions.get(personalId);
-          if (sess && sess.tokenHash === tokenHash) {
-            sess.lastSeen = Date.now();
-          } else if (!sess) {
+          if (existingSess && existingSess.tokenHash === tokenHash) {
+            existingSess.lastSeen = Date.now();
+          } else if (!existingSess) {
             activeSessions.set(personalId, {
               personalId,
               tokenHash,
@@ -2421,6 +2522,7 @@ async function startServer() {
           resourceScore: Math.max(0, Math.min(10000000, Math.floor(Number(msg.resourceScore) || 0))),
           roomId: null,
           lastSeen: Date.now(),
+          sessionTokenHash: tokenHash || undefined,
           ws,
         };
         players.set(socketId, currentPlayer);
@@ -3261,34 +3363,46 @@ async function startServer() {
         }
       }
       players.delete(socketId);
+      const isSupersedingClose =
+        reason === 'Replaced by own reconnect' ||
+        reason === 'Superseded by HTTP sync';
       const isIntentionalReplacementOrLogout =
         code === 4001 ||
         code === 1008 ||
         reason === 'Logged out' ||
         reason === 'Page unload' ||
-        reason === 'Replaced by own reconnect' ||
-        reason === 'Replaced by account re-login';
+        reason === 'Client unmount' ||
+        reason === 'Session conflict' ||
+        reason === 'Replaced by account re-login' ||
+        isSupersedingClose;
+      let shouldBroadcastPositions = false;
       if (currentPlayer) {
         const hasAnotherConnection = Array.from(players.values()).some(
           (p) => p.personalId === currentPlayer?.personalId,
         );
-        if (!hasAnotherConnection) {
+        if (!hasAnotherConnection && !isSupersedingClose) {
           if (!isIntentionalReplacementOrLogout && activeSessions.has(currentPlayer.personalId)) {
-            // Preserve player smoothly as HTTP-grace presence during transient WS drops / tab switches
+            // Preserve player smoothly during brief WS reconnect / tab switches (12s bridge)
             const httpKey = `http_${currentPlayer.personalId}`;
             players.set(httpKey, {
               ...currentPlayer,
               socketId: httpKey,
               roomId: null,
-              lastSeen: Date.now(),
+              lastSeen: Date.now() - Math.max(0, HTTP_ACTIVE_TTL_MS - 12000),
               ws: undefined,
             });
           } else {
-            activeSessions.delete(currentPlayer.personalId);
+            const sess = activeSessions.get(currentPlayer.personalId);
+            if (!sess || !currentPlayer.sessionTokenHash || sess.tokenHash === currentPlayer.sessionTokenHash) {
+              activeSessions.delete(currentPlayer.personalId);
+            }
+            shouldBroadcastPositions = true;
           }
         }
       }
-      broadcastLobbyState();
+      if (shouldBroadcastPositions) {
+        broadcastLobbyPositions();
+      }
     });
   });
 

@@ -449,6 +449,100 @@ function runFoundationChecks() {
         }).then((r) => r.json());
         assert.equal(parcelClaim.ok, true);
         assert.equal(parcelClaim.economy.inventory.serat, 2);
+
+        // 3. Regresi lintas perangkat & resume antar-tab
+        const devASecret = 'device-a-secret-0123456789abcdef';
+        const devBSecret = 'device-b-secret-fedcba9876543210';
+        const enterA = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'login', personalId: 'MULTIDEV1', playerName: 'DevA', accountSecret: devASecret }),
+        }).then((r) => r.json());
+        assert.equal(enterA.ok, true);
+        const syncA = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'MULTIDEV1',
+            playerName: 'DevA',
+            accountSecret: devASecret,
+            sessionToken: enterA.sessionToken,
+          }),
+        });
+        assert.equal(syncA.status, 200);
+
+        // Tab lain yang berbagi secret tidak boleh auto-resume diam-diam tanpa previousSessionToken
+        const staleTabResume = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'resume', personalId: 'MULTIDEV1', playerName: 'DevA', accountSecret: devASecret }),
+        });
+        assert.equal(staleTabResume.status, 409);
+
+        // Refresh F5 di tab yang sama dengan previousSessionToken harus mulus
+        const sameTabRefresh = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'resume',
+            personalId: 'MULTIDEV1',
+            playerName: 'DevA',
+            accountSecret: devASecret,
+            previousSessionToken: enterA.sessionToken,
+          }),
+        }).then((r) => r.json());
+        assert.equal(sameTabRefresh.ok, true);
+
+        // Perangkat B mencoba masuk -> ditolak 409 dengan canTakeover: true
+        const devBBlocked = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'login', personalId: 'MULTIDEV1', playerName: 'DevB', accountSecret: devBSecret }),
+        });
+        assert.equal(devBBlocked.status, 409);
+        const devBBlockedJson = await devBBlocked.json();
+        assert.equal(devBBlockedJson.canTakeover, true);
+
+        // Perangkat B ambil alih secara eksplisit (forceTakeover: true) -> sukses
+        const devBTakeover = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'login',
+            personalId: 'MULTIDEV1',
+            playerName: 'DevB',
+            accountSecret: devBSecret,
+            forceTakeover: true,
+          }),
+        }).then((r) => r.json());
+        assert.equal(devBTakeover.ok, true);
+
+        // Sesi lama Perangkat A tidak boleh lagi sync / transaksi (ditolak 403/409, cegah ping-pong)
+        const oldASync = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'MULTIDEV1',
+            playerName: 'DevA',
+            accountSecret: devASecret,
+            sessionToken: sameTabRefresh.sessionToken,
+          }),
+        });
+        assert.ok(oldASync.status === 403 || oldASync.status === 409);
+
+        const oldAAction = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'MULTIDEV1',
+            playerName: 'DevA',
+            accountSecret: devASecret,
+            sessionToken: sameTabRefresh.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        });
+        assert.ok(oldAAction.status === 403 || oldAAction.status === 409);
       } finally {
         server.close();
       }

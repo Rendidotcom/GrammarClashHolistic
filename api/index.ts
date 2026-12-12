@@ -556,7 +556,7 @@ let claimedAdminCredential: { salt: string; hash: string } | null = null;
 let customQuestions: QuestionItem[] = [];
 let dbInitPromise: Promise<void> | null = null;
 
-const ACTIVE_TTL_MS = 45000;
+const ACTIVE_TTL_MS = 20000;
 
 function serializePlayersWithEconomy() {
   return Array.from(players.values()).map((p) => {
@@ -1149,6 +1149,9 @@ function isAccountActive(personalId: string, token?: string): boolean {
   if (tokenHash && sess && sess.tokenHash === tokenHash) {
     return false;
   }
+  if (sess && tokenHash && sess.tokenHash !== tokenHash) {
+    return true;
+  }
   if (plr && now - plr.lastSeen <= ACTIVE_TTL_MS) return true;
   if (sess && now - sess.lastSeen <= 3500) return true;
   return false;
@@ -1286,9 +1289,11 @@ app.post('/api/auth/enter', async (req, res) => {
     await ensureReady();
     const body = (req.body || {}) as Record<string, unknown>;
     const mode = body.mode === 'create' ? 'create' : body.mode === 'resume' ? 'resume' : 'login';
+    const forceTakeover = Boolean(body.forceTakeover);
     const personalId = normalizePersonalId(body.personalId);
     const rawName = String(body.playerName || '').trim().slice(0, 40);
     const accountSecret = typeof body.accountSecret === 'string' ? body.accountSecret.trim() : '';
+    const previousSessionToken = typeof body.previousSessionToken === 'string' ? body.previousSessionToken.trim() : '';
     const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
 
     if (!isValidPersonalId(personalId)) {
@@ -1301,11 +1306,16 @@ app.post('/api/auth/enter', async (req, res) => {
     }
 
     const secretHash = hashSecret(accountSecret);
+    const prevTokenHash = previousSessionToken ? hashSecret(previousSessionToken) : null;
     const existing = await getAccount(personalId);
 
     if (mode === 'create') {
       if (isAccountActive(personalId)) {
-        res.status(409).json({ error: `Akun ${personalId} sedang dipakai bermain di perangkat lain.` });
+        res.status(409).json({
+          code: 'ACCOUNT_ACTIVE',
+          canTakeover: false,
+          error: `Akun ${personalId} sedang dipakai bermain di perangkat lain.`,
+        });
         return;
       }
       if (existing) {
@@ -1340,6 +1350,18 @@ app.post('/api/auth/enter', async (req, res) => {
     }
 
     if (!existing) {
+      if (isAccountActive(personalId, previousSessionToken || undefined) && !forceTakeover) {
+        res.status(409).json({
+          code: 'ACCOUNT_ACTIVE',
+          canTakeover: mode !== 'resume',
+          error: `Akun ${personalId} sedang dipakai di perangkat atau tab lain.`,
+        });
+        return;
+      }
+      if (forceTakeover) {
+        players.delete(personalId);
+        activeSessionTokens.delete(personalId);
+      }
       const pinData = pin.length >= 4 ? createPinHash(pin) : { salt: null, hash: null };
       const restored: RegisteredAccount = {
         personalId,
@@ -1368,23 +1390,41 @@ app.post('/api/auth/enter', async (req, res) => {
       return;
     }
 
+    const isUnpinnedAccount = !existing.pinHash;
     const secretMatches = existing.secretHash ? timingSafeCompareString(existing.secretHash, secretHash) : false;
     const pinMatches = pin ? verifyPinHash(pin, existing.pinSalt, existing.pinHash) : false;
     if (existing.pinHash && !secretMatches && !pinMatches) {
-      res.status(403).json({ error: 'PIN Pemulihan salah untuk ID Perintis ini.' });
+      res.status(403).json({ code: 'AUTH_FAILED', error: 'PIN Pemulihan salah untuk ID Perintis ini.' });
       return;
     }
-    if (isAccountActive(personalId) && !secretMatches) {
-      res.status(409).json({ error: `Akun ${personalId} sedang dipakai di perangkat atau tab lain.` });
+    if (mode === 'resume' && !secretMatches && !pinMatches) {
+      res.status(409).json({
+        code: 'STALE_DEVICE_SESSION',
+        canTakeover: isUnpinnedAccount,
+        error: `Akun ${personalId} terakhir masuk dari perangkat lain. Klik Masuk atau Ambil Alih Sesi untuk melanjutkan di sini.`,
+      });
       return;
     }
-    if (!existing.pinHash || (!secretMatches && pinMatches)) {
+    const currentSess = activeSessionTokens.get(personalId);
+    const sameTabRefresh = Boolean(
+      mode === 'resume' && secretMatches && prevTokenHash && currentSess && currentSess.tokenHash === prevTokenHash,
+    );
+    const activeElsewhere = isAccountActive(personalId, sameTabRefresh ? previousSessionToken : undefined);
+    if (activeElsewhere && !forceTakeover && !sameTabRefresh) {
+      res.status(409).json({
+        code: 'ACCOUNT_ACTIVE',
+        canTakeover: mode !== 'resume' && (secretMatches || pinMatches || isUnpinnedAccount),
+        error: `Akun ${personalId} sedang dipakai di perangkat atau tab lain. Tutup sesi lama atau klik Ambil Alih Sesi.`,
+      });
+      return;
+    }
+    if ((isUnpinnedAccount && mode !== 'resume') || (!secretMatches && pinMatches)) {
       existing.secretHash = secretHash;
     }
     existing.updatedAt = new Date().toISOString();
     registeredAccounts.set(personalId, existing);
     if (databaseEnabled) await upsertAccount(existing);
-    const sessionToken = issueSignedSessionToken(personalId, secretHash);
+    const sessionToken = issueSignedSessionToken(personalId, existing.secretHash || secretHash);
     const economy = economies.get(personalId) || (await loadEconomy(personalId));
     res.json({
       ok: true,
@@ -1464,6 +1504,12 @@ app.post('/api/world/sync', async (req, res) => {
     const secretHash = hashSecret(accountSecret);
     if (sessionToken && !verifySignedSessionToken(sessionToken, personalId, secretHash)) {
       res.status(403).json({ error: 'Token sesi kedaluwarsa. Muat ulang halaman.' });
+      return;
+    }
+    const existingSess = activeSessionTokens.get(personalId);
+    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
+    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+      res.status(409).json({ error: 'Sesi akun ini sudah digantikan oleh perangkat atau tab lain.' });
       return;
     }
 
@@ -1626,6 +1672,12 @@ app.post('/api/world/chat', async (req, res) => {
       res.status(403).json({ error: 'Sesi chat kedaluwarsa. Muat ulang halaman.' });
       return;
     }
+    const existingSess = activeSessionTokens.get(personalId);
+    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
+    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+      res.status(409).json({ error: 'Sesi akun sudah digantikan di perangkat atau tab lain.' });
+      return;
+    }
 
     const sender = players.get(personalId);
     if (sender) sender.lastSeen = Date.now();
@@ -1682,6 +1734,12 @@ app.post('/api/world/economy-action', async (req, res) => {
     const secretHash = hashSecret(accountSecret);
     if (sessionToken && !verifySignedSessionToken(sessionToken, personalId, secretHash)) {
       res.status(403).json({ error: 'Token sesi kedaluwarsa. Muat ulang halaman.' });
+      return;
+    }
+    const existingSess = activeSessionTokens.get(personalId);
+    const tokenHash = sessionToken ? hashSecret(sessionToken) : null;
+    if (existingSess && (!tokenHash || existingSess.tokenHash !== tokenHash)) {
+      res.status(409).json({ error: 'Sesi akun sudah digantikan di perangkat atau tab lain.' });
       return;
     }
 

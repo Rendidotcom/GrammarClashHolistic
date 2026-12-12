@@ -158,7 +158,17 @@ export function useWorldSocial(
     conflictRef.current = false;
     setConnectionMode('connecting');
 
-    const releaseOnPageHide = () => {
+    const releaseOnPageHide = (ev: Event) => {
+      if (typeof PageTransitionEvent !== 'undefined' && ev instanceof PageTransitionEvent && ev.persisted) {
+        try {
+          if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+            socketRef.current.close(1000, 'Page unload');
+          }
+        } catch {
+          // ignore
+        }
+        return;
+      }
       try {
         if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
           socketRef.current.close(1000, 'Page unload');
@@ -190,6 +200,7 @@ export function useWorldSocial(
             playerName,
             accountSecret,
             sessionToken,
+            forceHttpFallback: socketRef.current?.readyState !== WebSocket.OPEN,
             x: posRef.current.x,
             y: posRef.current.y,
             inventory: economyRef.current.inventory,
@@ -208,6 +219,11 @@ export function useWorldSocial(
           setHttpConnected(false);
           setWsConnected(false);
           setConnectionMode('conflict');
+          try {
+            socketRef.current?.close(1000, 'Session conflict');
+          } catch {
+            // ignore
+          }
           emitNotice(errMsg);
           return;
         }
@@ -530,7 +546,11 @@ export function useWorldSocial(
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (heartbeatTimer) window.clearInterval(heartbeatTimer);
       stopHttpFallback();
-      socketRef.current?.close();
+      try {
+        socketRef.current?.close(1000, 'Client unmount');
+      } catch {
+        // ignore
+      }
       socketRef.current = null;
     };
   }, [playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction]);
@@ -652,16 +672,8 @@ export function useWorldSocial(
       if (conflictRef.current) {
         return {
           ok: false,
-          error: 'Sesi akun ini konflik atau sedang aktif di tempat lain. Keluar dan masuk ulang.',
+          error: 'Sesi akun ini konflik atau sedang aktif di tempat lain. Ambil alih sesi atau keluar & masuk ulang.',
         };
-      }
-      if (socketRef.current?.readyState === WebSocket.OPEN) {
-        send({
-          type: action,
-          ...payload,
-          ...(syncInventoryBefore ? { inventory: economyRef.current.inventory } : {}),
-        });
-        return { ok: true };
       }
       try {
         const res = await fetch(serverApiUrl('/api/world/economy-action'), {
@@ -677,6 +689,26 @@ export function useWorldSocial(
             ...payload,
           }),
         });
+        if (res.status === 403 || res.status === 409) {
+          let err = 'Sesi akun ini konflik atau sudah digantikan perangkat lain.';
+          try {
+            const errData = (await res.json()) as { error?: string; notice?: string };
+            err = errData.error || errData.notice || err;
+          } catch {
+            // ignore
+          }
+          conflictRef.current = true;
+          setHttpConnected(false);
+          setWsConnected(false);
+          setConnectionMode('conflict');
+          try {
+            socketRef.current?.close(1000, 'Session conflict');
+          } catch {
+            // ignore
+          }
+          emitNotice(err);
+          return { ok: false, error: err };
+        }
         const data = (await res.json()) as {
           ok?: boolean;
           error?: string;
@@ -703,7 +735,9 @@ export function useWorldSocial(
         }
         if (data.notice) {
           emitNotice(data.notice);
-          if (
+          if (action === 'trade:create') {
+            appendTransaction(data.notice, 'pending');
+          } else if (
             action === 'trade:accept' ||
             action === 'economy:exchange_coins' ||
             action === 'economy:claim_milestone' ||
@@ -725,7 +759,7 @@ export function useWorldSocial(
         return { ok: false, error: err };
       }
     },
-    [send, playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction],
+    [playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction],
   );
 
   const listMarketItem = useCallback(
