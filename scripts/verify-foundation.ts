@@ -447,6 +447,52 @@ function runFoundationChecks() {
         assert.equal(syncP2AfterCancel.tradeOffers.length, 0);
         assert.ok(syncP2AfterCancel.notices.some((n) => n.includes('membatalkan')));
 
+        // 1c. Uji penolakan tawaran dagang (trade:decline) dan notifikasi ke pengirim
+        const tradeCreateDecline = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'trade:create',
+            targetPersonalId: 'VERIFY2',
+            item: 'batu',
+            quantity: 1,
+            price: 5,
+          }),
+        }).then((r) => r.json());
+        assert.equal(tradeCreateDecline.outgoingTradeOffers.length, 1);
+        const declineRes = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'trade:decline',
+            offerId: tradeCreateDecline.outgoingTradeOffers[0].id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(declineRes.ok, true);
+        assert.equal(declineRes.tradeOffers.length, 0);
+
+        const syncP1AfterDecline = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 3,
+          }),
+        }).then((r) => r.json());
+        assert.equal(syncP1AfterDecline.outgoingTradeOffers.length, 0);
+        assert.ok(syncP1AfterDecline.notices.some((n) => n.includes('menolak tawaran')));
+
         // 2. Kirim paket dari Lv.5 ke Lv.3 lalu klaim
         const parcelSend = await fetch(base + '/api/world/economy-action', {
           method: 'POST',

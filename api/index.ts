@@ -555,7 +555,7 @@ let claimedAdminCredential: { salt: string; hash: string } | null = null;
 let customQuestions: QuestionItem[] = [];
 let dbInitPromise: Promise<void> | null = null;
 
-const ACTIVE_TTL_MS = 20000;
+const ACTIVE_TTL_MS = 65000;
 
 function serializePlayersWithEconomy() {
   return Array.from(players.values()).map((p) => {

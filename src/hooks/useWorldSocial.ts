@@ -147,7 +147,7 @@ export function useWorldSocial(
     visualRef.current = visualProfile;
   }, [visualProfile]);
 
-  const forceSyncRef = useRef<(() => void) | null>(null);
+  const forceSyncRef = useRef<((alsoHttp?: boolean) => void) | null>(null);
 
   useEffect(() => {
     if (!playerId || !playerName || !accountSecret || !sessionToken) return;
@@ -155,6 +155,8 @@ export function useWorldSocial(
     let reconnectTimer: number | null = null;
     let heartbeatTimer: number | null = null;
     let httpPollTimer: number | null = null;
+    let httpFallbackActive = false;
+    let reconnectAttempts = 0;
     conflictRef.current = false;
     setConnectionMode('connecting');
 
@@ -189,9 +191,10 @@ export function useWorldSocial(
     window.addEventListener('pagehide', releaseOnPageHide);
     window.addEventListener('beforeunload', releaseOnPageHide);
 
-    const runHttpSync = async () => {
+    const runHttpSync = async (passiveOnly = false) => {
       if (disposed || conflictRef.current) return;
       try {
+        const wsState = socketRef.current?.readyState;
         const res = await fetch(serverApiUrl('/api/world/sync'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -200,7 +203,11 @@ export function useWorldSocial(
             playerName,
             accountSecret,
             sessionToken,
-            forceHttpFallback: socketRef.current?.readyState !== WebSocket.OPEN,
+            forceHttpFallback:
+              !passiveOnly &&
+              httpFallbackActive &&
+              wsState !== WebSocket.OPEN &&
+              wsState !== WebSocket.CONNECTING,
             x: posRef.current.x,
             y: posRef.current.y,
             inventory: economyRef.current.inventory,
@@ -309,16 +316,18 @@ export function useWorldSocial(
     };
 
     const startHttpFallback = () => {
+      httpFallbackActive = true;
       if (httpPollTimer || disposed || conflictRef.current) return;
-      void runHttpSync();
+      void runHttpSync(false);
       httpPollTimer = window.setInterval(() => {
         if (!disposed && socketRef.current?.readyState !== WebSocket.OPEN) {
-          void runHttpSync();
+          void runHttpSync(false);
         }
       }, 1000);
     };
 
     const stopHttpFallback = () => {
+      httpFallbackActive = false;
       if (httpPollTimer) {
         window.clearInterval(httpPollTimer);
         httpPollTimer = null;
@@ -336,10 +345,11 @@ export function useWorldSocial(
         if (!disposed && socket.readyState !== WebSocket.OPEN) {
           startHttpFallback();
         }
-      }, 2200);
+      }, 4000);
 
       socket.addEventListener('open', () => {
         window.clearTimeout(fallbackGuard);
+        reconnectAttempts = 0;
         stopHttpFallback();
         setWsConnected(true);
         setConnectionMode('ws');
@@ -399,14 +409,32 @@ export function useWorldSocial(
         } else if (message.type === 'trade:offers_sync') {
           const incoming = Array.isArray(message.incoming) ? (message.incoming as TradeOffer[]) : [];
           const outgoing = Array.isArray(message.outgoing) ? (message.outgoing as TradeOffer[]) : [];
-          knownOfferIdsRef.current = new Set(incoming.map((o) => o.id));
+          const nextIds = new Set(incoming.map((o) => o.id));
+          for (const id of Array.from(knownOfferIdsRef.current)) {
+            if (!nextIds.has(id)) knownOfferIdsRef.current.delete(id);
+          }
           setTradeOffers(incoming);
           setOutgoingTradeOffers(outgoing);
-          if (incoming.length > 0) {
-            const latest = incoming[incoming.length - 1];
-            emitNotice(
-              `${latest.fromName} mengajak berdagang: ${latest.quantity}x ${latest.item} (${latest.price} koin).`,
-            );
+          for (const offer of incoming) {
+            if (!knownOfferIdsRef.current.has(offer.id)) {
+              knownOfferIdsRef.current.add(offer.id);
+              emitNotice(
+                `${offer.fromName} mengajak berdagang: ${offer.quantity}x ${offer.item} (${offer.price} koin).`,
+              );
+            }
+          }
+        } else if (message.type === 'parcels:sync') {
+          const nextParcels = Array.isArray(message.parcels) ? (message.parcels as Parcel[]) : [];
+          const nextParcelIds = new Set(nextParcels.map((p) => p.id));
+          for (const id of Array.from(knownParcelIdsRef.current)) {
+            if (!nextParcelIds.has(id)) knownParcelIdsRef.current.delete(id);
+          }
+          setParcels(nextParcels);
+          for (const parcel of nextParcels) {
+            if (!knownParcelIdsRef.current.has(parcel.id)) {
+              knownParcelIdsRef.current.add(parcel.id);
+              emitNotice(`Paket masuk dari ${parcel.fromName}: ${parcel.quantity}x ${parcel.item}.`);
+            }
           }
         } else if (message.type === 'trade:outgoing') {
           const offer = message.offer as TradeOffer;
@@ -504,7 +532,9 @@ export function useWorldSocial(
         }
         if (!disposed) {
           startHttpFallback();
-          reconnectTimer = window.setTimeout(connect, 2000);
+          const backoffMs = Math.min(15000, 2000 * Math.pow(2, reconnectAttempts));
+          reconnectAttempts = Math.min(reconnectAttempts + 1, 4);
+          reconnectTimer = window.setTimeout(connect, backoffMs);
         }
       });
       socket.addEventListener('error', () => {
@@ -513,7 +543,7 @@ export function useWorldSocial(
       });
     };
 
-    const syncImmediately = () => {
+    const syncImmediately = (alsoHttp = false) => {
       if (disposed || conflictRef.current) return;
       if (socketRef.current?.readyState === WebSocket.OPEN) {
         socketRef.current.send(JSON.stringify({ type: 'ping' }));
@@ -521,15 +551,19 @@ export function useWorldSocial(
           type: 'economy:sync',
           inventory: economyRef.current.inventory,
         }));
+        socketRef.current.send(JSON.stringify({ type: 'world:sync_request' }));
+        if (alsoHttp) {
+          void runHttpSync(true);
+        }
       } else {
-        void runHttpSync();
+        void runHttpSync(false);
       }
     };
     forceSyncRef.current = syncImmediately;
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'hidden') return;
-      syncImmediately();
+      syncImmediately(false);
     };
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     window.addEventListener('focus', handleVisibilityOrFocus);
@@ -554,6 +588,16 @@ export function useWorldSocial(
       socketRef.current = null;
     };
   }, [playerId, playerName, accountSecret, sessionToken, emitNotice, appendTransaction]);
+
+  // Fast reconciliation watchdog while active trade offers are pending so confirmations never hang
+  const hasActiveTrades = tradeOffers.length > 0 || outgoingTradeOffers.length > 0;
+  useEffect(() => {
+    if (!connected || !hasActiveTrades || conflictRef.current) return;
+    const timer = window.setInterval(() => {
+      forceSyncRef.current?.(false);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [connected, hasActiveTrades]);
 
   useEffect(() => {
     if (!wsConnected) return;
@@ -725,9 +769,15 @@ export function useWorldSocial(
         if (data.economy) setEconomyUpdate(data.economy);
         if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
-        if (Array.isArray(data.tradeOffers)) setTradeOffers(data.tradeOffers);
+        if (Array.isArray(data.tradeOffers)) {
+          knownOfferIdsRef.current = new Set(data.tradeOffers.map((o) => o.id));
+          setTradeOffers(data.tradeOffers);
+        }
         if (Array.isArray(data.outgoingTradeOffers)) setOutgoingTradeOffers(data.outgoingTradeOffers);
-        if (Array.isArray(data.parcels)) setParcels(data.parcels);
+        if (Array.isArray(data.parcels)) {
+          knownParcelIdsRef.current = new Set(data.parcels.map((p) => p.id));
+          setParcels(data.parcels);
+        }
         if (!res.ok || data.ok === false) {
           const err = data.error || data.notice || 'Transaksi gagal diproses oleh server.';
           emitNotice(err);
@@ -832,7 +882,7 @@ export function useWorldSocial(
   );
 
   const refreshNow = useCallback(() => {
-    forceSyncRef.current?.();
+    forceSyncRef.current?.(true);
   }, []);
 
   return {

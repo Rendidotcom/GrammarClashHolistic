@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowLeftRight, Backpack, Coins, Package, RefreshCw, Send } from 'lucide-react';
 import type { WorldPlayer } from './WorldScene';
 import type { Parcel, TradeOffer, TransactionRecord } from '../hooks/useWorldSocial';
@@ -87,6 +88,7 @@ export function DualTradeDesk({
   formatCoins,
   compact = false,
 }: DualTradeDeskProps) {
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const rawTargetInput = mode === 'parcel' ? postTarget : tradeTarget;
   const trimmedInput = rawTargetInput.trim().toUpperCase();
   const suggestedPartnerId =
@@ -134,7 +136,19 @@ export function DualTradeDesk({
     }
   };
 
+  const runBusy = async (key: string, task: () => Promise<{ ok: boolean; error?: string }>) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      const res = await task();
+      if (!res.ok && res.error) onToast(res.error);
+    } finally {
+      setBusyKey((curr) => (curr === key ? null : curr));
+    }
+  };
+
   const handleSubmit = async () => {
+    if (busyKey) return;
     const targetId = activePartnerId.trim().toUpperCase();
     if (!targetId) {
       onToast('Masukkan atau pilih ID Pemain tujuan terlebih dahulu.');
@@ -155,13 +169,11 @@ export function DualTradeDesk({
     if (!trimmedInput && suggestedPartnerId) {
       setUnifiedPartner(targetId);
     }
-    if (mode === 'parcel') {
-      const res = await onSendParcel(targetId, activeItem, activeQty, postMessage);
-      if (!res.ok && res.error) onToast(res.error);
-    } else {
-      const res = await onSendTrade(targetId, activeItem, activeQty, tradePrice);
-      if (!res.ok && res.error) onToast(res.error);
-    }
+    await runBusy('send', () =>
+      mode === 'parcel'
+        ? onSendParcel(targetId, activeItem, activeQty, postMessage)
+        : onSendTrade(targetId, activeItem, activeQty, tradePrice),
+    );
   };
 
   return (
@@ -352,11 +364,20 @@ export function DualTradeDesk({
               </div>
             )}
 
-            <button type="button" className="btn-primary dual-send-btn" onClick={() => void handleSubmit()}>
+            <button
+              type="button"
+              className="btn-primary dual-send-btn"
+              disabled={Boolean(busyKey)}
+              onClick={() => void handleSubmit()}
+            >
               <Send size={14} />
-              {mode === 'parcel'
-                ? `Kirim Paket ke ${activePartner?.playerName || activePartnerId || 'Rekan'}`
-                : `Kirim Tawaran ke ${activePartner?.playerName || activePartnerId || 'Rekan'}`}
+              {busyKey === 'send'
+                ? mode === 'parcel'
+                  ? 'Mengirim paket...'
+                  : 'Mengirim tawaran...'
+                : mode === 'parcel'
+                  ? `Kirim Paket ke ${activePartner?.playerName || activePartnerId || 'Rekan'}`
+                  : `Kirim Tawaran ke ${activePartner?.playerName || activePartnerId || 'Rekan'}`}
             </button>
           </div>
 
@@ -369,8 +390,13 @@ export function DualTradeDesk({
                     Ke <strong>{offer.toName || offer.toPersonalId}</strong>: {offer.quantity}x {itemLabel(offer.item)} (
                     {offer.price === 0 ? 'Gratis' : `${formatCoins(offer.price)} koin`})
                   </span>
-                  <button type="button" className="btn-decline" onClick={() => void onCancelTrade(offer.id)}>
-                    Batalkan
+                  <button
+                    type="button"
+                    className="btn-decline"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => void runBusy(`cancel:${offer.id}`, () => onCancelTrade(offer.id))}
+                  >
+                    {busyKey === `cancel:${offer.id}` ? 'Membatalkan...' : 'Batalkan'}
                   </button>
                 </div>
               ))}
@@ -486,19 +512,18 @@ export function DualTradeDesk({
                   <button
                     type="button"
                     className="btn-accept"
-                    onClick={async () => {
-                      const res = await onAcceptTrade(offer.id);
-                      if (!res.ok && res.error) onToast(res.error);
-                    }}
+                    disabled={Boolean(busyKey)}
+                    onClick={() => void runBusy(`accept:${offer.id}`, () => onAcceptTrade(offer.id))}
                   >
-                    Terima
+                    {busyKey === `accept:${offer.id}` ? 'Memproses...' : 'Terima'}
                   </button>
                   <button
                     type="button"
                     className="btn-decline"
-                    onClick={() => void onDeclineTrade(offer.id)}
+                    disabled={Boolean(busyKey)}
+                    onClick={() => void runBusy(`decline:${offer.id}`, () => onDeclineTrade(offer.id))}
                   >
-                    Tolak
+                    {busyKey === `decline:${offer.id}` ? 'Menolak...' : 'Tolak'}
                   </button>
                 </div>
               </div>
@@ -512,12 +537,10 @@ export function DualTradeDesk({
                 <button
                   type="button"
                   className="btn-accept"
-                  onClick={async () => {
-                    const res = await onClaimParcel(parcel.id);
-                    if (!res.ok && res.error) onToast(res.error);
-                  }}
+                  disabled={Boolean(busyKey)}
+                  onClick={() => void runBusy(`claim:${parcel.id}`, () => onClaimParcel(parcel.id))}
                 >
-                  Ambil Paket
+                  {busyKey === `claim:${parcel.id}` ? 'Mengambil...' : 'Ambil Paket'}
                 </button>
               </div>
             ))}
