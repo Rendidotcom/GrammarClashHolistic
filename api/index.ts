@@ -640,6 +640,45 @@ function getClaimedMilestoneSet(personalId: string): Set<string> {
   return set;
 }
 
+function signEconomyProof(personalId: string, coins: number, milestones: Iterable<string>): string {
+  const safeCoins = Math.max(0, Math.floor(Number(coins) || 0));
+  const sortedMilestones = Array.from(new Set(milestones))
+    .filter((id): id is string => typeof id === 'string' && Boolean(COIN_MILESTONE_MAP[id]))
+    .sort()
+    .join(',');
+  return crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`${personalId}|${safeCoins}|${sortedMilestones}`)
+    .digest('hex');
+}
+
+function tryRestoreVerifiedEconomy(
+  personalId: string,
+  rawRestore: unknown,
+): { coins: number; claimedMilestones: string[] } | null {
+  if (!rawRestore || typeof rawRestore !== 'object' || Array.isArray(rawRestore)) return null;
+  const obj = rawRestore as Record<string, unknown>;
+  const coins = Math.floor(Number(obj.coins));
+  const proof = typeof obj.economyProof === 'string' ? obj.economyProof.trim() : '';
+  if (!Number.isFinite(coins) || coins < 0 || coins > 100000000 || proof.length !== 64) {
+    return null;
+  }
+  const claimed = Array.isArray(obj.claimedMilestones)
+    ? Array.from(
+        new Set(
+          obj.claimedMilestones.filter(
+            (id): id is string => typeof id === 'string' && Boolean(COIN_MILESTONE_MAP[id]),
+          ),
+        ),
+      ).sort()
+    : [];
+  const expected = signEconomyProof(personalId, coins, claimed);
+  if (!timingSafeCompareString(expected, proof)) {
+    return null;
+  }
+  return { coins, claimedMilestones: claimed };
+}
+
 async function markMilestoneClaimed(personalId: string, milestoneId: string): Promise<string[]> {
   const set = getClaimedMilestoneSet(personalId);
   set.add(milestoneId);
@@ -1335,6 +1374,8 @@ app.post('/api/auth/enter', async (req, res) => {
       if (databaseEnabled) await upsertAccount(created);
       const sessionToken = issueSignedSessionToken(personalId, secretHash);
       const economy = economies.get(personalId) || (await loadEconomy(personalId)) || { coins: 0, inventory: {} };
+      economies.set(personalId, economy);
+      const claimedList = Array.from(getClaimedMilestoneSet(personalId));
       res.status(201).json({
         ok: true,
         personalId,
@@ -1342,6 +1383,8 @@ app.post('/api/auth/enter', async (req, res) => {
         sessionToken,
         hasPin: Boolean(created.pinHash),
         economy,
+        claimedMilestones: claimedList,
+        economyProof: signEconomyProof(personalId, economy.coins, claimedList),
         profileSnapshot: created.profileSnapshot,
         worldMetrics: getWorldMetrics(),
       });
@@ -1362,19 +1405,30 @@ app.post('/api/auth/enter', async (req, res) => {
         activeSessionTokens.delete(personalId);
       }
       const pinData = pin.length >= 4 ? createPinHash(pin) : { salt: null, hash: null };
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
       const restored: RegisteredAccount = {
         personalId,
         playerName: rawName.length >= 2 ? rawName : personalId,
         secretHash,
         pinSalt: pinData.salt,
         pinHash: pinData.hash,
-        profileSnapshot: sanitizeProfileSnapshot(body.profileSnapshot),
+        profileSnapshot: {
+          ...sanitizeProfileSnapshot(body.profileSnapshot),
+          ...(verifiedRestore ? { _claimedMilestones: verifiedRestore.claimedMilestones } : {}),
+        },
         updatedAt: new Date().toISOString(),
       };
       registeredAccounts.set(personalId, restored);
       if (databaseEnabled) await upsertAccount(restored);
       const sessionToken = issueSignedSessionToken(personalId, secretHash);
-      const economy = economies.get(personalId) || (await loadEconomy(personalId));
+      let economy = economies.get(personalId) || (await loadEconomy(personalId));
+      if (!economy && verifiedRestore) {
+        economy = { coins: verifiedRestore.coins, inventory: {} };
+        economies.set(personalId, economy);
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+        if (databaseEnabled) await upsertEconomy(personalId, restored.playerName, economy);
+      }
+      const claimedList = Array.from(getClaimedMilestoneSet(personalId));
       res.json({
         ok: true,
         restored: true,
@@ -1383,6 +1437,8 @@ app.post('/api/auth/enter', async (req, res) => {
         sessionToken,
         hasPin: Boolean(restored.pinHash),
         economy: economy || null,
+        claimedMilestones: claimedList,
+        economyProof: economy ? signEconomyProof(personalId, economy.coins, claimedList) : undefined,
         profileSnapshot: restored.profileSnapshot,
         worldMetrics: getWorldMetrics(),
       });
@@ -1424,7 +1480,24 @@ app.post('/api/auth/enter', async (req, res) => {
     registeredAccounts.set(personalId, existing);
     if (databaseEnabled) await upsertAccount(existing);
     const sessionToken = issueSignedSessionToken(personalId, existing.secretHash || secretHash);
-    const economy = economies.get(personalId) || (await loadEconomy(personalId));
+    let economy = economies.get(personalId) || (await loadEconomy(personalId));
+    if (!economy) {
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
+      if (verifiedRestore) {
+        economy = { coins: verifiedRestore.coins, inventory: {} };
+        economies.set(personalId, economy);
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+        existing.profileSnapshot = {
+          ...existing.profileSnapshot,
+          _claimedMilestones: verifiedRestore.claimedMilestones,
+        };
+        if (databaseEnabled) {
+          await upsertAccount(existing);
+          await upsertEconomy(personalId, existing.playerName, economy);
+        }
+      }
+    }
+    const claimedList = Array.from(getClaimedMilestoneSet(personalId));
     res.json({
       ok: true,
       personalId,
@@ -1432,6 +1505,8 @@ app.post('/api/auth/enter', async (req, res) => {
       sessionToken,
       hasPin: Boolean(existing.pinHash),
       economy: economy || null,
+      claimedMilestones: claimedList,
+      economyProof: economy ? signEconomyProof(personalId, economy.coins, claimedList) : undefined,
       profileSnapshot: existing.profileSnapshot || {},
       worldMetrics: getWorldMetrics(),
     });
@@ -1562,7 +1637,14 @@ app.post('/api/world/sync', async (req, res) => {
 
     const incomingInv = sanitizeInventory(body.inventory);
     const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
-    const economy: EconomyState = storedEconomy || { coins: 0, inventory: incomingInv };
+    const verifiedRestore = !storedEconomy ? tryRestoreVerifiedEconomy(personalId, body.economyRestore) : null;
+    if (verifiedRestore) {
+      claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+    }
+    const economy: EconomyState = storedEconomy || {
+      coins: verifiedRestore ? verifiedRestore.coins : 0,
+      inventory: incomingInv,
+    };
     if (storedEconomy && body.inventory && typeof body.inventory === 'object') {
       const nextInventory: Record<string, number> = {};
       for (const itemId of VALID_ITEM_IDS) {
@@ -1618,6 +1700,7 @@ app.post('/api/world/sync', async (req, res) => {
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
     const notices = drainNotices(personalId);
+    const claimedList = Array.from(getClaimedMilestoneSet(personalId));
 
     res.json({
       ok: true,
@@ -1629,7 +1712,8 @@ app.post('/api/world/sync', async (req, res) => {
       parcels: myParcels || [],
       notices,
       economy,
-      claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
+      claimedMilestones: claimedList,
+      economyProof: signEconomyProof(personalId, economy.coins, claimedList),
       worldMetrics: getWorldMetrics(),
     });
   } catch (err) {
@@ -1750,10 +1834,14 @@ app.post('/api/world/economy-action', async (req, res) => {
     let economy = economies.get(personalId) || (await loadEconomy(personalId));
     const incomingInv = sanitizeInventory(body.inventory);
     if (!economy) {
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
       economy = {
-        coins: 0,
+        coins: verifiedRestore ? verifiedRestore.coins : 0,
         inventory: Object.fromEntries(Object.entries(incomingInv).map(([k, v]) => [k, Math.min(40, v)])),
       };
+      if (verifiedRestore) {
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+      }
     } else if (body.inventory && typeof body.inventory === 'object') {
       for (const itemId of VALID_ITEM_IDS) {
         const prevQty = economy.inventory[itemId] || 0;
@@ -1772,6 +1860,7 @@ app.post('/api/world/economy-action', async (req, res) => {
       const sortedMarket = Array.from(marketListings.values()).sort(
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
+      const claimedList = Array.from(getClaimedMilestoneSet(personalId));
       res.status(statusCode).json({
         ok: statusCode < 400,
         error: statusCode >= 400 ? notice : undefined,
@@ -1782,7 +1871,8 @@ app.post('/api/world/economy-action', async (req, res) => {
         tradeOffers: myOffers,
         outgoingTradeOffers: myOutgoing,
         parcels: myParcels,
-        claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
+        claimedMilestones: claimedList,
+        economyProof: signEconomyProof(personalId, economy.coins, claimedList),
       });
     };
 

@@ -74,11 +74,14 @@ export interface PlayerVisualProfile {
 interface EconomySnapshot {
   coins: number;
   inventory: Record<string, number>;
+  claimedMilestones?: string[];
+  economyProof?: string;
 }
 
 export interface EconomyUpdate {
   coins: number;
   inventory: Record<string, number>;
+  economyProof?: string;
 }
 
 export function useWorldSocial(
@@ -150,7 +153,19 @@ export function useWorldSocial(
   const forceSyncRef = useRef<((alsoHttp?: boolean) => void) | null>(null);
 
   useEffect(() => {
-    if (!playerId || !playerName || !accountSecret || !sessionToken) return;
+    if (!playerId || !playerName || !accountSecret || !sessionToken) {
+      setWsConnected(false);
+      setHttpConnected(false);
+      setPlayers([]);
+      setTradeOffers([]);
+      setOutgoingTradeOffers([]);
+      setParcels([]);
+      setEconomyUpdate(null);
+      setClaimedMilestones([]);
+      knownOfferIdsRef.current.clear();
+      knownParcelIdsRef.current.clear();
+      return;
+    }
     let disposed = false;
     let reconnectTimer: number | null = null;
     let heartbeatTimer: number | null = null;
@@ -211,6 +226,11 @@ export function useWorldSocial(
             x: posRef.current.x,
             y: posRef.current.y,
             inventory: economyRef.current.inventory,
+            economyRestore: {
+              coins: economyRef.current.coins,
+              claimedMilestones: economyRef.current.claimedMilestones || [],
+              economyProof: economyRef.current.economyProof || '',
+            },
             ...visualRef.current,
           }),
         });
@@ -244,6 +264,7 @@ export function useWorldSocial(
           parcels?: Parcel[];
           notices?: string[];
           economy?: EconomyUpdate;
+          economyProof?: string;
           claimedMilestones?: string[];
           worldMetrics?: WorldMetrics;
         };
@@ -307,7 +328,13 @@ export function useWorldSocial(
             }
           }
         }
-        if (data.economy) setEconomyUpdate(data.economy);
+        if (data.economy) {
+          setEconomyUpdate({
+            coins: data.economy.coins,
+            inventory: data.economy.inventory,
+            economyProof: data.economyProof ?? data.economy.economyProof,
+          });
+        }
         if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (data.worldMetrics) setWorldMetrics(data.worldMetrics);
       } catch {
@@ -362,6 +389,11 @@ export function useWorldSocial(
           x: posRef.current.x,
           y: posRef.current.y,
           inventory: economyRef.current.inventory,
+          economyRestore: {
+            coins: economyRef.current.coins,
+            claimedMilestones: economyRef.current.claimedMilestones || [],
+            economyProof: economyRef.current.economyProof || '',
+          },
           ...visualRef.current,
         }));
         if (heartbeatTimer) window.clearInterval(heartbeatTimer);
@@ -489,6 +521,7 @@ export function useWorldSocial(
           setEconomyUpdate({
             coins: Number(message.coins) || 0,
             inventory: (message.inventory || {}) as Record<string, number>,
+            economyProof: typeof message.economyProof === 'string' ? message.economyProof : undefined,
           });
           if (Array.isArray(message.claimedMilestones)) {
             setClaimedMilestones(message.claimedMilestones as string[]);
@@ -729,6 +762,11 @@ export function useWorldSocial(
             accountSecret,
             sessionToken,
             action,
+            economyRestore: {
+              coins: economyRef.current.coins,
+              claimedMilestones: economyRef.current.claimedMilestones || [],
+              economyProof: economyRef.current.economyProof || '',
+            },
             ...(syncInventoryBefore ? { inventory: economyRef.current.inventory } : {}),
             ...payload,
           }),
@@ -759,6 +797,7 @@ export function useWorldSocial(
           notice?: string;
           players?: WorldPlayer[];
           economy?: EconomyUpdate;
+          economyProof?: string;
           claimedMilestones?: string[];
           marketListings?: MarketListing[];
           tradeOffers?: TradeOffer[];
@@ -766,7 +805,13 @@ export function useWorldSocial(
           parcels?: Parcel[];
         };
         if (Array.isArray(data.players)) setPlayers(data.players);
-        if (data.economy) setEconomyUpdate(data.economy);
+        if (data.economy) {
+          setEconomyUpdate({
+            coins: data.economy.coins,
+            inventory: data.economy.inventory,
+            economyProof: data.economyProof ?? data.economy.economyProof,
+          });
+        }
         if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.tradeOffers)) {

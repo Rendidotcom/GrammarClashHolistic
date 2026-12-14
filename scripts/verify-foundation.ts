@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import {
+  loadAccount,
+  loadEconomy,
+  setLocalStorePathForTesting,
+  upsertAccount,
+  upsertEconomy,
+} from '../src/server/database.ts';
 import { BGM_TRACKS, ProceduralBgmEngine } from '../src/services/proceduralBgmEngine.ts';
 import { moderateChatMessage, sanitizeDisplayChatText } from '../src/utils/chatModeration.ts';
 import { getAreaPalette, resolveVisualArea, type TimeOfDayPhase, type VisualAreaId } from '../src/components/worldEffects.ts';
@@ -14,7 +22,7 @@ import {
 } from '../src/utils/worldMath.ts';
 import { evaluateSkillAvailability, FISH_SPECIES, WILD_BEAST_SPECIES } from '../src/gameData.ts';
 
-function runFoundationChecks() {
+async function runFoundationChecks() {
   const rootDir = process.cwd();
 
   // 1. Kontrak Routing Vercel (cegah 404 SPA / API)
@@ -236,6 +244,46 @@ function runFoundationChecks() {
         assert.equal(ex1.economy.inventory.kayu, 1);
         assert.ok(ex1.claimedMilestones.includes('starter_perintis'));
         assert.ok(ex1.claimedMilestones.includes('capai_lv3'));
+        assert.equal(typeof ex1.economyProof, 'string');
+        assert.equal(ex1.economyProof.length, 64);
+
+        // Bukti koin palsu / lintas akun harus ditolak (saldo tetap 0)
+        const tamperEnter = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'login',
+            personalId: 'TAMPER1',
+            playerName: 'TamperUser',
+            accountSecret: 'tamper-check-secret-0123456789abc',
+            economyRestore: {
+              coins: 999999,
+              claimedMilestones: ex1.claimedMilestones,
+              economyProof: ex1.economyProof,
+            },
+          }),
+        }).then((r) => r.json());
+        const tamperSync = await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'TAMPER1',
+            playerName: 'TamperUser',
+            accountSecret: 'tamper-check-secret-0123456789abc',
+            sessionToken: tamperEnter.sessionToken,
+            economyRestore: {
+              coins: 999999,
+              claimedMilestones: ex1.claimedMilestones,
+              economyProof: ex1.economyProof,
+            },
+          }),
+        }).then((r) => r.json());
+        assert.equal(tamperSync.economy.coins, 0);
+        process.stdout.write('VERIFY1_PROOF:' + JSON.stringify({
+          coins: ex1.economy.coins,
+          claimedMilestones: ex1.claimedMilestones,
+          economyProof: ex1.economyProof,
+        }) + '\\n');
 
         // Pulihkan stok kayu VERIFY1 untuk pengujian dagang berikutnya
         await fetch(base + '/api/world/sync', {
@@ -641,8 +689,143 @@ function runFoundationChecks() {
       }
       `,
     ],
+    { cwd: rootDir, encoding: 'utf8' },
+  );
+
+  // 2b. Uji pemulihan koin sah pada cold-start serverless worker terpisah
+  const verifyApiOut = execFileSync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '-e',
+      `
+      import assert from 'node:assert/strict';
+      import http from 'node:http';
+      import app from './api/index.ts';
+      const server = http.createServer(app);
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      const { port } = server.address();
+      const base = 'http://127.0.0.1:' + port;
+      try {
+        const s = 'restore-check-secret-0123456789ab';
+        const e = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'login', personalId: 'COLDCOIN1', playerName: 'ColdCoin', accountSecret: s }),
+        }).then((r) => r.json());
+        const claimed = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'COLDCOIN1',
+            playerName: 'ColdCoin',
+            accountSecret: s,
+            sessionToken: e.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        }).then((r) => r.json());
+        assert.equal(claimed.economy.coins, 30);
+        assert.equal(claimed.economyProof.length, 64);
+        process.stdout.write(JSON.stringify({
+          coins: claimed.economy.coins,
+          claimedMilestones: claimed.claimedMilestones,
+          economyProof: claimed.economyProof,
+        }));
+      } finally {
+        server.close();
+      }
+      `,
+    ],
+    { cwd: rootDir, encoding: 'utf8' },
+  );
+  const coldProof = JSON.parse(verifyApiOut.trim()) as {
+    coins: number;
+    claimedMilestones: string[];
+    economyProof: string;
+  };
+  execFileSync(
+    process.execPath,
+    [
+      '--experimental-strip-types',
+      '-e',
+      `
+      import assert from 'node:assert/strict';
+      import http from 'node:http';
+      import app from './api/index.ts';
+      const server = http.createServer(app);
+      await new Promise((r) => server.listen(0, '127.0.0.1', r));
+      const { port } = server.address();
+      const base = 'http://127.0.0.1:' + port;
+      try {
+        const proof = JSON.parse(process.argv[1]);
+        const s = 'restore-check-secret-0123456789ab';
+        const enterCold = await fetch(base + '/api/auth/enter', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'login',
+            personalId: 'COLDCOIN1',
+            playerName: 'ColdCoin',
+            accountSecret: s,
+            economyRestore: proof,
+          }),
+        }).then((r) => r.json());
+        assert.equal(enterCold.economy?.coins, 30);
+        const dupClaim = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'COLDCOIN1',
+            playerName: 'ColdCoin',
+            accountSecret: s,
+            sessionToken: enterCold.sessionToken,
+            action: 'economy:claim_milestone',
+            milestoneId: 'starter_perintis',
+          }),
+        });
+        assert.equal(dupClaim.status, 400);
+      } finally {
+        server.close();
+      }
+      `,
+      JSON.stringify(coldProof),
+    ],
     { cwd: rootDir, stdio: 'inherit' },
   );
+
+  // 2c. Kontrak Penyimpanan Disk Lokal Tahan Restart (tanpa PostgreSQL)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'techonline-db-'));
+  const tmpDbFile = path.join(tmpDir, 'world.json');
+  try {
+    setLocalStorePathForTesting(tmpDbFile);
+    await upsertAccount({
+      personalId: 'COIN_PERSIST_1',
+      playerName: 'CoinTester',
+      secretHash: 'test-secret-hash-1234567890abcdef',
+      pinSalt: null,
+      pinHash: null,
+      profileSnapshot: { level: 4, _claimedMilestones: ['starter_perintis'] },
+    });
+    await upsertEconomy('COIN_PERSIST_1', 'CoinTester', {
+      coins: 250,
+      inventory: { kayu: 7 },
+    });
+
+    // Simulasikan restart server: reset cache in-memory & muat ulang dari berkas yang sama
+    setLocalStorePathForTesting(tmpDbFile);
+    const reloadedEco = await loadEconomy('COIN_PERSIST_1');
+    assert.ok(reloadedEco, 'Ekonomi harus termuat kembali setelah restart');
+    assert.equal(reloadedEco.coins, 250);
+    assert.equal(reloadedEco.inventory.kayu, 7);
+
+    const reloadedAcc = await loadAccount('COIN_PERSIST_1');
+    assert.ok(reloadedAcc, 'Akun harus termuat kembali setelah restart');
+    assert.equal(reloadedAcc.playerName, 'CoinTester');
+    assert.deepEqual(reloadedAcc.profileSnapshot._claimedMilestones, ['starter_perintis']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 
   // 3. Kontrak Musik BGM Prosedural (10 track, melodi seruling, ketegangan tenang/wajar)
   const trackList = Object.values(BGM_TRACKS);
@@ -769,4 +952,4 @@ function runFoundationChecks() {
   console.log('TECHONLINE FOUNDATION VERIFIED: All checks passed!');
 }
 
-runFoundationChecks();
+void runFoundationChecks();

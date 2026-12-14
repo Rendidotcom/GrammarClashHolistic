@@ -26,12 +26,17 @@ import {
   claimParcel,
   createParcel,
   databaseEnabled,
+  getServerSigningSecret,
   initializeDatabase,
   loadAccount,
+  loadAllDiskAccounts,
+  loadAllDiskEconomies,
   loadChatHistory,
+  loadDiskMarketListings,
   loadEconomy,
   loadPendingParcels,
   saveChatMessage,
+  saveDiskMarketListings,
   upsertAccount,
   upsertEconomy,
 } from './src/server/database.ts';
@@ -59,6 +64,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET =
   process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+let economySigningSecret =
+  process.env.WORLD_SESSION_SECRET?.trim() ||
+  process.env.ADMIN_SESSION_SECRET?.trim() ||
+  SESSION_SECRET;
 
 interface ClaimedAdminCredential {
   salt: string;
@@ -483,24 +492,29 @@ function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
 async function getRegisteredAccount(personalId: string): Promise<RegisteredAccount | null> {
   const mem = registeredAccounts.get(personalId);
   if (mem) return mem;
-  if (databaseEnabled) {
-    const dbAcc = await loadAccount(personalId);
-    if (dbAcc) {
-      const loaded: RegisteredAccount = {
-        personalId: dbAcc.personalId,
-        playerName: dbAcc.playerName,
-        secretHash: dbAcc.secretHash,
-        pinSalt: dbAcc.pinSalt,
-        pinHash: dbAcc.pinHash,
-        profileSnapshot: dbAcc.profileSnapshot || {},
-        updatedAt: new Date().toISOString(),
-      };
-      registeredAccounts.set(personalId, loaded);
-      if (loaded.secretHash) {
-        accountSecretHashes.set(personalId, loaded.secretHash);
-      }
-      return loaded;
+  const dbAcc = await loadAccount(personalId);
+  if (dbAcc) {
+    const loaded: RegisteredAccount = {
+      personalId: dbAcc.personalId,
+      playerName: dbAcc.playerName,
+      secretHash: dbAcc.secretHash,
+      pinSalt: dbAcc.pinSalt,
+      pinHash: dbAcc.pinHash,
+      profileSnapshot: dbAcc.profileSnapshot || {},
+      updatedAt: new Date().toISOString(),
+    };
+    registeredAccounts.set(personalId, loaded);
+    if (loaded.secretHash) {
+      accountSecretHashes.set(personalId, loaded.secretHash);
     }
+    const savedMilestones = loaded.profileSnapshot?._claimedMilestones;
+    if (Array.isArray(savedMilestones)) {
+      claimedMilestones.set(
+        personalId,
+        new Set(savedMilestones.filter((id): id is string => typeof id === 'string')),
+      );
+    }
+    return loaded;
   }
   const legacySecretHash = accountSecretHashes.get(personalId);
   if (legacySecretHash) {
@@ -516,7 +530,7 @@ async function getRegisteredAccount(personalId: string): Promise<RegisteredAccou
     registeredAccounts.set(personalId, legacy);
     return legacy;
   }
-  const legacyEconomy = economies.get(personalId) || (databaseEnabled ? await loadEconomy(personalId) : null);
+  const legacyEconomy = economies.get(personalId) || (await loadEconomy(personalId));
   if (legacyEconomy) {
     economies.set(personalId, legacyEconomy);
     return {
@@ -629,6 +643,45 @@ function getClaimedMilestoneSet(personalId: string): Set<string> {
   return set;
 }
 
+function signEconomyProof(personalId: string, coins: number, milestones: Iterable<string>): string {
+  const safeCoins = Math.max(0, Math.floor(Number(coins) || 0));
+  const sortedMilestones = Array.from(new Set(milestones))
+    .filter((id): id is string => typeof id === 'string' && Boolean(COIN_MILESTONE_MAP[id]))
+    .sort()
+    .join(',');
+  return crypto
+    .createHmac('sha256', economySigningSecret)
+    .update(`${personalId}|${safeCoins}|${sortedMilestones}`)
+    .digest('hex');
+}
+
+function tryRestoreVerifiedEconomy(
+  personalId: string,
+  rawRestore: unknown,
+): { coins: number; claimedMilestones: string[] } | null {
+  if (!rawRestore || typeof rawRestore !== 'object' || Array.isArray(rawRestore)) return null;
+  const obj = rawRestore as Record<string, unknown>;
+  const coins = Math.floor(Number(obj.coins));
+  const proof = typeof obj.economyProof === 'string' ? obj.economyProof.trim() : '';
+  if (!Number.isFinite(coins) || coins < 0 || coins > 100000000 || proof.length !== 64) {
+    return null;
+  }
+  const claimed = Array.isArray(obj.claimedMilestones)
+    ? Array.from(
+        new Set(
+          obj.claimedMilestones.filter(
+            (id): id is string => typeof id === 'string' && Boolean(COIN_MILESTONE_MAP[id]),
+          ),
+        ),
+      ).sort()
+    : [];
+  const expected = signEconomyProof(personalId, coins, claimed);
+  if (!timingSafeCompareString(expected, proof)) {
+    return null;
+  }
+  return { coins, claimedMilestones: claimed };
+}
+
 async function markMilestoneClaimed(personalId: string, milestoneId: string): Promise<string[]> {
   const set = getClaimedMilestoneSet(personalId);
   set.add(milestoneId);
@@ -637,9 +690,7 @@ async function markMilestoneClaimed(personalId: string, milestoneId: string): Pr
   if (acc) {
     acc.profileSnapshot = { ...acc.profileSnapshot, _claimedMilestones: arr };
     acc.updatedAt = new Date().toISOString();
-    if (databaseEnabled) {
-      await upsertAccount(acc);
-    }
+    await upsertAccount(acc);
   }
   return arr;
 }
@@ -659,10 +710,12 @@ function sendWsToPersonalId(personalId: string, payload: unknown): boolean {
 function sendEconomyStateToPersonalId(personalId: string): boolean {
   const economy = economies.get(personalId);
   if (!economy) return false;
+  const claimed = Array.from(getClaimedMilestoneSet(personalId));
   return sendWsToPersonalId(personalId, {
     type: 'economy:state',
     ...economy,
-    claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
+    claimedMilestones: claimed,
+    economyProof: signEconomyProof(personalId, economy.coins, claimed),
   });
 }
 
@@ -1065,13 +1118,42 @@ function createAndStartDuel(p1: OnlinePlayer, p2: OnlinePlayer, deck: string): v
 
 async function startServer() {
   await initializeDatabase();
-  if (databaseEnabled) {
-    const storedChat = await loadChatHistory();
-    chatHistory.push(...storedChat.map((item) => ({
-      ...item,
-      text: sanitizeDisplayChatText(item.text),
-      channel: item.channel || 'dunia',
-    })));
+  economySigningSecret =
+    process.env.WORLD_SESSION_SECRET?.trim() ||
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    getServerSigningSecret();
+  const storedChat = await loadChatHistory();
+  chatHistory.push(...storedChat.map((item) => ({
+    ...item,
+    text: sanitizeDisplayChatText(item.text),
+    channel: item.channel || 'dunia',
+  })));
+  if (!databaseEnabled) {
+    const diskAccounts = loadAllDiskAccounts();
+    for (const [pid, acc] of Object.entries(diskAccounts)) {
+      registeredAccounts.set(pid, {
+        ...acc,
+        updatedAt: new Date().toISOString(),
+      });
+      if (acc.secretHash) {
+        accountSecretHashes.set(pid, acc.secretHash);
+      }
+      const savedMilestones = acc.profileSnapshot?._claimedMilestones;
+      if (Array.isArray(savedMilestones)) {
+        claimedMilestones.set(
+          pid,
+          new Set(savedMilestones.filter((id): id is string => typeof id === 'string')),
+        );
+      }
+    }
+    const diskEconomies = loadAllDiskEconomies();
+    for (const [pid, eco] of Object.entries(diskEconomies)) {
+      economies.set(pid, eco);
+    }
+    const diskListings = loadDiskMarketListings();
+    for (const item of diskListings) {
+      marketListings.set(item.id, item);
+    }
   }
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -1090,7 +1172,7 @@ async function startServer() {
     const worldMetrics = getCurrentWorldMetrics();
     res.json({
       ok: true,
-      database: databaseEnabled ? 'postgresql' : 'memory',
+      database: databaseEnabled ? 'postgresql' : 'local-disk',
       onlinePlayers: players.size,
       activeRooms: duelRooms.size,
       worldMetrics,
@@ -1333,18 +1415,22 @@ async function startServer() {
       };
       registeredAccounts.set(personalId, created);
       accountSecretHashes.set(personalId, secretHash);
-      if (databaseEnabled) {
-        await upsertAccount(created);
-      }
+      await upsertAccount(created);
       const sessionToken = issuePlayerSession(personalId);
       const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+      const initialEconomy = storedEconomy || { coins: 0, inventory: {} };
+      economies.set(personalId, initialEconomy);
+      await upsertEconomy(personalId, created.playerName, initialEconomy);
+      const claimedList = Array.from(getClaimedMilestoneSet(personalId));
       res.status(201).json({
         ok: true,
         personalId,
         playerName: created.playerName,
         sessionToken,
         hasPin: Boolean(created.pinHash),
-        economy: storedEconomy || { coins: 0, inventory: {} },
+        economy: initialEconomy,
+        claimedMilestones: claimedList,
+        economyProof: signEconomyProof(personalId, initialEconomy.coins, claimedList),
         profileSnapshot: created.profileSnapshot,
         worldMetrics: getCurrentWorldMetrics(),
       });
@@ -1364,9 +1450,13 @@ async function startServer() {
       if (forceTakeover) {
         releaseAccountSession(personalId, 'Replaced by account re-login', 4001, true);
       }
-      // Restore or initialize legacy player cleanly when server memory restarted or migrating from earlier version
+      // Restore or initialize legacy player cleanly when server restarted or migrating from earlier version
       const pinData = pin ? createPinHash(pin) : { salt: null, hash: null };
-      const snapshot = sanitizeProfileSnapshot(body.profileSnapshot);
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
+      const snapshot = {
+        ...sanitizeProfileSnapshot(body.profileSnapshot),
+        ...(verifiedRestore ? { _claimedMilestones: verifiedRestore.claimedMilestones } : {}),
+      };
       const restored: RegisteredAccount = {
         personalId,
         playerName: rawName.length >= 2 ? rawName : personalId,
@@ -1378,11 +1468,16 @@ async function startServer() {
       };
       registeredAccounts.set(personalId, restored);
       accountSecretHashes.set(personalId, secretHash);
-      if (databaseEnabled) {
-        await upsertAccount(restored);
+      await upsertAccount(restored);
+      let storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+      if (!storedEconomy && verifiedRestore) {
+        storedEconomy = { coins: verifiedRestore.coins, inventory: {} };
+        economies.set(personalId, storedEconomy);
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+        await upsertEconomy(personalId, restored.playerName, storedEconomy);
       }
+      const claimedList = Array.from(getClaimedMilestoneSet(personalId));
       const sessionToken = issuePlayerSession(personalId);
-      const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
       res.json({
         ok: true,
         restored: true,
@@ -1391,6 +1486,10 @@ async function startServer() {
         sessionToken,
         hasPin: Boolean(restored.pinHash),
         economy: storedEconomy || null,
+        claimedMilestones: claimedList,
+        economyProof: storedEconomy
+          ? signEconomyProof(personalId, storedEconomy.coins, claimedList)
+          : undefined,
         profileSnapshot: restored.profileSnapshot,
         worldMetrics: getCurrentWorldMetrics(),
       });
@@ -1464,12 +1563,25 @@ async function startServer() {
       existing.profileSnapshot = incomingSnapshot;
     }
     existing.updatedAt = new Date().toISOString();
-    if (databaseEnabled) {
-      await upsertAccount(existing);
-    }
+    await upsertAccount(existing);
 
     const sessionToken = issuePlayerSession(personalId);
-    const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+    let storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
+    if (!storedEconomy) {
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
+      if (verifiedRestore) {
+        storedEconomy = { coins: verifiedRestore.coins, inventory: {} };
+        economies.set(personalId, storedEconomy);
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+        existing.profileSnapshot = {
+          ...existing.profileSnapshot,
+          _claimedMilestones: verifiedRestore.claimedMilestones,
+        };
+        await upsertAccount(existing);
+        await upsertEconomy(personalId, existing.playerName, storedEconomy);
+      }
+    }
+    const claimedList = Array.from(getClaimedMilestoneSet(personalId));
     res.json({
       ok: true,
       personalId,
@@ -1477,6 +1589,10 @@ async function startServer() {
       sessionToken,
       hasPin: Boolean(existing.pinHash),
       economy: storedEconomy || null,
+      claimedMilestones: claimedList,
+      economyProof: storedEconomy
+        ? signEconomyProof(personalId, storedEconomy.coins, claimedList)
+        : undefined,
       profileSnapshot: existing.profileSnapshot || {},
       worldMetrics: getCurrentWorldMetrics(),
     });
@@ -1509,9 +1625,7 @@ async function startServer() {
       account.pinSalt = pinData.salt;
       account.pinHash = pinData.hash;
       account.updatedAt = new Date().toISOString();
-      if (databaseEnabled) {
-        await upsertAccount(account);
-      }
+      await upsertAccount(account);
       res.json({ ok: true, hasPin: true });
     } catch (err) {
       console.error('[Auth] pin failed:', err);
@@ -1682,9 +1796,7 @@ async function startServer() {
           _claimedMilestones: prevClaimed,
         };
         acc.updatedAt = new Date().toISOString();
-        if (databaseEnabled) {
-          await upsertAccount(acc);
-        }
+        await upsertAccount(acc);
       }
     }
 
@@ -1695,14 +1807,19 @@ async function startServer() {
     let economy: EconomyState;
     let inventoryUpdated = false;
     if (!storedEconomy) {
+      const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
       const cappedInitial = Object.fromEntries(
         Object.entries(incomingInv).map(([k, v]) => [k, Math.min(40, v)]),
       );
-      economy = { coins: 0, inventory: cappedInitial };
-      inventoryUpdated = true;
-      if (databaseEnabled) {
-        await upsertEconomy(personalId, playerName || personalId, economy);
+      economy = {
+        coins: verifiedRestore ? verifiedRestore.coins : 0,
+        inventory: cappedInitial,
+      };
+      if (verifiedRestore) {
+        claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
       }
+      inventoryUpdated = true;
+      await upsertEconomy(personalId, playerName || personalId, economy);
     } else {
       economy = storedEconomy;
       if (body.inventory && typeof body.inventory === 'object') {
@@ -1735,7 +1852,7 @@ async function startServer() {
         }
         syncRateWindow.set(personalId, rate);
         economy.inventory = nextInventory;
-        if (databaseEnabled && inventoryUpdated) {
+        if (inventoryUpdated) {
           await upsertEconomy(personalId, playerName || personalId, economy);
         }
       }
@@ -1753,11 +1870,12 @@ async function startServer() {
       (offer) => offer.fromPersonalId === personalId,
     );
     let myParcels = parcels.get(personalId);
-    if (!myParcels && databaseEnabled) {
+    if (!myParcels) {
       myParcels = await loadPendingParcels(personalId);
       parcels.set(personalId, myParcels);
     }
     const notices = drainHttpNotices(personalId);
+    const claimedList = Array.from(getClaimedMilestoneSet(personalId));
 
     res.json({
       ok: true,
@@ -1769,7 +1887,8 @@ async function startServer() {
       parcels: myParcels || [],
       notices,
       economy,
-      claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
+      claimedMilestones: claimedList,
+      economyProof: signEconomyProof(personalId, economy.coins, claimedList),
       worldMetrics: getCurrentWorldMetrics(),
     });
     } catch (err) {
@@ -1842,9 +1961,7 @@ async function startServer() {
     };
     chatHistory.push(chatMsg);
     if (chatHistory.length > 60) chatHistory.shift();
-    if (databaseEnabled) {
-      await saveChatMessage(chatMsg);
-    }
+    await saveChatMessage(chatMsg);
     const worldSize = getCurrentWorldMetrics().worldSize;
     for (const p of players.values()) {
       if (channel === 'area' && sender) {
@@ -1901,10 +2018,15 @@ async function startServer() {
       let economy = economies.get(personalId) || (await loadEconomy(personalId));
       const incomingInv = sanitizeInventory(body.inventory);
       if (!economy) {
+        const verifiedRestore = tryRestoreVerifiedEconomy(personalId, body.economyRestore);
         economy = {
-          coins: 0,
+          coins: verifiedRestore ? verifiedRestore.coins : 0,
           inventory: Object.fromEntries(Object.entries(incomingInv).map(([k, v]) => [k, Math.min(40, v)])),
         };
+        if (verifiedRestore) {
+          claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
       } else if (body.inventory && typeof body.inventory === 'object') {
         for (const itemId of VALID_ITEM_IDS) {
           const prevQty = economy.inventory[itemId] || 0;
@@ -1920,6 +2042,7 @@ async function startServer() {
         const myOffers = Array.from(tradeOffers.values()).filter((o) => o.toPersonalId === personalId);
         const myOutgoing = Array.from(tradeOffers.values()).filter((o) => o.fromPersonalId === personalId);
         const myParcels = parcels.get(personalId) || [];
+        const claimedList = Array.from(getClaimedMilestoneSet(personalId));
         res.status(statusCode).json({
           ok: statusCode < 400,
           error: statusCode >= 400 ? notice : undefined,
@@ -1930,7 +2053,8 @@ async function startServer() {
           tradeOffers: myOffers,
           outgoingTradeOffers: myOutgoing,
           parcels: myParcels,
-          claimedMilestones: Array.from(getClaimedMilestoneSet(personalId)),
+          claimedMilestones: claimedList,
+          economyProof: signEconomyProof(personalId, economy.coins, claimedList),
         });
       };
 
@@ -2029,12 +2153,10 @@ async function startServer() {
         sendTradeOffersSyncToPersonalId(personalId);
         broadcastLobbyPositions();
 
-        if (databaseEnabled) {
-          await Promise.all([
-            upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy),
-            upsertEconomy(personalId, playerName || personalId, economy),
-          ]);
-        }
+        await Promise.all([
+          upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy),
+          upsertEconomy(personalId, playerName || personalId, economy),
+        ]);
         respondWithState(buyerNotice);
         return;
       }
@@ -2102,7 +2224,7 @@ async function startServer() {
           message,
           sentAt: new Date().toISOString(),
         };
-        const targetParcels = parcels.get(targetPersonalId) || (databaseEnabled ? await loadPendingParcels(targetPersonalId) : []);
+        const targetParcels = parcels.get(targetPersonalId) || (await loadPendingParcels(targetPersonalId));
         targetParcels.push(parcel);
         parcels.set(targetPersonalId, targetParcels);
 
@@ -2113,26 +2235,24 @@ async function startServer() {
         sendEconomyStateToPersonalId(personalId);
         broadcastLobbyPositions();
 
-        if (databaseEnabled) {
-          await Promise.all([
-            createParcel(targetPersonalId, parcel),
-            upsertEconomy(personalId, playerName || personalId, economy),
-          ]);
-        }
+        await Promise.all([
+          createParcel(targetPersonalId, parcel),
+          upsertEconomy(personalId, playerName || personalId, economy),
+        ]);
         respondWithState(`Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
         return;
       }
 
       if (action === 'post:claim') {
         const parcelId = String(body.parcelId || '');
-        const targetParcels = parcels.get(personalId) || (databaseEnabled ? await loadPendingParcels(personalId) : []);
+        const targetParcels = parcels.get(personalId) || (await loadPendingParcels(personalId));
         const idx = targetParcels.findIndex((p) => p.id === parcelId);
         if (idx < 0) {
           respondWithState('Paket tidak ditemukan.', 404);
           return;
         }
         const [inMem] = targetParcels.splice(idx, 1);
-        const dbParcel = databaseEnabled ? await claimParcel(personalId, parcelId) : null;
+        const dbParcel = await claimParcel(personalId, parcelId);
         const parcel = dbParcel || (!databaseEnabled ? inMem : null);
         if (!parcel) {
           respondWithState('Paket tidak ditemukan atau sudah diambil.', 404);
@@ -2145,9 +2265,7 @@ async function startServer() {
         sendWsToPersonalId(personalId, { type: 'post:resolved', parcelId, summary: claimSummary });
         sendWsToPersonalId(personalId, { type: 'parcels:sync', parcels: targetParcels });
         broadcastLobbyPositions();
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         respondWithState(claimSummary);
         return;
       }
@@ -2177,9 +2295,8 @@ async function startServer() {
           createdAt: new Date().toISOString(),
         };
         marketListings.set(listing.id, listing);
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        saveDiskMarketListings(Array.from(marketListings.values()));
+        await upsertEconomy(personalId, playerName || personalId, economy);
         broadcastMarketState();
         respondWithState(`Terdaftar di Bursa Pemain: ${quantity}x ${item} (@${pricePerUnit} koin).`);
         return;
@@ -2210,6 +2327,7 @@ async function startServer() {
         economy.inventory[listing.item] = (economy.inventory[listing.item] || 0) + actualQty;
         listing.quantity -= actualQty;
         if (listing.quantity <= 0) marketListings.delete(listingId);
+        saveDiskMarketListings(Array.from(marketListings.values()));
         const sellerEconomy =
           economies.get(listing.sellerId) ||
           (await loadEconomy(listing.sellerId)) || { coins: 0, inventory: {} };
@@ -2219,12 +2337,10 @@ async function startServer() {
         deliverRealtimeNotice(listing.sellerId, `${playerName || personalId} membeli ${actualQty}x ${listing.item} (+${totalCost} koin)!`);
         broadcastMarketState();
         broadcastLobbyPositions();
-        if (databaseEnabled) {
-          await Promise.all([
-            upsertEconomy(personalId, playerName || personalId, economy),
-            upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy),
-          ]);
-        }
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy),
+        ]);
         respondWithState(`Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
         return;
       }
@@ -2237,10 +2353,9 @@ async function startServer() {
           return;
         }
         marketListings.delete(listingId);
+        saveDiskMarketListings(Array.from(marketListings.values()));
         economy.inventory[listing.item] = (economy.inventory[listing.item] || 0) + listing.quantity;
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         broadcastMarketState();
         respondWithState(`Listing ${listing.item} dikembalikan ke inventaris.`);
         return;
@@ -2256,9 +2371,7 @@ async function startServer() {
         economy.inventory.batu_bara -= 1;
         if (economy.inventory.batu_bara <= 0) delete economy.inventory.batu_bara;
         economy.coins += 120;
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         respondWithState('Berhasil mencetak +120 koin!');
         return;
       }
@@ -2281,9 +2394,7 @@ async function startServer() {
           if (economy.inventory[mat] <= 0) delete economy.inventory[mat];
         }
         economy.coins += offer.coins;
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         broadcastLobbyPositions();
         respondWithState(`+${offer.coins} Koin Nusantara dari ${offer.label}!`);
         return;
@@ -2316,9 +2427,7 @@ async function startServer() {
         }
         await markMilestoneClaimed(personalId, milestoneId);
         economy.coins += spec.coins;
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         broadcastLobbyPositions();
         respondWithState(`+${spec.coins} Koin dari ${spec.title}!`);
         return;
@@ -2336,9 +2445,7 @@ async function startServer() {
           return;
         }
         economy.coins -= tech.cost;
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName || personalId, economy);
-        }
+        await upsertEconomy(personalId, playerName || personalId, economy);
         respondWithState(`Koin digunakan untuk riset ${tech.name}.`);
         return;
       }
@@ -2569,20 +2676,27 @@ async function startServer() {
         };
         players.set(socketId, currentPlayer);
 
-        // Server-authoritative economy: NEVER trust client-claimed coins on join.
+        // Server-authoritative economy: NEVER trust unverified client-claimed coins on join.
         const storedEconomy = economies.get(personalId) || (await loadEconomy(personalId));
         const initialInventory = sanitizeInventory(msg.inventory);
         const cappedInitialInventory = Object.fromEntries(
           Object.entries(initialInventory).map(([k, v]) => [k, Math.min(40, v)]),
         );
-        const economy: EconomyState = storedEconomy || {
-          coins: 0,
-          inventory: cappedInitialInventory,
-        };
-        economies.set(personalId, economy);
-        if (databaseEnabled) {
-          await upsertEconomy(personalId, playerName, economy);
+        let economy: EconomyState;
+        if (storedEconomy) {
+          economy = storedEconomy;
+        } else {
+          const verifiedRestore = tryRestoreVerifiedEconomy(personalId, msg.economyRestore);
+          if (verifiedRestore) {
+            claimedMilestones.set(personalId, new Set(verifiedRestore.claimedMilestones));
+          }
+          economy = {
+            coins: verifiedRestore ? verifiedRestore.coins : 0,
+            inventory: cappedInitialInventory,
+          };
         }
+        economies.set(personalId, economy);
+        await upsertEconomy(personalId, playerName, economy);
         sendWs(ws, { type: 'lobby:welcome', socketId });
         sendWs(ws, {
           type: 'lobby:zone',
@@ -2703,9 +2817,7 @@ async function startServer() {
               _claimedMilestones: prevClaimed,
             };
             acc.updatedAt = new Date().toISOString();
-            if (databaseEnabled) {
-              await upsertAccount(acc);
-            }
+            await upsertAccount(acc);
           }
         }
         broadcastLobbyPositions();
@@ -2719,8 +2831,6 @@ async function startServer() {
         const changed = applyInventorySync(currentPlayer.personalId, msg.inventory);
         if (changed) {
           broadcastLobbyPositions();
-        }
-        if (databaseEnabled) {
           await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         }
         return;
@@ -2739,9 +2849,7 @@ async function startServer() {
         if (currentEconomy.inventory.batu_bara <= 0) delete currentEconomy.inventory.batu_bara;
         currentEconomy.coins += 120;
         sendEconomyState(currentPlayer);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         return;
       }
 
@@ -2770,9 +2878,7 @@ async function startServer() {
         sendEconomyState(currentPlayer);
         broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `+${offer.coins} Koin Nusantara dari ${offer.label}!`);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         return;
       }
 
@@ -2807,9 +2913,7 @@ async function startServer() {
         sendEconomyState(currentPlayer);
         broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `+${spec.coins} Koin dari ${spec.title}!`);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         return;
       }
 
@@ -2825,9 +2929,7 @@ async function startServer() {
         }
         currentEconomy.coins -= tech.cost;
         sendEconomyState(currentPlayer);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, currentEconomy);
         return;
       }
 
@@ -2861,9 +2963,7 @@ async function startServer() {
         };
         chatHistory.push(chatMsg);
         if (chatHistory.length > 60) chatHistory.shift();
-        if (databaseEnabled) {
-          await saveChatMessage(chatMsg);
-        }
+        await saveChatMessage(chatMsg);
         const worldSize = getCurrentWorldMetrics().worldSize;
         for (const p of players.values()) {
           if (channel === 'area') {
@@ -2901,10 +3001,9 @@ async function startServer() {
           createdAt: new Date().toISOString(),
         };
         marketListings.set(listing.id, listing);
+        saveDiskMarketListings(Array.from(marketListings.values()));
         sendEconomyState(currentPlayer);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
         broadcastMarketState();
         sendEconomyNotice(currentPlayer, `Terdaftar di Bursa Pemain: ${quantity}x ${item} (@${pricePerUnit} koin).`);
         return;
@@ -2938,6 +3037,7 @@ async function startServer() {
         if (listing.quantity <= 0) {
           marketListings.delete(listingId);
         }
+        saveDiskMarketListings(Array.from(marketListings.values()));
         sendEconomyState(currentPlayer);
         const sellerEconomy =
           economies.get(listing.sellerId) ||
@@ -2949,12 +3049,10 @@ async function startServer() {
         broadcastMarketState();
         broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `Berhasil membeli ${actualQty}x ${listing.item} dari ${listing.sellerName}.`);
-        if (databaseEnabled) {
-          await Promise.all([
-            upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy),
-            upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy),
-          ]);
-        }
+        await Promise.all([
+          upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy),
+          upsertEconomy(listing.sellerId, listing.sellerName, sellerEconomy),
+        ]);
         return;
       }
 
@@ -2967,11 +3065,10 @@ async function startServer() {
           return;
         }
         marketListings.delete(listingId);
+        saveDiskMarketListings(Array.from(marketListings.values()));
         sellerEconomy.inventory[listing.item] = (sellerEconomy.inventory[listing.item] || 0) + listing.quantity;
         sendEconomyState(currentPlayer);
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, sellerEconomy);
         broadcastMarketState();
         sendEconomyNotice(currentPlayer, `Listing ${listing.item} dikembalikan ke inventaris.`);
         return;
@@ -3080,12 +3177,10 @@ async function startServer() {
         sendEconomyNotice(currentPlayer, buyerSummary);
         broadcastLobbyPositions();
 
-        if (databaseEnabled) {
-          await Promise.all([
-            upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy),
-            upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy),
-          ]);
-        }
+        await Promise.all([
+          upsertEconomy(offer.fromPersonalId, offer.fromName, sellerEconomy),
+          upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, buyerEconomy),
+        ]);
         return;
       }
 
@@ -3156,7 +3251,7 @@ async function startServer() {
           message,
           sentAt: new Date().toISOString(),
         };
-        const targetParcels = parcels.get(targetPersonalId) || (databaseEnabled ? await loadPendingParcels(targetPersonalId) : []);
+        const targetParcels = parcels.get(targetPersonalId) || (await loadPendingParcels(targetPersonalId));
         targetParcels.push(parcel);
         parcels.set(targetPersonalId, targetParcels);
         const parcelNotice = `Paket masuk dari ${currentPlayer.playerName}: ${quantity}x ${item}.`;
@@ -3166,12 +3261,10 @@ async function startServer() {
         sendEconomyState(currentPlayer);
         broadcastLobbyPositions();
         sendEconomyNotice(currentPlayer, `Paket ${quantity}x ${item} dikirim kepada ${targetPersonalId}.`);
-        if (databaseEnabled) {
-          await Promise.all([
-            createParcel(targetPersonalId, parcel),
-            upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, senderEconomy),
-          ]);
-        }
+        await Promise.all([
+          createParcel(targetPersonalId, parcel),
+          upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, senderEconomy),
+        ]);
         return;
       }
 
@@ -3184,9 +3277,7 @@ async function startServer() {
           return;
         }
         const [inMemoryParcel] = targetParcels.splice(parcelIndex, 1);
-        const claimedDbParcel = databaseEnabled
-          ? await claimParcel(currentPlayer.personalId, parcelId)
-          : null;
+        const claimedDbParcel = await claimParcel(currentPlayer.personalId, parcelId);
         const parcel = claimedDbParcel || (!databaseEnabled ? inMemoryParcel : null);
         if (!parcel) {
           sendEconomyNotice(currentPlayer, 'Paket tidak ditemukan.');
@@ -3202,9 +3293,7 @@ async function startServer() {
         sendWsToPersonalId(currentPlayer.personalId, { type: 'parcels:sync', parcels: targetParcels });
         sendEconomyNotice(currentPlayer, claimSummary);
         broadcastLobbyPositions();
-        if (databaseEnabled) {
-          await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, economy);
-        }
+        await upsertEconomy(currentPlayer.personalId, currentPlayer.playerName, economy);
         return;
       }
 

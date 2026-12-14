@@ -1483,6 +1483,8 @@ export interface PlayerProfile {
   level: number;
   xp: number;
   coins: number;
+  economyProof?: string;
+  claimedMilestones?: string[];
   unlockedTechs: string[];
   inventory: Record<string, number>;
   vault: Record<string, number>;

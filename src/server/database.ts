@@ -1,4 +1,7 @@
+import crypto from 'crypto';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import path from 'path';
 import pg from 'pg';
 
 dotenv.config();
@@ -38,8 +41,111 @@ export interface StoredAccount {
   profileSnapshot: Record<string, unknown>;
 }
 
+export interface StoredMarketListing {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerEra: string;
+  item: string;
+  quantity: number;
+  pricePerUnit: number;
+  createdAt: string;
+}
+
+interface DiskWorldStore {
+  version: 1;
+  signingSecret: string;
+  accounts: Record<string, StoredAccount>;
+  economies: Record<string, StoredEconomy>;
+  parcels: Record<string, StoredParcel[]>;
+  marketListings: StoredMarketListing[];
+  chat: StoredChatMessage[];
+}
+
 let pool: pg.Pool | null = null;
 export let databaseEnabled = false;
+
+const DEFAULT_DATA_PATH = path.resolve(process.cwd(), '.data', 'techonline-world.json');
+let diskStorePath = process.env.WORLD_DATA_FILE?.trim()
+  ? path.resolve(process.env.WORLD_DATA_FILE.trim())
+  : DEFAULT_DATA_PATH;
+
+let diskStore: DiskWorldStore = {
+  version: 1,
+  signingSecret: '',
+  accounts: {},
+  economies: {},
+  parcels: {},
+  marketListings: [],
+  chat: [],
+};
+
+let diskLoaded = false;
+
+function ensureDiskLoaded(): void {
+  if (diskLoaded) return;
+  diskLoaded = true;
+  try {
+    if (fs.existsSync(diskStorePath)) {
+      const raw = fs.readFileSync(diskStorePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<DiskWorldStore>;
+      diskStore = {
+        version: 1,
+        signingSecret:
+          typeof parsed.signingSecret === 'string' && parsed.signingSecret.length >= 32
+            ? parsed.signingSecret
+            : crypto.randomBytes(32).toString('hex'),
+        accounts: parsed.accounts && typeof parsed.accounts === 'object' ? parsed.accounts : {},
+        economies: parsed.economies && typeof parsed.economies === 'object' ? parsed.economies : {},
+        parcels: parsed.parcels && typeof parsed.parcels === 'object' ? parsed.parcels : {},
+        marketListings: Array.isArray(parsed.marketListings) ? parsed.marketListings : [],
+        chat: Array.isArray(parsed.chat) ? parsed.chat : [],
+      };
+      return;
+    }
+  } catch (err) {
+    console.warn('[TechOnline] Gagal membaca file penyimpanan lokal, membuat berkas baru:', err);
+  }
+  diskStore = {
+    version: 1,
+    signingSecret: crypto.randomBytes(32).toString('hex'),
+    accounts: {},
+    economies: {},
+    parcels: {},
+    marketListings: [],
+    chat: [],
+  };
+  flushDiskStore();
+}
+
+function flushDiskStore(): void {
+  try {
+    const dir = path.dirname(diskStorePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${diskStorePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(diskStore), 'utf8');
+    fs.renameSync(tmpPath, diskStorePath);
+  } catch (err) {
+    console.warn('[TechOnline] Gagal menulis penyimpanan lokal:', err);
+  }
+}
+
+export function setLocalStorePathForTesting(customPath: string): void {
+  diskStorePath = path.resolve(customPath);
+  diskLoaded = false;
+  ensureDiskLoaded();
+}
+
+export function getServerSigningSecret(): string {
+  ensureDiskLoaded();
+  if (!diskStore.signingSecret) {
+    diskStore.signingSecret = crypto.randomBytes(32).toString('hex');
+    flushDiskStore();
+  }
+  return diskStore.signingSecret;
+}
 
 async function disablePool(reason: string): Promise<void> {
   const activePool = pool;
@@ -52,10 +158,12 @@ async function disablePool(reason: string): Promise<void> {
       // ignore cleanup error
     }
   }
+  ensureDiskLoaded();
   console.info(`[TechOnline] ${reason}`);
 }
 
 export async function initializeDatabase(): Promise<void> {
+  ensureDiskLoaded();
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) {
     databaseEnabled = false;
@@ -72,7 +180,7 @@ export async function initializeDatabase(): Promise<void> {
     });
 
     pool.on('error', () => {
-      void disablePool('Koneksi PostgreSQL terputus, beralih ke penyimpanan lokal.');
+      void disablePool('Koneksi PostgreSQL terputus, beralih ke penyimpanan disk lokal.');
     });
 
     await pool.query(`
@@ -141,12 +249,15 @@ export async function initializeDatabase(): Promise<void> {
 
     databaseEnabled = true;
   } catch {
-    await disablePool('PostgreSQL tidak terjangkau — menggunakan penyimpanan lokal in-memory.');
+    await disablePool('PostgreSQL tidak terjangkau — menggunakan penyimpanan disk lokal.');
   }
 }
 
 export async function loadChatHistory(limit = 40): Promise<StoredChatMessage[]> {
-  if (!pool) return [];
+  ensureDiskLoaded();
+  if (!pool) {
+    return diskStore.chat.slice(-limit);
+  }
   try {
     const result = await pool.query<{
       id: string;
@@ -172,12 +283,20 @@ export async function loadChatHistory(limit = 40): Promise<StoredChatMessage[]> 
       timestamp: row.created_at.toISOString(),
     }));
   } catch {
-    await disablePool('Gagal membaca riwayat chat PostgreSQL — beralih ke penyimpanan lokal.');
-    return [];
+    await disablePool('Gagal membaca riwayat chat PostgreSQL — beralih ke penyimpanan disk lokal.');
+    return diskStore.chat.slice(-limit);
   }
 }
 
 export async function saveChatMessage(message: StoredChatMessage): Promise<void> {
+  ensureDiskLoaded();
+  if (!diskStore.chat.some((m) => m.id === message.id)) {
+    diskStore.chat.push(message);
+    if (diskStore.chat.length > 80) {
+      diskStore.chat.splice(0, diskStore.chat.length - 80);
+    }
+    flushDiskStore();
+  }
   if (!pool) return;
   try {
     await pool.query(
@@ -189,12 +308,21 @@ export async function saveChatMessage(message: StoredChatMessage): Promise<void>
       [message.id, message.senderId, message.senderName, message.text, message.timestamp],
     );
   } catch {
-    await disablePool('Gagal menyimpan chat ke PostgreSQL — beralih ke penyimpanan lokal.');
+    await disablePool('Gagal menyimpan chat ke PostgreSQL — beralih ke penyimpanan disk lokal.');
   }
 }
 
 export async function loadEconomy(personalId: string): Promise<StoredEconomy | null> {
-  if (!pool) return null;
+  ensureDiskLoaded();
+  if (!pool) {
+    const local = diskStore.economies[personalId];
+    return local
+      ? {
+          coins: Math.max(0, Math.floor(Number(local.coins) || 0)),
+          inventory: { ...(local.inventory || {}) },
+        }
+      : null;
+  }
   try {
     const result = await pool.query<{ coins: string; inventory: Record<string, number> }>(
       `
@@ -210,8 +338,14 @@ export async function loadEconomy(personalId: string): Promise<StoredEconomy | n
       inventory: result.rows[0].inventory || {},
     };
   } catch {
-    await disablePool('Gagal memuat ekonomi PostgreSQL — beralih ke penyimpanan lokal.');
-    return null;
+    await disablePool('Gagal memuat ekonomi PostgreSQL — beralih ke penyimpanan disk lokal.');
+    const local = diskStore.economies[personalId];
+    return local
+      ? {
+          coins: Math.max(0, Math.floor(Number(local.coins) || 0)),
+          inventory: { ...(local.inventory || {}) },
+        }
+      : null;
   }
 }
 
@@ -220,6 +354,14 @@ export async function upsertEconomy(
   playerName: string,
   economy: StoredEconomy,
 ): Promise<void> {
+  ensureDiskLoaded();
+  const normalized: StoredEconomy = {
+    coins: Math.max(0, Math.floor(Number(economy.coins) || 0)),
+    inventory: { ...(economy.inventory || {}) },
+  };
+  diskStore.economies[personalId] = normalized;
+  flushDiskStore();
+
   if (!pool) return;
   try {
     await pool.query(
@@ -232,15 +374,47 @@ export async function upsertEconomy(
         inventory = EXCLUDED.inventory,
         updated_at = NOW()
     `,
-      [personalId, playerName, economy.coins, JSON.stringify(economy.inventory)],
+      [personalId, playerName, normalized.coins, JSON.stringify(normalized.inventory)],
     );
   } catch {
-    await disablePool('Gagal menyinkronkan ekonomi ke PostgreSQL — beralih ke penyimpanan lokal.');
+    await disablePool('Gagal menyinkronkan ekonomi ke PostgreSQL — beralih ke penyimpanan disk lokal.');
   }
 }
 
+export function loadAllDiskEconomies(): Record<string, StoredEconomy> {
+  ensureDiskLoaded();
+  return Object.fromEntries(
+    Object.entries(diskStore.economies).map(([id, eco]) => [
+      id,
+      {
+        coins: Math.max(0, Math.floor(Number(eco.coins) || 0)),
+        inventory: { ...(eco.inventory || {}) },
+      },
+    ]),
+  );
+}
+
+export function loadAllDiskAccounts(): Record<string, StoredAccount> {
+  ensureDiskLoaded();
+  return { ...diskStore.accounts };
+}
+
+export function loadDiskMarketListings(): StoredMarketListing[] {
+  ensureDiskLoaded();
+  return [...diskStore.marketListings];
+}
+
+export function saveDiskMarketListings(listings: StoredMarketListing[]): void {
+  ensureDiskLoaded();
+  diskStore.marketListings = listings.map((item) => ({ ...item }));
+  flushDiskStore();
+}
+
 export async function loadPendingParcels(recipientId: string): Promise<StoredParcel[]> {
-  if (!pool) return [];
+  ensureDiskLoaded();
+  if (!pool) {
+    return [...(diskStore.parcels[recipientId] || [])];
+  }
   try {
     const result = await pool.query<{
       id: string;
@@ -267,12 +441,19 @@ export async function loadPendingParcels(recipientId: string): Promise<StoredPar
       sentAt: row.sent_at.toISOString(),
     }));
   } catch {
-    await disablePool('Gagal memuat paket PostgreSQL — beralih ke penyimpanan lokal.');
-    return [];
+    await disablePool('Gagal memuat paket PostgreSQL — beralih ke penyimpanan disk lokal.');
+    return [...(diskStore.parcels[recipientId] || [])];
   }
 }
 
 export async function createParcel(recipientId: string, parcel: StoredParcel): Promise<void> {
+  ensureDiskLoaded();
+  const list = diskStore.parcels[recipientId] || [];
+  if (!list.some((p) => p.id === parcel.id)) {
+    list.push({ ...parcel });
+    diskStore.parcels[recipientId] = list;
+    flushDiskStore();
+  }
   if (!pool) return;
   try {
     await pool.query(
@@ -291,7 +472,7 @@ export async function createParcel(recipientId: string, parcel: StoredParcel): P
       ],
     );
   } catch {
-    await disablePool('Gagal menyimpan paket ke PostgreSQL — beralih ke penyimpanan lokal.');
+    await disablePool('Gagal menyimpan paket ke PostgreSQL — beralih ke penyimpanan disk lokal.');
   }
 }
 
@@ -299,7 +480,16 @@ export async function claimParcel(
   recipientId: string,
   parcelId: string,
 ): Promise<StoredParcel | null> {
-  if (!pool) return null;
+  ensureDiskLoaded();
+  if (!pool) {
+    const list = diskStore.parcels[recipientId] || [];
+    const idx = list.findIndex((p) => p.id === parcelId);
+    if (idx < 0) return null;
+    const [claimed] = list.splice(idx, 1);
+    diskStore.parcels[recipientId] = list;
+    flushDiskStore();
+    return claimed;
+  }
   let client: pg.PoolClient | null = null;
   try {
     client = await pool.connect();
@@ -363,15 +553,24 @@ export async function claimParcel(
         // ignore rollback error
       }
     }
-    await disablePool('Gagal klaim paket di PostgreSQL — beralih ke penyimpanan lokal.');
-    return null;
+    await disablePool('Gagal klaim paket di PostgreSQL — beralih ke penyimpanan disk lokal.');
+    const list = diskStore.parcels[recipientId] || [];
+    const idx = list.findIndex((p) => p.id === parcelId);
+    if (idx < 0) return null;
+    const [claimed] = list.splice(idx, 1);
+    diskStore.parcels[recipientId] = list;
+    flushDiskStore();
+    return claimed;
   } finally {
     client?.release();
   }
 }
 
 export async function loadAccount(personalId: string): Promise<StoredAccount | null> {
-  if (!pool) return null;
+  ensureDiskLoaded();
+  if (!pool) {
+    return diskStore.accounts[personalId] ? { ...diskStore.accounts[personalId] } : null;
+  }
   try {
     const result = await pool.query<{
       personal_id: string;
@@ -399,12 +598,22 @@ export async function loadAccount(personalId: string): Promise<StoredAccount | n
       profileSnapshot: row.profile_snapshot || {},
     };
   } catch {
-    await disablePool('Gagal memuat akun PostgreSQL — beralih ke penyimpanan lokal.');
-    return null;
+    await disablePool('Gagal memuat akun PostgreSQL — beralih ke penyimpanan disk lokal.');
+    return diskStore.accounts[personalId] ? { ...diskStore.accounts[personalId] } : null;
   }
 }
 
 export async function upsertAccount(account: StoredAccount): Promise<void> {
+  ensureDiskLoaded();
+  diskStore.accounts[account.personalId] = {
+    personalId: account.personalId,
+    playerName: account.playerName,
+    secretHash: account.secretHash,
+    pinSalt: account.pinSalt,
+    pinHash: account.pinHash,
+    profileSnapshot: { ...(account.profileSnapshot || {}) },
+  };
+  flushDiskStore();
   if (!pool) return;
   try {
     await pool.query(
@@ -429,7 +638,7 @@ export async function upsertAccount(account: StoredAccount): Promise<void> {
       ],
     );
   } catch {
-    await disablePool('Gagal menyimpan akun ke PostgreSQL — beralih ke penyimpanan lokal.');
+    await disablePool('Gagal menyimpan akun ke PostgreSQL — beralih ke penyimpanan disk lokal.');
   }
 }
 

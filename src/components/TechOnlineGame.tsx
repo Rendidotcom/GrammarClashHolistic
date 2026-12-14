@@ -938,7 +938,12 @@ export function TechOnlineGame() {
     profile?.name || '',
     profile?.accountSecret || '',
     sessionToken,
-    { coins: profile?.coins || 0, inventory: profile?.inventory || {} },
+    {
+      coins: profile?.coins || 0,
+      inventory: profile?.inventory || {},
+      claimedMilestones: profile?.claimedMilestones || [],
+      economyProof: profile?.economyProof || '',
+    },
     visualProfile,
   );
   const audio = useGameAudio();
@@ -1070,16 +1075,33 @@ export function TechOnlineGame() {
 
   useEffect(() => {
     if (!profile || !social.economyUpdate) return;
+    const nextProfile: PlayerProfile = {
+      ...profile,
+      coins: social.economyUpdate.coins ?? profile.coins,
+      inventory: social.economyUpdate.inventory ?? profile.inventory,
+      economyProof: social.economyUpdate.economyProof ?? profile.economyProof,
+      claimedMilestones:
+        social.claimedMilestones.length > 0
+          ? social.claimedMilestones
+          : profile.claimedMilestones,
+      lastSavedAt: new Date().toISOString(),
+    };
+    safeSetStorage(STORAGE_KEY, JSON.stringify({ ...profiles, [profile.id]: nextProfile }));
     setProfile((current) =>
       current
         ? {
             ...current,
             coins: social.economyUpdate?.coins ?? current.coins,
             inventory: social.economyUpdate?.inventory ?? current.inventory,
+            economyProof: social.economyUpdate?.economyProof ?? current.economyProof,
+            claimedMilestones:
+              social.claimedMilestones.length > 0
+                ? social.claimedMilestones
+                : current.claimedMilestones,
           }
         : current,
     );
-  }, [social.economyUpdate]);
+  }, [social.economyUpdate, social.claimedMilestones]);
 
   useEffect(() => {
     if (!profile) return;
@@ -1151,6 +1173,11 @@ export function TechOnlineGame() {
           pin,
           forceTakeover: Boolean(forceTakeover),
           previousSessionToken: previousSessionToken || undefined,
+          economyRestore: {
+            coins: baseProfile.coins,
+            claimedMilestones: baseProfile.claimedMilestones || [],
+            economyProof: baseProfile.economyProof || '',
+          },
           profileSnapshot: localSaved
             ? {
                 era: getPlayerEra(localSaved.unlockedTechs),
@@ -1181,6 +1208,8 @@ export function TechOnlineGame() {
         sessionToken?: string;
         playerName?: string;
         economy?: { coins: number; inventory: Record<string, number> } | null;
+        economyProof?: string;
+        claimedMilestones?: string[];
         profileSnapshot?: Partial<PlayerProfile>;
       } = {};
       if (rawText) {
@@ -1219,6 +1248,11 @@ export function TechOnlineGame() {
         id: cleanId,
         name: data.playerName || baseProfile.name,
         coins: data.economy?.coins ?? baseProfile.coins,
+        economyProof: data.economyProof ?? baseProfile.economyProof,
+        claimedMilestones:
+          Array.isArray(data.claimedMilestones) && data.claimedMilestones.length > 0
+            ? data.claimedMilestones
+            : baseProfile.claimedMilestones,
         inventory:
           data.economy && Object.keys(data.economy.inventory || {}).length > 0
             ? data.economy.inventory
