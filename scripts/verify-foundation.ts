@@ -10,6 +10,7 @@ import {
   isDangerMountainZone,
   isPeacefulVillageZone,
   resolveRespawnSavePoint,
+  selectNextAutoTarget,
 } from '../src/utils/worldMath.ts';
 import { evaluateSkillAvailability, FISH_SPECIES, WILD_BEAST_SPECIES } from '../src/gameData.ts';
 
@@ -739,6 +740,31 @@ function runFoundationChecks() {
   assert.deepEqual({ x: originSave.x, z: originSave.z, isHome: originSave.isHome }, { x: 0, z: 0, isHome: false });
   const homeSave = resolveRespawnSavePoint(2, { x: 24, z: -18 });
   assert.deepEqual({ x: homeSave.x, z: homeSave.z, isHome: homeSave.isHome }, { x: 24, z: -18, isHome: true });
+
+  // 7. Kontrak Auto Kumpul & Auto Berburu (Manual vs Gather vs Hunt vs Both)
+  const sampleNodes = [
+    { id: 'n-collected', wx: 1, wz: 1, collected: true },
+    { id: 'n-near', wx: 6, wz: 0, collected: false },
+    { id: 'n-far', wx: 30, wz: 0, collected: false },
+  ];
+  const sampleAnimals = [
+    { id: 'a-dead', wx: 2, wz: 0, health: 0, isAggro: true },
+    { id: 'a-far', wx: 25, wz: 0, health: 40, isAggro: false },
+    { id: 'a-aggro', wx: 10, wz: 0, health: 35, isAggro: true },
+  ];
+  assert.equal(selectNextAutoTarget('manual', 0, 0, 160, sampleNodes, sampleAnimals), null);
+  assert.equal(selectNextAutoTarget('gather', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'n-near');
+  assert.equal(selectNextAutoTarget('hunt', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'a-aggro');
+  // Saat mode 'both' dan ada hewan aggro dalam <=12m, dahulukan hewan aggro
+  assert.equal(selectNextAutoTarget('both', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'a-aggro');
+  // Saat hewan tidak aggro & jauh, mode 'both' memilih sumber daya terdekat
+  const calmAnimals = [{ id: 'a-calm', wx: 20, wz: 0, health: 40, isAggro: false }];
+  assert.equal(selectNextAutoTarget('both', 0, 0, 160, sampleNodes, calmAnimals)?.id, 'n-near');
+  // Saat semua sumber daya sudah dikumpulkan, mode 'gather' mengembalikan null tanpa crash
+  assert.equal(
+    selectNextAutoTarget('gather', 0, 0, 160, [{ id: 'n1', wx: 2, wz: 2, collected: true }], calmAnimals),
+    null,
+  );
 
   console.log('TECHONLINE FOUNDATION VERIFIED: All checks passed!');
 }

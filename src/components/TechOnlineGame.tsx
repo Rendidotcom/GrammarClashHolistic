@@ -14,6 +14,7 @@ import {
   Fish,
   Flame,
   Hammer,
+  Hand,
   Heart,
   Home,
   KeyRound,
@@ -29,12 +30,14 @@ import {
   Moon,
   Package,
   Pickaxe,
+  Repeat,
   Rocket,
   Send,
   ShieldCheck,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
+  Square,
   Store,
   Sun,
   Sunset,
@@ -84,6 +87,7 @@ import {
 } from '../gameData';
 import {
   WorldScene,
+  type AutoActionMode,
   type ResourceType,
   type SkillType,
   type WeatherMode,
@@ -841,6 +845,7 @@ export function TechOnlineGame() {
   const [timeMode, setTimeMode] = useState<'auto' | 'day' | 'dusk' | 'night'>('auto');
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
   const [bloomEnabled, setBloomEnabled] = useState(true);
+  const [autoMode, setAutoMode] = useState<AutoActionMode>('manual');
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [combatState, setCombatState] = useState<{ active: boolean; boss: boolean }>({
     active: false,
@@ -1287,6 +1292,7 @@ export function TechOnlineGame() {
     safeRemoveSessionStorage(ACTIVE_KEY);
     safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
     setSessionToken('');
+    setAutoMode('manual');
     setProfile(null);
     setLoginError('');
     if (active) {
@@ -1468,6 +1474,7 @@ export function TechOnlineGame() {
       const nextHealth = Math.max(0, current.health - damage);
       if (nextHealth === 0 && !isRespawningRef.current) {
         isRespawningRef.current = true;
+        setAutoMode('manual');
         const savePoint = resolveRespawnSavePoint(current.homeTier, current.homePos);
         window.setTimeout(() => {
           setProfile((latest) =>
@@ -2093,6 +2100,32 @@ export function TechOnlineGame() {
     });
   };
 
+  const selectManualMode = () => {
+    setAutoMode((prev) => {
+      if (prev !== 'manual') {
+        setToast('Mode Manual aktif. Gerak dan serang secara manual.');
+      }
+      return 'manual';
+    });
+  };
+
+  const toggleAutoMode = (mode: Exclude<AutoActionMode, 'manual'>) => {
+    setAutoMode((prev) => {
+      if (prev === mode) {
+        setToast('Mode otomatis dihentikan (kembali ke Manual).');
+        return 'manual';
+      }
+      const label =
+        mode === 'gather'
+          ? 'Auto Kumpul aktif — mengumpulkan sumber daya terus-menerus sampai dihentikan.'
+          : mode === 'hunt'
+            ? 'Auto Berburu aktif — memburu hewan buas terus-menerus sampai dihentikan.'
+            : 'Auto Kumpul & Berburu aktif — mengumpulkan & berburu otomatis sampai dihentikan.';
+      setToast(label);
+      return mode;
+    });
+  };
+
   const inventoryKeys = profile ? Object.keys(profile.inventory).filter((k) => (profile.inventory[k] || 0) > 0) : [];
 
   useEffect(() => {
@@ -2126,6 +2159,12 @@ export function TechOnlineGame() {
         }
       } else if (e.key === '7') {
         worldRef.current?.castFishingNearest();
+      } else if (e.key === '8') {
+        toggleAutoMode('gather');
+      } else if (e.key === '9') {
+        toggleAutoMode('hunt');
+      } else if (e.key === '0') {
+        selectManualMode();
       } else if (e.key === 'z' || e.key === 'Z') {
         castElementalSkill('fire');
       } else if (e.key === 'x' || e.key === 'X') {
@@ -2451,6 +2490,7 @@ export function TechOnlineGame() {
             timeMode={timeMode}
             weatherMode={weatherMode}
             bloomEnabled={bloomEnabled}
+            autoMode={activeQuizTech ? 'manual' : autoMode}
             onCollect={collectResource}
             onMove={social.sendMove}
             onFarmPlot={interactWithFarmPlot}
@@ -3157,10 +3197,75 @@ export function TechOnlineGame() {
                 {isFullModeActive ? <Minimize size={13} /> : <Maximize size={13} />}
                 <span>{isFullModeActive ? 'Minimize' : 'Full Screen'}</span>
               </button>
+              {hudHidden && autoMode !== 'manual' && (
+                <button
+                  type="button"
+                  className="hud-toggle-btn auto-stop-chip"
+                  onClick={selectManualMode}
+                  title="Hentikan mode otomatis dan kembali ke Manual (0)"
+                >
+                  <Square size={12} />
+                  <span>Hentikan Auto</span>
+                </button>
+              )}
             </div>
 
             {!hudHidden && (
               <>
+                <div className="auto-action-bar" role="group" aria-label="Pilih Mode Kumpul dan Berburu">
+                  <button
+                    type="button"
+                    className={autoMode === 'manual' ? 'active' : ''}
+                    aria-pressed={autoMode === 'manual'}
+                    onClick={selectManualMode}
+                    title="Mode Manual: gerak & klik target sendiri (Tombol 0)"
+                  >
+                    <Hand size={13} />
+                    <span>Manual</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={autoMode === 'gather' ? 'active' : ''}
+                    aria-pressed={autoMode === 'gather'}
+                    onClick={() => toggleAutoMode('gather')}
+                    title="Sekali klik: otomatis mengumpulkan sumber daya sampai dihentikan (Tombol 8)"
+                  >
+                    <Pickaxe size={13} />
+                    <span>Auto Kumpul</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={autoMode === 'hunt' ? 'active' : ''}
+                    aria-pressed={autoMode === 'hunt'}
+                    onClick={() => toggleAutoMode('hunt')}
+                    title="Sekali klik: otomatis berburu hewan buas sampai dihentikan (Tombol 9)"
+                  >
+                    <Swords size={13} />
+                    <span>Auto Berburu</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={autoMode === 'both' ? 'active' : ''}
+                    aria-pressed={autoMode === 'both'}
+                    onClick={() => toggleAutoMode('both')}
+                    title="Sekali klik: otomatis mengumpulkan & berburu bergantian sampai dihentikan"
+                  >
+                    <Repeat size={13} />
+                    <span>Auto Kumpul &amp; Berburu</span>
+                  </button>
+                  {autoMode !== 'manual' && (
+                    <button
+                      type="button"
+                      className="auto-stop-btn"
+                      onClick={selectManualMode}
+                      title="Hentikan mode otomatis sekarang (Tombol 0)"
+                    >
+                      <Square size={12} />
+                      <span>Hentikan</span>
+                    </button>
+                  )}
+                </div>
+
                 <div className="skill-strip" role="toolbar" aria-label="Jurus Elemen & Pemulihan Survival">
                   {(['fire', 'ice', 'lightning', 'heal'] as ElementalSkillId[]).map((skillId) => {
                     const availability = evaluateSkillAvailability(skillId, profile);
@@ -3196,12 +3301,22 @@ export function TechOnlineGame() {
                   })}
                 </div>
                 <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
-                <button type="button" onClick={() => worldRef.current?.gatherNearest()} title="Kumpulkan sumber daya terdekat (Spasi)">
+                <button
+                  type="button"
+                  className={autoMode === 'gather' || autoMode === 'both' ? 'active' : ''}
+                  onClick={() => worldRef.current?.gatherNearest()}
+                  title="Kumpulkan sumber daya terdekat sekali (1 / Spasi)"
+                >
                   <Pickaxe size={17} />
                   <span>Kumpul</span>
                   <kbd>1</kbd>
                 </button>
-                <button type="button" onClick={() => worldRef.current?.attackNearest()} title="Serang hewan liar terdekat">
+                <button
+                  type="button"
+                  className={autoMode === 'hunt' || autoMode === 'both' ? 'active' : ''}
+                  onClick={() => worldRef.current?.attackNearest()}
+                  title="Serang hewan liar terdekat sekali (2)"
+                >
                   <Swords size={17} />
                   <span>Berburu</span>
                   <kbd>2</kbd>

@@ -298,3 +298,87 @@ export function resolveRespawnSavePoint(
   };
 }
 
+export type AutoActionMode = 'manual' | 'gather' | 'hunt' | 'both';
+
+export interface AutoTargetNodeInput {
+  id: string;
+  wx: number;
+  wz: number;
+  collected: boolean;
+}
+
+export interface AutoTargetAnimalInput {
+  id: string;
+  wx: number;
+  wz: number;
+  health: number;
+  isAggro?: boolean;
+}
+
+export type AutoTargetSelection =
+  | { kind: 'node'; id: string; dist: number }
+  | { kind: 'animal'; id: string; dist: number };
+
+/**
+ * Memilih target otomatis terdekat (sumber daya alam atau hewan buas)
+ * berdasarkan mode yang dipilih pemain.
+ */
+export function selectNextAutoTarget(
+  mode: AutoActionMode,
+  playerX: number,
+  playerZ: number,
+  worldSize: number,
+  nodes: readonly AutoTargetNodeInput[],
+  animals: readonly AutoTargetAnimalInput[],
+): AutoTargetSelection | null {
+  if (mode === 'manual') return null;
+
+  let bestNode: { id: string; dist: number } | null = null;
+  if (mode === 'gather' || mode === 'both') {
+    for (const node of nodes) {
+      if (node.collected) continue;
+      const dist = wrappedDistance(node.wx, node.wz, playerX, playerZ, worldSize);
+      if (!bestNode || dist < bestNode.dist) {
+        bestNode = { id: node.id, dist };
+      }
+    }
+  }
+
+  let bestAnimal: { id: string; dist: number } | null = null;
+  let bestAggroAnimal: { id: string; dist: number } | null = null;
+  if (mode === 'hunt' || mode === 'both') {
+    for (const animal of animals) {
+      if (animal.health <= 0) continue;
+      const dist = wrappedDistance(animal.wx, animal.wz, playerX, playerZ, worldSize);
+      if (!bestAnimal || dist < bestAnimal.dist) {
+        bestAnimal = { id: animal.id, dist };
+      }
+      if (animal.isAggro && dist <= 14 && (!bestAggroAnimal || dist < bestAggroAnimal.dist)) {
+        bestAggroAnimal = { id: animal.id, dist };
+      }
+    }
+  }
+
+  if (mode === 'gather') {
+    return bestNode ? { kind: 'node', id: bestNode.id, dist: bestNode.dist } : null;
+  }
+
+  if (mode === 'hunt') {
+    const chosen = bestAggroAnimal || bestAnimal;
+    return chosen ? { kind: 'animal', id: chosen.id, dist: chosen.dist } : null;
+  }
+
+  // Mode 'both': utamakan hewan buas yang sedang mengejar di jarak dekat (<= 12m),
+  // selain itu pilih target terdekat (hewan atau sumber daya).
+  if (bestAggroAnimal && bestAggroAnimal.dist <= 12) {
+    return { kind: 'animal', id: bestAggroAnimal.id, dist: bestAggroAnimal.dist };
+  }
+  if (bestAnimal && bestNode) {
+    return bestAnimal.dist <= bestNode.dist + 1.5
+      ? { kind: 'animal', id: bestAnimal.id, dist: bestAnimal.dist }
+      : { kind: 'node', id: bestNode.id, dist: bestNode.dist };
+  }
+  if (bestNode) return { kind: 'node', id: bestNode.id, dist: bestNode.dist };
+  if (bestAnimal) return { kind: 'animal', id: bestAnimal.id, dist: bestAnimal.dist };
+  return null;
+}

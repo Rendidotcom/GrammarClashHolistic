@@ -50,16 +50,19 @@ import {
   isPeacefulVillageZone,
   pondWaterSurfaceY,
   riverCenterZ,
+  selectNextAutoTarget,
   WORLD_BASE_SIZE,
   wrapCoord,
   wrapDelta,
   wrappedDistance,
+  type AutoActionMode,
   type WorldPond,
   type ZoneSafety,
 } from '../utils/worldMath';
 
 export type { ResourceType } from './worldModels';
 export type { SkillType, WeatherMode } from './worldEffects';
+export type { AutoActionMode } from '../utils/worldMath';
 export type FarmStage = 'empty' | 'planted' | 'watered' | 'ready';
 
 export interface WorldPlayer {
@@ -128,6 +131,7 @@ interface WorldSceneProps {
   timeMode: 'auto' | 'day' | 'dusk' | 'night';
   weatherMode?: WeatherMode;
   bloomEnabled?: boolean;
+  autoMode?: AutoActionMode;
   onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
@@ -386,6 +390,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     timeMode,
     weatherMode = 'auto',
     bloomEnabled = true,
+    autoMode = 'manual',
     onCollect,
     onMove,
     onFarmPlot,
@@ -422,6 +427,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const timeModeRef = useRef(timeMode);
   const weatherModeRef = useRef<WeatherMode>(weatherMode);
   const bloomEnabledRef = useRef<boolean>(bloomEnabled);
+  const autoModeRef = useRef<AutoActionMode>(autoMode);
   const onCollectRef = useRef(onCollect);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
@@ -450,6 +456,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { timeModeRef.current = timeMode; }, [timeMode]);
   useEffect(() => { weatherModeRef.current = weatherMode; }, [weatherMode]);
   useEffect(() => { bloomEnabledRef.current = bloomEnabled; }, [bloomEnabled]);
+  useEffect(() => { autoModeRef.current = autoMode; }, [autoMode]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
@@ -1029,6 +1036,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     let pendingAnimal: WildAnimal | null = null;
     let pendingPond: PondSceneEntry | null = null;
     let lastFishAt = -10;
+    let lastMeleeSwingAt = -10;
+    let lastAutoSearchAt = -10;
+    let prevAutoMode: AutoActionMode = autoModeRef.current;
     let isClickMoving = false;
     let swingTimer = 0;
     let lastMoveSent = 0;
@@ -1556,8 +1566,94 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
       const moveSpeed = 4.6 * speedMultiplierRef.current;
       let playerIsMoving = false;
+      const curAutoMode = autoModeRef.current;
 
-      if (moveX !== 0 || moveZ !== 0) {
+      if (curAutoMode !== prevAutoMode) {
+        lastAutoSearchAt = -10;
+        if (curAutoMode === 'manual') {
+          pendingNode = null;
+          pendingPlotId = null;
+          pendingAnimal = null;
+          pendingPond = null;
+          isClickMoving = false;
+          moveRing.visible = false;
+        } else {
+          if (curAutoMode === 'gather' && pendingAnimal) {
+            pendingAnimal = null;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'hunt' && pendingNode) {
+            pendingNode = null;
+            isClickMoving = false;
+            moveRing.visible = false;
+          }
+        }
+        prevAutoMode = curAutoMode;
+      }
+
+      if (pendingNode && pendingNode.collected) {
+        pendingNode = null;
+        isClickMoving = false;
+        moveRing.visible = false;
+      }
+      if (pendingAnimal && pendingAnimal.health <= 0) {
+        pendingAnimal = null;
+        isClickMoving = false;
+        moveRing.visible = false;
+      }
+
+      const hasManualAxis = moveX !== 0 || moveZ !== 0;
+
+      if (!hasManualAxis && curAutoMode !== 'manual' && !pendingPlotId && !pendingPond) {
+        if (curAutoMode === 'both' && pendingNode) {
+          let closeAggro: WildAnimal | null = null;
+          let closeAggroDist = 4.5;
+          for (const animal of animals) {
+            if (animal.health <= 0 || !animal.isAggro) continue;
+            const d = wrappedDistance(animal.wx, animal.wz, playerWX, playerWZ, wSize);
+            if (d < closeAggroDist) {
+              closeAggroDist = d;
+              closeAggro = animal;
+            }
+          }
+          if (closeAggro) {
+            pendingNode = null;
+            pendingAnimal = closeAggro;
+            moveTargetWX = closeAggro.wx;
+            moveTargetWZ = closeAggro.wz;
+            isClickMoving = true;
+            moveRing.visible = true;
+          }
+        }
+
+        if (!pendingNode && !pendingAnimal && (!isClickMoving || elapsed - lastAutoSearchAt >= 0.25)) {
+          lastAutoSearchAt = elapsed;
+          const nextAuto = selectNextAutoTarget(curAutoMode, playerWX, playerWZ, wSize, resourceNodes, animals);
+          if (nextAuto?.kind === 'node') {
+            const matchedNode = resourceNodes.find((n) => n.id === nextAuto.id && !n.collected);
+            if (matchedNode) {
+              pendingNode = matchedNode;
+              pendingAnimal = null;
+              moveTargetWX = matchedNode.wx;
+              moveTargetWZ = matchedNode.wz;
+              isClickMoving = true;
+              moveRing.visible = true;
+            }
+          } else if (nextAuto?.kind === 'animal') {
+            const matchedAnimal = animals.find((a) => a.id === nextAuto.id && a.health > 0);
+            if (matchedAnimal) {
+              pendingAnimal = matchedAnimal;
+              pendingNode = null;
+              moveTargetWX = matchedAnimal.wx;
+              moveTargetWZ = matchedAnimal.wz;
+              isClickMoving = true;
+              moveRing.visible = true;
+            }
+          }
+        }
+      }
+
+      if (hasManualAxis) {
         isClickMoving = false;
         pendingNode = null;
         pendingPlotId = null;
@@ -1586,8 +1682,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           playerGroup.rotation.y = Math.atan2(dx, dz);
           playerIsMoving = true;
         } else {
-          isClickMoving = false;
-          moveRing.visible = false;
+          let keepChasingBeast = false;
+
           if (pendingNode && !pendingNode.collected) {
             pendingNode.collected = true;
             pendingNode.respawnAt = elapsed + 18;
@@ -1635,33 +1731,55 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             }
           }
           if (pendingAnimal && pendingAnimal.health > 0) {
-            swingTimer = 0.35;
-            const baseDmg = weaponDamageRef.current;
-            const isCrit = Math.random() < 0.22;
-            const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
-            pendingAnimal.health -= dmg;
-            spawnPopup(pendingAnimal.wx, pendingAnimal.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
-            onMeleeHitRef.current?.(isCrit);
-            if (pendingAnimal.health <= 0) {
-              pendingAnimal.group.visible = false;
-              pendingAnimal.respawnAt = elapsed + 22;
-              pendingAnimal.isAggro = false;
-              spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Buruan Didapat!', '#fbbf24');
-              onBeastSoundRef.current?.(pendingAnimal.type, 'defeat');
-              onDefeatRef.current(pendingAnimal.type);
-            } else {
-              onBeastSoundRef.current?.(pendingAnimal.type, 'hurt');
-              const pushX = wrapDelta(pendingAnimal.wx, playerWX, wSize);
-              const pushZ = wrapDelta(pendingAnimal.wz, playerWZ, wSize);
-              const pLen = Math.max(0.01, Math.hypot(pushX, pushZ));
-              const nextBeastX = wrapCoord(pendingAnimal.wx + (pushX / pLen) * 0.55, wSize);
-              const nextBeastZ = wrapCoord(pendingAnimal.wz + (pushZ / pLen) * 0.55, wSize);
-              if (wrappedDistance(nextBeastX, nextBeastZ, 0, 0, wSize) >= SAFE_BEAST_EXCLUSION_RADIUS) {
-                pendingAnimal.wx = nextBeastX;
-                pendingAnimal.wz = nextBeastZ;
+            const isAutoHunting = curAutoMode === 'hunt' || curAutoMode === 'both';
+            const swingCooldown = isAutoHunting ? 0.55 : 0.3;
+            playerGroup.rotation.y = Math.atan2(dx, dz);
+
+            if (elapsed - lastMeleeSwingAt >= swingCooldown) {
+              lastMeleeSwingAt = elapsed;
+              swingTimer = 0.35;
+              const baseDmg = weaponDamageRef.current;
+              const isCrit = Math.random() < 0.22;
+              const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+              pendingAnimal.health -= dmg;
+              spawnPopup(pendingAnimal.wx, pendingAnimal.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+              onMeleeHitRef.current?.(isCrit);
+              if (pendingAnimal.health <= 0) {
+                pendingAnimal.group.visible = false;
+                pendingAnimal.respawnAt = elapsed + 22;
+                pendingAnimal.isAggro = false;
+                spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Buruan Didapat!', '#fbbf24');
+                onBeastSoundRef.current?.(pendingAnimal.type, 'defeat');
+                onDefeatRef.current(pendingAnimal.type);
+                pendingAnimal = null;
+              } else {
+                onBeastSoundRef.current?.(pendingAnimal.type, 'hurt');
+                const pushX = wrapDelta(pendingAnimal.wx, playerWX, wSize);
+                const pushZ = wrapDelta(pendingAnimal.wz, playerWZ, wSize);
+                const pLen = Math.max(0.01, Math.hypot(pushX, pushZ));
+                const nextBeastX = wrapCoord(pendingAnimal.wx + (pushX / pLen) * 0.55, wSize);
+                const nextBeastZ = wrapCoord(pendingAnimal.wz + (pushZ / pLen) * 0.55, wSize);
+                if (wrappedDistance(nextBeastX, nextBeastZ, 0, 0, wSize) >= SAFE_BEAST_EXCLUSION_RADIUS) {
+                  pendingAnimal.wx = nextBeastX;
+                  pendingAnimal.wz = nextBeastZ;
+                }
+                if (isAutoHunting) {
+                  keepChasingBeast = true;
+                } else {
+                  pendingAnimal = null;
+                }
               }
+            } else if (isAutoHunting) {
+              keepChasingBeast = true;
             }
-            pendingAnimal = null;
+          }
+
+          if (!keepChasingBeast) {
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else {
+            isClickMoving = true;
+            moveRing.visible = true;
           }
         }
       }
