@@ -4,7 +4,7 @@ import {
   type StrangeFishId,
   type WildBeastId,
 } from '../gameData';
-import type { WorldPond } from '../utils/worldMath';
+import type { CaveId, WorldPond } from '../utils/worldMath';
 
 export type ResourceType =
   | 'kayu'
@@ -359,19 +359,25 @@ export function createVillageLandmark(): THREE.Group {
   return village;
 }
 
-export function createCaveDungeonLandmark(): THREE.Group {
+export function createCaveDungeonLandmark(accentHex = 0x38bdf8): THREE.Group {
   const cave = new THREE.Group();
   const darkRock = new THREE.MeshStandardMaterial({ color: 0x444b54, roughness: 0.96 });
   const slateRock = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.92 });
   const voidMat = new THREE.MeshBasicMaterial({ color: 0x05070a });
   const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.92 });
   const railMetal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 });
-  const diamondMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    emissive: 0x0284c7,
-    emissiveIntensity: 0.9,
-    roughness: 0.12,
-    metalness: 0.3,
+  const portalMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.55,
+    roughness: 0.15,
+    metalness: 0.25,
+  });
+  const portalVeilMat = new THREE.MeshBasicMaterial({
+    color: accentHex,
+    transparent: true,
+    opacity: 0.36,
+    side: THREE.DoubleSide,
   });
   const silverMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
@@ -390,19 +396,19 @@ export function createCaveDungeonLandmark(): THREE.Group {
   });
 
   // Formasi gunung batu melengkung Gua Tambang
-  const dome = new THREE.Mesh(new THREE.DodecahedronGeometry(4.8, 1), darkRock);
-  dome.position.set(0, 2.2, -1.8);
-  dome.scale.set(1.38, 0.98, 1.15);
+  const dome = new THREE.Mesh(new THREE.DodecahedronGeometry(4.4, 1), darkRock);
+  dome.position.set(0, 2.05, -1.7);
+  dome.scale.set(1.32, 0.95, 1.12);
   dome.castShadow = true;
   dome.receiveShadow = true;
   cave.add(dome);
 
   const sideClusters = [
-    { x: -3.9, y: 1.6, z: 0.4, s: 2.1 },
-    { x: 3.9, y: 1.5, z: 0.3, s: 2.0 },
-    { x: -2.6, y: 3.2, z: -0.6, s: 1.85 },
-    { x: 2.6, y: 3.1, z: -0.6, s: 1.8 },
-    { x: 0, y: 4.1, z: -0.2, s: 2.05 },
+    { x: -3.5, y: 1.45, z: 0.35, s: 1.9 },
+    { x: 3.5, y: 1.4, z: 0.3, s: 1.85 },
+    { x: -2.4, y: 3.0, z: -0.55, s: 1.7 },
+    { x: 2.4, y: 2.95, z: -0.55, s: 1.7 },
+    { x: 0, y: 3.85, z: -0.2, s: 1.9 },
   ];
   for (const c of sideClusters) {
     const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(c.s, 1), slateRock);
@@ -413,25 +419,34 @@ export function createCaveDungeonLandmark(): THREE.Group {
   }
 
   // Mulut gua gelap menjorok ke dalam
-  const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.25, 4.4, 12, 1, false, 0, Math.PI), voidMat);
+  const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.15, 4.0, 12, 1, false, 0, Math.PI), voidMat);
   tunnel.rotation.z = Math.PI / 2;
   tunnel.rotation.y = Math.PI / 2;
-  tunnel.position.set(0, 0.2, 0.9);
+  tunnel.position.set(0, 0.2, 0.85);
   cave.add(tunnel);
 
-  const backingWall = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.2), voidMat);
-  backingWall.position.set(0, 1.5, 0.85);
+  const backingWall = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.0), voidMat);
+  backingWall.position.set(0, 1.45, 0.82);
   cave.add(backingWall);
+
+  // Portal energi masuk ke dalam gua
+  const portalRing = new THREE.Mesh(new THREE.TorusGeometry(1.58, 0.14, 10, 28), portalMat);
+  portalRing.position.set(0, 1.65, 2.18);
+  cave.add(portalRing);
+
+  const portalVeil = new THREE.Mesh(new THREE.CircleGeometry(1.48, 24), portalVeilMat);
+  portalVeil.position.set(0, 1.65, 2.15);
+  cave.add(portalVeil);
 
   // Kusen balok kayu tambang di mulut gua
   for (const px of [-1.95, 1.95]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.1, 0.34), wood);
-    post.position.set(px, 1.55, 2.15);
+    post.position.set(px, 1.55, 2.1);
     post.castShadow = true;
     cave.add(post);
   }
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.36, 0.42), wood);
-  lintel.position.set(0, 3.1, 2.15);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.36, 0.42), wood);
+  lintel.position.set(0, 3.1, 2.1);
   lintel.castShadow = true;
   cave.add(lintel);
 
@@ -440,30 +455,24 @@ export function createCaveDungeonLandmark(): THREE.Group {
   lamp.position.set(-1.35, 2.72, 2.25);
   cave.add(lamp);
 
-  // Rel lori & gerobak tambang di mulut gua
+  // Rel lori menuju mulut portal
   for (const rx of [-0.55, 0.55]) {
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 5.2), railMetal);
-    rail.position.set(rx, 0.05, 3.1);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 3.8), railMetal);
+    rail.position.set(rx, 0.05, 3.2);
     cave.add(rail);
   }
-  for (let tz = 0.8; tz <= 5.4; tz += 0.75) {
-    const tie = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.16), wood);
+  for (let tz = 1.6; tz <= 4.8; tz += 0.75) {
+    const tie = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.06, 0.16), wood);
     tie.position.set(0, 0.03, tz);
     cave.add(tie);
   }
 
-  // Kereta lori mini berisi batu bara & permata
-  const cartBody = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.65, 1.45), slateRock);
-  cartBody.position.set(0, 0.48, 3.6);
-  cartBody.castShadow = true;
-  cave.add(cartBody);
-
-  // Urat kristal berlian, perak, dan emas berkilau di dinding gua
+  // Urat kristal penanda tipe gua
   const crystalPositions = [
-    { x: -2.4, y: 2.1, z: 1.85, mat: diamondMat },
-    { x: 2.35, y: 1.9, z: 1.95, mat: diamondMat },
-    { x: -1.7, y: 3.3, z: 1.45, mat: silverMat },
-    { x: 1.85, y: 3.15, z: 1.5, mat: goldMat },
+    { x: -2.3, y: 2.05, z: 1.85, mat: portalMat },
+    { x: 2.3, y: 1.9, z: 1.92, mat: portalMat },
+    { x: -1.65, y: 3.2, z: 1.45, mat: silverMat },
+    { x: 1.75, y: 3.1, z: 1.48, mat: goldMat },
   ];
   for (let i = 0; i < crystalPositions.length; i += 1) {
     const cp = crystalPositions[i];
@@ -473,7 +482,106 @@ export function createCaveDungeonLandmark(): THREE.Group {
     cave.add(crystal);
   }
 
+  cave.userData.portalRing = portalRing;
   return cave;
+}
+
+export function createDungeonInteriorRoom(caveId: CaveId, accentHex: number): THREE.Group {
+  const room = new THREE.Group();
+  const floorMat = new THREE.MeshStandardMaterial({
+    color: caveId === 'gua_pawon' ? 0x2a2422 : caveId === 'gua_atap' ? 0x242032 : 0x262b33,
+    roughness: 0.94,
+  });
+  const wallRock = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.96 });
+  const darkRock = new THREE.MeshStandardMaterial({ color: 0x2b303a, roughness: 0.98 });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.15,
+    roughness: 0.18,
+    metalness: 0.25,
+  });
+  const torchFlame = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf97316,
+    emissiveIntensity: 1.9,
+  });
+
+  // Lantai batu gua bundar radius 19m
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(19.5, 36), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  room.add(floor);
+
+  // Cincin lantai arena pusat
+  const arenaRing = new THREE.Mesh(
+    new THREE.RingGeometry(4.2, 4.48, 36),
+    new THREE.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.26, side: THREE.DoubleSide }),
+  );
+  arenaRing.rotation.x = -Math.PI / 2;
+  arenaRing.position.y = 0.02;
+  room.add(arenaRing);
+
+  // Dinding batu & stalagmit keliling batas gua (r ~ 18.2m)
+  const pillarCount = 20;
+  for (let i = 0; i < pillarCount; i += 1) {
+    const a = (i / pillarCount) * Math.PI * 2;
+    const r = 18.4;
+    const px = Math.cos(a) * r;
+    const pz = Math.sin(a) * r;
+    const pillar = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(2.6 + (i % 3) * 0.5, 1),
+      i % 2 === 0 ? wallRock : darkRock,
+    );
+    pillar.position.set(px, 2.2 + (i % 2) * 0.6, pz);
+    pillar.scale.set(1.2, 1.9, 1.2);
+    pillar.receiveShadow = true;
+    room.add(pillar);
+
+    if (i % 2 === 0) {
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), crystalMat);
+      crystal.position.set(Math.cos(a) * 16.2, 1.45, Math.sin(a) * 16.2);
+      crystal.rotation.set(a, i * 0.5, 0.3);
+      room.add(crystal);
+    }
+
+    if (i % 4 === 0) {
+      const sconce = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.4, 6), darkRock);
+      sconce.position.set(Math.cos(a) * 15.2, 0.7, Math.sin(a) * 15.2);
+      room.add(sconce);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), torchFlame);
+      flame.position.set(Math.cos(a) * 15.2, 1.55, Math.sin(a) * 15.2);
+      room.add(flame);
+    }
+  }
+
+  // Portal Keluar ke Alam Bebas di sisi selatan ruangan (0, 0, 14)
+  const exitGroup = new THREE.Group();
+  exitGroup.position.set(0, 0, 14.0);
+  const exitBase = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.2, 0.25, 16), wallRock);
+  exitBase.position.y = 0.12;
+  exitGroup.add(exitBase);
+
+  const returnMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.7,
+    roughness: 0.15,
+  });
+  const returnRing = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.15, 10, 28), returnMat);
+  returnRing.position.y = 1.75;
+  exitGroup.add(returnRing);
+
+  const returnVeil = new THREE.Mesh(
+    new THREE.CircleGeometry(1.4, 24),
+    new THREE.MeshBasicMaterial({ color: 0x6ee7b7, transparent: true, opacity: 0.42, side: THREE.DoubleSide }),
+  );
+  returnVeil.position.y = 1.75;
+  exitGroup.add(returnVeil);
+
+  room.add(exitGroup);
+  room.userData.returnRing = returnRing;
+  return room;
 }
 
 export function createStrangeFishModel(speciesId: StrangeFishId): THREE.Group {
@@ -668,6 +776,7 @@ export interface AvatarAppearance {
   era: string;
   equippedWeapon: string;
   equippedArmor: string;
+  equippedAccessory?: string;
   equippedTool: string;
   activeVehicle: string | null;
   torchLit: boolean;
@@ -958,58 +1067,115 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
   const root = new THREE.Group();
   const style = getClothingColors(appearance.era, appearance.equippedArmor);
 
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc58e63, roughness: 0.82 });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xf4c7a1, roughness: 0.75 });
+  const blushMat = new THREE.MeshBasicMaterial({ color: 0xf9a8d4 });
   const shirt = new THREE.MeshStandardMaterial({
     color: style.torso,
     roughness: style.roughness,
     metalness: style.metalness,
   });
-  const trousers = new THREE.MeshStandardMaterial({ color: style.pants, roughness: 0.86 });
+  const trousers = new THREE.MeshStandardMaterial({ color: style.pants, roughness: 0.84 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.82 });
   const trim = new THREE.MeshStandardMaterial({
     color: style.trim,
     roughness: 0.45,
     metalness: style.metalness > 0.3 ? 0.6 : 0.1,
   });
-  const hair = new THREE.MeshStandardMaterial({ color: 0x22160f, roughness: 0.96 });
+  const hair = new THREE.MeshStandardMaterial({ color: 0x2c1b12, roughness: 0.92 });
+  const scarfMat = new THREE.MeshStandardMaterial({
+    color: appearance.isLocal ? 0xf43f5e : 0x38bdf8,
+    roughness: 0.75,
+  });
 
   const riderGroup = new THREE.Group();
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 0.7, 6, 12), shirt);
-  torso.position.y = 1.35;
+  // Badan chibi proporsional & menggemaskan
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.35, 0.56, 8, 14), shirt);
+  torso.position.y = 1.24;
   torso.castShadow = true;
   riderGroup.add(torso);
 
-  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.12, 14), trim);
-  belt.position.y = 1.05;
+  // Syal petualang lucu di leher
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.08, 8, 16), scarfMat);
+  scarf.rotation.x = Math.PI / 2;
+  scarf.position.y = 1.66;
+  riderGroup.add(scarf);
+  const scarfTail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.36, 0.06), scarfMat);
+  scarfTail.position.set(0.14, 1.48, -0.32);
+  scarfTail.rotation.x = 0.25;
+  riderGroup.add(scarfTail);
+
+  // Ransel petualang mini di punggung
+  const backpack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.46, 0.48, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.88 }),
+  );
+  backpack.position.set(0, 1.28, -0.36);
+  backpack.castShadow = true;
+  riderGroup.add(backpack);
+
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.11, 16), trim);
+  belt.position.y = 0.98;
   riderGroup.add(belt);
+
+  // Tampilan jimat/asesoris bersinar di dada jika dipakai
+  if (appearance.equippedAccessory && appearance.equippedAccessory !== 'tanpa-asesoris') {
+    const accColor =
+      appearance.equippedAccessory === 'inti_nusantara'
+        ? 0x34d399
+        : appearance.equippedAccessory === 'sabuk_kristal'
+          ? 0xf43f5e
+          : appearance.equippedAccessory === 'cincin_perak_gua'
+            ? 0x38bdf8
+            : 0xfacc15;
+    const charm = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.11, 0),
+      new THREE.MeshStandardMaterial({
+        color: accColor,
+        emissive: accColor,
+        emissiveIntensity: 1.4,
+      }),
+    );
+    charm.position.set(0, 1.42, 0.36);
+    riderGroup.add(charm);
+  }
 
   if (style.hasPauldrons) {
     for (const side of [-1, 1]) {
-      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), trim);
-      pauldron.position.set(side * 0.46, 1.66, 0);
+      const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), trim);
+      pauldron.position.set(side * 0.44, 1.56, 0);
       pauldron.scale.set(1.15, 0.78, 1.15);
       pauldron.castShadow = true;
       riderGroup.add(pauldron);
     }
   }
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 14), skin);
-  head.position.y = 2.22;
-  head.scale.set(0.9, 1.05, 0.92);
+  // Kepala chibi bundar lucu
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 18, 16), skin);
+  head.position.y = 2.08;
+  head.scale.set(1.04, 0.98, 0.98);
   head.castShadow = true;
   riderGroup.add(head);
 
+  // Pipi merona lucu
+  for (const side of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 8), blushMat);
+    cheek.position.set(side * 0.21, 1.98, 0.28);
+    cheek.scale.set(1.3, 0.65, 0.4);
+    riderGroup.add(cheek);
+  }
+
   if (style.hasHelmet) {
     const helm = new THREE.Mesh(
-      new THREE.SphereGeometry(0.33, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      new THREE.SphereGeometry(0.38, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.6),
       new THREE.MeshStandardMaterial({ color: style.helmetColor, metalness: 0.72, roughness: 0.28 }),
     );
-    helm.position.y = 2.26;
+    helm.position.y = 2.13;
     helm.castShadow = true;
     riderGroup.add(helm);
     if (style.visorColor) {
       const visor = new THREE.Mesh(
-        new THREE.BoxGeometry(0.4, 0.1, 0.18),
+        new THREE.BoxGeometry(0.46, 0.11, 0.2),
         new THREE.MeshStandardMaterial({
           color: style.visorColor,
           emissive: style.visorColor,
@@ -1017,29 +1183,40 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
           roughness: 0.2,
         }),
       );
-      visor.position.set(0, 2.22, 0.24);
+      visor.position.set(0, 2.09, 0.29);
       riderGroup.add(visor);
     }
   } else {
     const hairCap = new THREE.Mesh(
-      new THREE.SphereGeometry(0.315, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.SphereGeometry(0.375, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
       hair,
     );
-    hairCap.position.y = 2.34;
+    hairCap.position.y = 2.18;
     riderGroup.add(hairCap);
+    // Poni rambut & jambul imut
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.24, 7), hair);
+    tuft.position.set(0.06, 2.55, 0.04);
+    tuft.rotation.z = -0.35;
+    riderGroup.add(tuft);
   }
 
+  // Mata besar berkilau (pupil hitam + kilau putih)
   const eyeMat = new THREE.MeshBasicMaterial({ color: 0x161816 });
+  const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), eyeMat);
-    eye.position.set(side * 0.1, 2.25, 0.27);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), eyeMat);
+    eye.position.set(side * 0.13, 2.09, 0.33);
+    eye.scale.set(0.9, 1.18, 0.6);
     riderGroup.add(eye);
+    const sparkle = new THREE.Mesh(new THREE.SphereGeometry(0.02, 6, 6), sparkleMat);
+    sparkle.position.set(side * 0.13 + 0.015, 2.12, 0.365);
+    riderGroup.add(sparkle);
   }
 
   const armLeft = new THREE.Group();
-  armLeft.position.set(-0.47, 1.65, 0);
-  const armLeftMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.52, 5, 8), skin);
-  armLeftMesh.position.y = -0.3;
+  armLeft.position.set(-0.45, 1.52, 0);
+  const armLeftMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.44, 6, 10), skin);
+  armLeftMesh.position.y = -0.25;
   armLeftMesh.castShadow = true;
   armLeft.add(armLeftMesh);
 
@@ -1049,35 +1226,46 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
       new THREE.MeshStandardMaterial({ color: 0x5c3c22, roughness: 0.95 }),
     );
     torchStick.rotation.x = Math.PI / 3;
-    torchStick.position.set(0, -0.52, 0.3);
+    torchStick.position.set(0, -0.45, 0.3);
     armLeft.add(torchStick);
     const ember = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 8, 8),
       new THREE.MeshStandardMaterial({ color: 0xffaa3b, emissive: 0xff6b1a, emissiveIntensity: 2.0 }),
     );
-    ember.position.set(0, -0.34, 0.62);
+    ember.position.set(0, -0.28, 0.62);
     armLeft.add(ember);
   }
   riderGroup.add(armLeft);
 
   const armRight = new THREE.Group();
-  armRight.position.set(0.47, 1.65, 0);
-  const armRightMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.52, 5, 8), skin);
-  armRightMesh.position.y = -0.3;
+  armRight.position.set(0.45, 1.52, 0);
+  const armRightMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.44, 6, 10), skin);
+  armRightMesh.position.y = -0.25;
   armRightMesh.castShadow = true;
   armRight.add(armRightMesh);
 
   const heldGear = buildHeldGear(appearance.equippedWeapon, appearance.equippedTool);
-  heldGear.position.set(0, -0.56, 0.08);
+  heldGear.position.set(0, -0.48, 0.08);
   armRight.add(heldGear);
   riderGroup.add(armRight);
 
-  const legLeft = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.65, 5, 8), trousers);
-  legLeft.position.set(-0.18, 0.52, 0);
-  legLeft.castShadow = true;
-  const legRight = new THREE.Mesh(new THREE.CapsuleGeometry(0.135, 0.65, 5, 8), trousers);
-  legRight.position.set(0.18, 0.52, 0);
-  legRight.castShadow = true;
+  const legLeft = new THREE.Group();
+  legLeft.position.set(-0.18, 0.48, 0);
+  const legLeftMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.52, 6, 10), trousers);
+  legLeftMesh.castShadow = true;
+  const bootLeft = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), bootMat);
+  bootLeft.position.set(0, -0.34, 0.05);
+  bootLeft.scale.set(1.0, 0.72, 1.25);
+  legLeft.add(legLeftMesh, bootLeft);
+
+  const legRight = new THREE.Group();
+  legRight.position.set(0.18, 0.48, 0);
+  const legRightMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.52, 6, 10), trousers);
+  legRightMesh.castShadow = true;
+  const bootRight = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), bootMat);
+  bootRight.position.set(0, -0.34, 0.05);
+  bootRight.scale.set(1.0, 0.72, 1.25);
+  legRight.add(legRightMesh, bootRight);
   riderGroup.add(legLeft, legRight);
 
   const vehicleMesh = buildVehicleMesh(appearance.activeVehicle);
@@ -1367,55 +1555,88 @@ export function createWildAnimal(type: WildBeastId): THREE.Group {
   const isTiger = type === 'macan_kabut';
   const isWolf = type === 'serigala_gunung';
 
-  const furColor = isBear ? 0x4e3524 : isTiger ? 0x9a6e38 : isWolf ? 0x5c6670 : 0x4b3326;
-  const fur = new THREE.MeshStandardMaterial({ color: furColor, roughness: 0.92 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x1d1b18, roughness: 0.95 });
-  const stoneArmor = new THREE.MeshStandardMaterial({ color: 0x6b7270, roughness: 0.9 });
-  const hornMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc8, roughness: 0.55 });
+  const furColor = isBear ? 0x6b472f : isTiger ? 0xd98a36 : isWolf ? 0x7b8999 : 0x744d38;
+  const bellyColor = isBear ? 0x9c7250 : isTiger ? 0xf7dfc2 : isWolf ? 0xd5dfe8 : 0xa3785d;
+  const fur = new THREE.MeshStandardMaterial({ color: furColor, roughness: 0.86 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: bellyColor, roughness: 0.88 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x24201c, roughness: 0.9 });
+  const blushMat = new THREE.MeshBasicMaterial({ color: 0xf9a8d4 });
+  const stoneArmor = new THREE.MeshStandardMaterial({ color: 0x7b8885, roughness: 0.85 });
+  const hornMat = new THREE.MeshStandardMaterial({ color: 0xf4ead8, roughness: 0.45 });
 
-  const bodyRadius = isBear ? 0.62 : isTiger ? 0.44 : isWolf ? 0.4 : 0.52;
-  const bodyLength = isBear ? 1.05 : isTiger ? 1.0 : 0.84;
-  const bodyY = isBear ? 0.88 : 0.68;
+  const bodyRadius = isBear ? 0.6 : isTiger ? 0.44 : isWolf ? 0.42 : 0.52;
+  const bodyLength = isBear ? 0.95 : isTiger ? 0.9 : 0.76;
+  const bodyY = isBear ? 0.86 : 0.66;
 
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(bodyRadius, bodyLength, 6, 10), fur);
+  // Tubuh bundar imut
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(bodyRadius, bodyLength, 8, 12), fur);
   body.rotation.z = Math.PI / 2;
   body.position.y = bodyY;
   body.castShadow = true;
   animal.add(body);
 
-  const headRadius = isBear ? 0.48 : isTiger ? 0.38 : isWolf ? 0.35 : 0.42;
-  const head = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 12, 10), fur);
-  head.position.set(isBear ? 0.88 : 0.7, isBear ? 1.08 : 0.8, 0);
-  head.scale.set(1.16, 0.88, 0.96);
+  // Perut berwarna lembut
+  const belly = new THREE.Mesh(new THREE.CapsuleGeometry(bodyRadius * 0.72, bodyLength * 0.75, 6, 10), bellyMat);
+  belly.rotation.z = Math.PI / 2;
+  belly.position.set(0, bodyY - 0.14, 0);
+  animal.add(belly);
+
+  // Kepala lebih besar & proporsi imut
+  const headRadius = isBear ? 0.5 : isTiger ? 0.42 : isWolf ? 0.39 : 0.44;
+  const headX = isBear ? 0.84 : 0.68;
+  const headY = isBear ? 1.12 : 0.86;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(headRadius, 14, 12), fur);
+  head.position.set(headX, headY, 0);
+  head.scale.set(1.06, 0.96, 1.04);
   head.castShadow = true;
   animal.add(head);
 
-  // Snout
-  const snout = new THREE.Mesh(new THREE.ConeGeometry(headRadius * 0.55, 0.42, 7), dark);
-  snout.rotation.z = -Math.PI / 2;
-  snout.position.set(isBear ? 1.24 : 0.98, isBear ? 1.0 : 0.76, 0);
+  // Moncong imut bundar + hidung
+  const snout = new THREE.Mesh(
+    new THREE.SphereGeometry(headRadius * 0.44, 10, 8),
+    isWolf || isTiger || isBear ? bellyMat : new THREE.MeshStandardMaterial({ color: 0xf4a8b8, roughness: 0.7 }),
+  );
+  snout.position.set(headX + headRadius * 0.78, headY - 0.08, 0);
+  snout.scale.set(0.85, 0.72, 0.95);
   animal.add(snout);
 
-  // Pointed ears for wolf/tiger/bear
+  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), dark);
+  nose.position.set(headX + headRadius * 1.12, headY - 0.02, 0);
+  animal.add(nose);
+
+  // Telinga imut dengan bagian dalam hangat
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 5), fur);
-    ear.position.set(isBear ? 0.72 : 0.56, isBear ? 1.48 : 1.08, side * (headRadius * 0.55));
+    const earGeo = isBear
+      ? new THREE.SphereGeometry(0.16, 10, 8)
+      : new THREE.ConeGeometry(0.12, 0.28, 7);
+    const ear = new THREE.Mesh(earGeo, fur);
+    ear.position.set(headX - 0.12, headY + headRadius * 0.78, side * (headRadius * 0.62));
     animal.add(ear);
+
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), blushMat);
+    cheek.position.set(headX + headRadius * 0.58, headY - 0.12, side * (headRadius * 0.68));
+    cheek.scale.set(0.7, 0.65, 1.1);
+    animal.add(cheek);
   }
 
-  const eyeMaterial = new THREE.MeshBasicMaterial({ color: isBear || isTiger ? 0xff453a : 0xffb347 });
+  // Mata besar berkilau lucu
+  const eyeIrisMat = new THREE.MeshBasicMaterial({ color: 0x161816 });
+  const eyeSparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   for (const side of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.048, 6, 6), eyeMaterial);
-    eye.position.set(isBear ? 1.15 : 0.9, isBear ? 1.16 : 0.88, side * 0.19);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.064, 8, 8), eyeIrisMat);
+    eye.position.set(headX + headRadius * 0.72, headY + 0.1, side * (headRadius * 0.48));
     animal.add(eye);
+    const sparkle = new THREE.Mesh(new THREE.SphereGeometry(0.024, 6, 6), eyeSparkleMat);
+    sparkle.position.set(headX + headRadius * 0.8, headY + 0.13, side * (headRadius * 0.5) + 0.015);
+    animal.add(sparkle);
   }
 
-  const legGeometry = new THREE.CylinderGeometry(isBear ? 0.14 : 0.085, isBear ? 0.16 : 0.105, isBear ? 0.68 : 0.54, 7);
+  const legGeometry = new THREE.CapsuleGeometry(isBear ? 0.14 : 0.095, isBear ? 0.44 : 0.34, 6, 8);
   const legs: THREE.Mesh[] = [];
-  for (const x of [isBear ? -0.52 : -0.42, isBear ? 0.52 : 0.4]) {
-    for (const z of [isBear ? -0.34 : -0.26, isBear ? 0.34 : 0.26]) {
-      const leg = new THREE.Mesh(legGeometry, dark);
-      leg.position.set(x, isBear ? 0.34 : 0.27, z);
+  for (const x of [isBear ? -0.48 : -0.38, isBear ? 0.48 : 0.36]) {
+    for (const z of [isBear ? -0.32 : -0.24, isBear ? 0.32 : 0.24]) {
+      const leg = new THREE.Mesh(legGeometry, fur);
+      leg.position.set(x, isBear ? 0.32 : 0.25, z);
       leg.castShadow = true;
       animal.add(leg);
       legs.push(leg);
@@ -1423,43 +1644,141 @@ export function createWildAnimal(type: WildBeastId): THREE.Group {
   }
 
   if (isBear) {
-    // Mineral rock-plate dorsal hump
     for (let i = 0; i < 3; i += 1) {
-      const plate = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28 - i * 0.04, 0), stoneArmor);
-      plate.position.set(0.25 - i * 0.36, 1.45 - i * 0.05, 0);
-      plate.scale.set(1.2, 0.7, 1.35);
+      const plate = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 - i * 0.03, 0), stoneArmor);
+      plate.position.set(0.22 - i * 0.34, 1.42 - i * 0.04, 0);
+      plate.scale.set(1.15, 0.65, 1.3);
       animal.add(plate);
     }
+    const bobTail = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), bellyMat);
+    bobTail.position.set(-0.82, 0.92, 0);
+    animal.add(bobTail);
   } else if (isTiger) {
-    // Clouded leopard stripes & sleek long tail
     for (let i = 0; i < 3; i += 1) {
-      const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.035, 6, 14), dark);
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.035, 6, 14), dark);
       stripe.rotation.y = Math.PI / 2;
-      stripe.position.set(-0.22 + i * 0.28, bodyY, 0);
+      stripe.position.set(-0.2 + i * 0.25, bodyY, 0);
       animal.add(stripe);
     }
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.05, 6), fur);
-    tail.position.set(-0.92, 0.82, 0);
-    tail.rotation.z = -Math.PI / 2.6;
+    const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.82, 6, 8), fur);
+    tail.position.set(-0.84, 0.84, 0);
+    tail.rotation.z = -Math.PI / 3;
     animal.add(tail);
   } else if (isWolf) {
-    const collar = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 0), stoneArmor);
-    collar.position.set(0.35, 0.8, 0);
-    collar.scale.set(0.6, 0.95, 0.95);
+    const collar = new THREE.Mesh(new THREE.SphereGeometry(0.45, 10, 8), bellyMat);
+    collar.position.set(0.32, 0.78, 0);
+    collar.scale.set(0.65, 0.95, 1.05);
     animal.add(collar);
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.78, 7), fur);
-    tail.position.set(-0.82, 0.74, 0);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.72, 8), bellyMat);
+    tail.position.set(-0.78, 0.78, 0);
     tail.rotation.z = -Math.PI / 2.8;
     animal.add(tail);
   } else {
     for (const side of [-1, 1]) {
-      const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.34, 6), hornMat);
-      tusk.position.set(0.94, 0.56, side * 0.21);
-      tusk.rotation.z = -Math.PI / 2.4;
+      const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.26, 6), hornMat);
+      tusk.position.set(headX + 0.36, headY - 0.16, side * 0.22);
+      tusk.rotation.z = -Math.PI / 3.2;
       animal.add(tusk);
     }
+    const curlyTail = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.03, 6, 10), fur);
+    curlyTail.position.set(-0.72, 0.76, 0);
+    animal.add(curlyTail);
   }
 
   animal.userData = { type, legs };
   return animal;
+}
+
+export function createDungeonBossModel(bossLevel = 1, accentHex = 0xa855f7): THREE.Group {
+  const boss = new THREE.Group();
+  const scaleFactor = 1 + Math.min(0.55, Math.max(0, bossLevel - 1) * 0.055);
+
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0x2a2438,
+    roughness: 0.48,
+    metalness: 0.55,
+  });
+  const crystalMat = new THREE.MeshStandardMaterial({
+    color: accentHex,
+    emissive: accentHex,
+    emissiveIntensity: 1.35,
+    roughness: 0.16,
+    metalness: 0.3,
+  });
+  const hornMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: accentHex,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+  });
+
+  // Tubuh raksasa kristal berpelindung batu
+  const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 1), shellMat);
+  torso.position.y = 1.95;
+  torso.scale.set(1.15, 1.25, 0.95);
+  torso.castShadow = true;
+  boss.add(torso);
+
+  // Inti kristal bersinar di dada bos
+  const crystalCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), crystalMat);
+  crystalCore.position.set(0, 2.0, 0.75);
+  boss.add(crystalCore);
+
+  // Kepala bertanduk mahkota bos
+  const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 1), shellMat);
+  head.position.set(0, 3.35, 0.2);
+  head.castShadow = true;
+  boss.add(head);
+
+  for (const side of [-1, 1]) {
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.85, 7), hornMat);
+    horn.position.set(side * 0.42, 3.88, 0.15);
+    horn.rotation.z = -side * 0.35;
+    boss.add(horn);
+
+    const eye = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a }),
+    );
+    eye.position.set(side * 0.22, 3.4, 0.72);
+    boss.add(eye);
+
+    const shoulderSpike = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), crystalMat);
+    shoulderSpike.position.set(side * 1.12, 2.65, 0);
+    boss.add(shoulderSpike);
+  }
+
+  // Lengan cakar bos
+  const armLeft = new THREE.Group();
+  armLeft.position.set(-1.18, 2.42, 0);
+  const armLMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.05, 6, 8), shellMat);
+  armLMesh.position.y = -0.58;
+  armLMesh.castShadow = true;
+  const clawL = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), crystalMat);
+  clawL.position.set(0, -1.18, 0.18);
+  armLeft.add(armLMesh, clawL);
+  boss.add(armLeft);
+
+  const armRight = new THREE.Group();
+  armRight.position.set(1.18, 2.42, 0);
+  const armRMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.05, 6, 8), shellMat);
+  armRMesh.position.y = -0.58;
+  armRMesh.castShadow = true;
+  const clawR = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), crystalMat);
+  clawR.position.set(0, -1.18, 0.18);
+  armRight.add(armRMesh, clawR);
+  boss.add(armRight);
+
+  const legs: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.1, 8), shellMat);
+    leg.position.set(side * 0.48, 0.55, 0);
+    leg.castShadow = true;
+    boss.add(leg);
+    legs.push(leg);
+  }
+
+  boss.scale.setScalar(scaleFactor);
+  boss.userData = { type: 'boss', legs, armLeft, armRight, crystalCore };
+  return boss;
 }

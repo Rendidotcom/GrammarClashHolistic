@@ -15,6 +15,8 @@ import {
 import {
   createBroadleafTree,
   createCaveDungeonLandmark,
+  createDungeonBossModel,
+  createDungeonInteriorRoom,
   createGrassTexture,
   createPalmTree,
   createPineTree,
@@ -33,6 +35,9 @@ import {
   ERA_COLORS,
   ERA_LABELS,
   FISH_SPECIES,
+  getCaveBossSpec,
+  getCaveDefinition,
+  isRangedWeapon,
   WILD_BEAST_SPECIES,
   type StrangeFishId,
   type TechEra,
@@ -40,16 +45,18 @@ import {
 } from '../gameData';
 import { RESOURCE_NAMES } from './worldModels';
 import {
-  CAVE_DUNGEON_POS,
+  CAVE_PORTALS,
   earthCurvatureDrop,
+  findNearestCavePortal,
   findNearestPond,
+  getCavePortalById,
   getPondAt,
   getWorldPonds,
   getZoneSafety,
   groundHeightAt,
   isDangerMountainZone,
   isInRiver,
-  isNearCaveDungeon,
+  isNearCavePortal,
   isPeacefulVillageZone,
   pondWaterSurfaceY,
   riverCenterZ,
@@ -59,6 +66,7 @@ import {
   wrapDelta,
   wrappedDistance,
   type AutoActionMode,
+  type CaveId,
   type WorldPond,
   type ZoneSafety,
 } from '../utils/worldMath';
@@ -79,8 +87,10 @@ export interface WorldPlayer {
   level?: number;
   equippedWeapon?: string;
   equippedArmor?: string;
+  equippedAccessory?: string;
   equippedTool?: string;
   activeVehicle?: string | null;
+  activeCaveId?: CaveId | null;
   homeTier?: number;
   homePos?: { x: number; z: number } | null;
   torchLit?: boolean;
@@ -105,6 +115,12 @@ export interface WorldHudSnapshot {
   nearestPondDist: number;
   nearCave: boolean;
   caveDist: number;
+  activeCaveId: CaveId | null;
+  activeCaveName: string | null;
+  nearPortalId: CaveId | null;
+  nearPortalName: string | null;
+  nearExitPortal: boolean;
+  bossInfo: { name: string; level: number; hp: number; maxHp: number } | null;
   nearbyNodes: Array<{ x: number; z: number; type: ResourceType }>;
   pondCoords: Array<{ id: string; x: number; z: number; name: string }>;
 }
@@ -114,6 +130,9 @@ export interface WorldSceneHandle {
   attackNearest: () => void;
   castFishingNearest: () => void;
   mineNearest: () => void;
+  enterNearestPortal: () => void;
+  exitCave: () => void;
+  navigateToPortal: (caveId: CaveId) => void;
   moveToHome: (homePos: { x: number; z: number }) => void;
   respawnToSafePoint: (savePos: { x: number; z: number }, label?: string) => void;
   castSkill: (skill: SkillType) => void;
@@ -138,6 +157,14 @@ interface WorldSceneProps {
   weatherMode?: WeatherMode;
   bloomEnabled?: boolean;
   autoMode?: AutoActionMode;
+  activeCaveId: CaveId | null;
+  activeRaidBossLevel?: number;
+  raidBossHpOverride?: { hp: number; maxHp: number; defeated?: boolean } | null;
+  onEnterCave?: (caveId: CaveId) => void;
+  onExitCave?: () => void;
+  onDefeatBoss?: (caveId: CaveId, bossLevel: number) => void;
+  onDamageBoss?: (caveId: CaveId, bossLevel: number, damage: number) => void;
+  onCaveBlocked?: (reason: string) => void;
   onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
   onMineAction?: (nearCave: boolean, nodeType?: ResourceType) => void;
   onMove: (x: number, y: number) => void;
@@ -173,6 +200,7 @@ interface WildAnimal {
   maxHealth: number;
   attackDamage: number;
   moveSpeed: number;
+  aggroRange?: number;
   respawnAt: number;
   lastAttackAt: number;
   isAggro: boolean;
@@ -181,6 +209,24 @@ interface WildAnimal {
   homeWZ: number;
   wx: number;
   wz: number;
+}
+
+interface DungeonBossState {
+  id: string;
+  caveId: CaveId;
+  name: string;
+  level: number;
+  group: THREE.Group;
+  health: number;
+  maxHealth: number;
+  attackDamage: number;
+  moveSpeed: number;
+  respawnAt: number;
+  lastAttackAt: number;
+  wx: number;
+  wz: number;
+  homeWX: number;
+  homeWZ: number;
 }
 
 interface SwimmingFish {
@@ -270,8 +316,12 @@ const GRASS_TILE_SPAN = TERRAIN_SPAN / 24;
 const HORIZON_VISIBLE_RADIUS = 88;
 const SAFE_BEAST_EXCLUSION_RADIUS = 36;
 
-function detectBiome(wx: number, wz: number, worldSize: number): string {
-  if (isNearCaveDungeon(wx, wz, worldSize, 1.0)) return 'Gua Tambang Mineral Nusantara';
+function detectBiome(wx: number, wz: number, worldSize: number, activeCaveId: CaveId | null): string {
+  if (activeCaveId) {
+    return getCaveDefinition(activeCaveId).name;
+  }
+  const nearPortal = isNearCavePortal(wx, wz, worldSize, 1.5);
+  if (nearPortal) return `Portal ${nearPortal.name} (${nearPortal.levelLabel})`;
   const pond = getPondAt(wx, wz, worldSize);
   if (pond) return pond.name;
   const rz = riverCenterZ(wx, worldSize);
@@ -330,45 +380,20 @@ function buildResourceSpecsForWorld(worldSize: number): Array<{ id: string; type
     { id: 'core-sand-1', type: 'pasir_silika', wx: 18, wz: riverCenterZ(18, worldSize) + 5.2 },
     { id: 'core-sand-2', type: 'pasir_silika', wx: -15, wz: riverCenterZ(-15, worldSize) - 5.2 },
     { id: 'core-sand-3', type: 'pasir_silika', wx: 27, wz: riverCenterZ(27, worldSize) - 5.0 },
-    // Rocky Highlands & Mineral Veins
+    // Permukaan Alam Bebas hanya berisi bahan Kumpul permukaan (penambangan mineral dilakukan lewat portal 5 Gua!)
     { id: 'core-batu-3', type: 'batu', wx: 18, wz: -12 },
     { id: 'core-batu-4', type: 'batu', wx: 25, wz: -22 },
-    { id: 'core-iron-1', type: 'bijih_besi', wx: 14, wz: -14 },
-    { id: 'core-iron-2', type: 'bijih_besi', wx: 24, wz: -16 },
-    { id: 'core-iron-3', type: 'bijih_besi', wx: 32, wz: -24 },
-    { id: 'core-iron-4', type: 'bijih_besi', wx: -14, wz: -24 },
-    { id: 'core-copper-1', type: 'bijih_tembaga', wx: 20, wz: -28 },
-    { id: 'core-copper-2', type: 'bijih_tembaga', wx: 29, wz: -10 },
-    { id: 'core-copper-3', type: 'bijih_tembaga', wx: -24, wz: -22 },
-    { id: 'core-coal-1', type: 'batu_bara', wx: 26, wz: -29 },
-    { id: 'core-coal-2', type: 'batu_bara', wx: 16, wz: -26 },
-    { id: 'core-coal-3', type: 'batu_bara', wx: 35, wz: -14 },
-    { id: 'core-quartz-1', type: 'kuarsa', wx: 40, wz: -25 },
-    { id: 'core-quartz-2', type: 'kuarsa', wx: 34, wz: -36 },
-    { id: 'core-gold-1', type: 'bijih_emas', wx: 42, wz: -32 },
-    { id: 'core-gold-2', type: 'bijih_emas', wx: -32, wz: -30 },
-    // Urat Mineral Gua Tambang Nusantara (Perak, Berlian, Batu Bara, Besi)
-    { id: 'cave-coal-1', type: 'batu_bara', wx: CAVE_DUNGEON_POS.wx - 4.2, wz: CAVE_DUNGEON_POS.wz + 4.4 },
-    { id: 'cave-iron-1', type: 'bijih_besi', wx: CAVE_DUNGEON_POS.wx + 4.5, wz: CAVE_DUNGEON_POS.wz + 4.0 },
-    { id: 'cave-silver-1', type: 'perak', wx: CAVE_DUNGEON_POS.wx - 2.6, wz: CAVE_DUNGEON_POS.wz + 5.6 },
-    { id: 'cave-silver-2', type: 'perak', wx: CAVE_DUNGEON_POS.wx + 3.2, wz: CAVE_DUNGEON_POS.wz + 6.0 },
-    { id: 'cave-diamond-1', type: 'berlian', wx: CAVE_DUNGEON_POS.wx + 0.4, wz: CAVE_DUNGEON_POS.wz + 6.4 },
   ];
 
-  // Add planetary outer-ring resource veins dynamically as Earth expands per 10 players
+  // Add planetary outer-ring gatherable resource veins dynamically as Earth expands
   const extraCount = Math.max(24, Math.min(90, Math.round(24 * Math.pow(worldSize / WORLD_BASE_SIZE, 1.45))));
   const outerTypes: ResourceType[] = [
     'kayu',
     'batu',
     'serat',
     'bibit',
-    'bijih_besi',
-    'bijih_tembaga',
-    'batu_bara',
     'tanah_liat',
     'pasir_silika',
-    'kuarsa',
-    'bijih_emas',
   ];
   const half = worldSize / 2;
   for (let i = 0; i < extraCount; i += 1) {
@@ -406,6 +431,14 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     weatherMode = 'auto',
     bloomEnabled = true,
     autoMode = 'manual',
+    activeCaveId = null,
+    activeRaidBossLevel = 1,
+    raidBossHpOverride = null,
+    onEnterCave,
+    onExitCave,
+    onDefeatBoss,
+    onDamageBoss,
+    onCaveBlocked,
     onCollect,
     onMineAction,
     onMove,
@@ -444,6 +477,14 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const weatherModeRef = useRef<WeatherMode>(weatherMode);
   const bloomEnabledRef = useRef<boolean>(bloomEnabled);
   const autoModeRef = useRef<AutoActionMode>(autoMode);
+  const activeCaveIdRef = useRef<CaveId | null>(activeCaveId);
+  const activeRaidBossLevelRef = useRef<number>(activeRaidBossLevel);
+  const raidBossHpOverrideRef = useRef(raidBossHpOverride);
+  const onEnterCaveRef = useRef(onEnterCave);
+  const onExitCaveRef = useRef(onExitCave);
+  const onDefeatBossRef = useRef(onDefeatBoss);
+  const onDamageBossRef = useRef(onDamageBoss);
+  const onCaveBlockedRef = useRef(onCaveBlocked);
   const onCollectRef = useRef(onCollect);
   const onMineActionRef = useRef(onMineAction);
   const onMoveRef = useRef(onMove);
@@ -474,6 +515,14 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { weatherModeRef.current = weatherMode; }, [weatherMode]);
   useEffect(() => { bloomEnabledRef.current = bloomEnabled; }, [bloomEnabled]);
   useEffect(() => { autoModeRef.current = autoMode; }, [autoMode]);
+  useEffect(() => { activeCaveIdRef.current = activeCaveId; }, [activeCaveId]);
+  useEffect(() => { activeRaidBossLevelRef.current = activeRaidBossLevel; }, [activeRaidBossLevel]);
+  useEffect(() => { raidBossHpOverrideRef.current = raidBossHpOverride; }, [raidBossHpOverride]);
+  useEffect(() => { onEnterCaveRef.current = onEnterCave; }, [onEnterCave]);
+  useEffect(() => { onExitCaveRef.current = onExitCave; }, [onExitCave]);
+  useEffect(() => { onDefeatBossRef.current = onDefeatBoss; }, [onDefeatBoss]);
+  useEffect(() => { onDamageBossRef.current = onDamageBoss; }, [onDamageBoss]);
+  useEffect(() => { onCaveBlockedRef.current = onCaveBlocked; }, [onCaveBlocked]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
   useEffect(() => { onMineActionRef.current = onMineAction; }, [onMineAction]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
@@ -493,6 +542,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     attackNearest: () => {},
     castFishingNearest: () => {},
     mineNearest: () => {},
+    enterNearestPortal: () => {},
+    exitCave: () => {},
+    navigateToPortal: () => {},
     moveToHome: () => {},
     respawnToSafePoint: () => {},
     castSkill: () => {},
@@ -503,6 +555,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     attackNearest: () => actionsRef.current.attackNearest(),
     castFishingNearest: () => actionsRef.current.castFishingNearest(),
     mineNearest: () => actionsRef.current.mineNearest(),
+    enterNearestPortal: () => actionsRef.current.enterNearestPortal(),
+    exitCave: () => actionsRef.current.exitCave(),
+    navigateToPortal: (caveId) => actionsRef.current.navigateToPortal(caveId),
     moveToHome: (pos) => actionsRef.current.moveToHome(pos),
     respawnToSafePoint: (pos, label) => actionsRef.current.respawnToSafePoint(pos, label),
     castSkill: (skill) => actionsRef.current.castSkill(skill),
@@ -687,12 +742,35 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     const villageHearthLight = new THREE.PointLight(0xff9f45, 2.6, 22, 1.6);
     scene.add(villageHearthLight);
 
-    // 3D Cave / Dungeon Mineral Landmark at CAVE_DUNGEON_POS
-    const caveDungeonLandmark = createCaveDungeonLandmark();
-    scene.add(caveDungeonLandmark);
-    const caveLanternLight = new THREE.PointLight(0x38bdf8, 1.8, 18, 1.5);
+    // 5 Portal Gua Dungeon Nusantara (Teras, Pintu, Pawon, Pindul, Atap)
+    const cavePortalsGroup = new THREE.Group();
+    scene.add(cavePortalsGroup);
+    const portalEntries = CAVE_PORTALS.map((portal) => {
+      const accentHex = Number.parseInt(portal.accentColor.replace('#', ''), 16) || 0x38bdf8;
+      const mesh = createCaveDungeonLandmark(accentHex);
+      mesh.userData.cavePortalId = portal.id;
+      cavePortalsGroup.add(mesh);
+      return { portal, mesh };
+    });
+    const caveLanternLight = new THREE.PointLight(0x38bdf8, 1.8, 20, 1.5);
     scene.add(caveLanternLight);
-    let pendingCaveDig = false;
+
+    // Wadah Interior Gua/Dungeon Aktif (hanya tampak saat pemain masuk portal gua)
+    const dungeonGroup = new THREE.Group();
+    dungeonGroup.visible = false;
+    scene.add(dungeonGroup);
+    const caveInteriorLight = new THREE.PointLight(0x93c5fd, 0, 38, 1.2);
+    caveInteriorLight.position.set(0, 7, 0);
+    scene.add(caveInteriorLight);
+    let dungeonFloorMesh: THREE.Mesh | null = null;
+    let dungeonRoomGroup: THREE.Group | null = null;
+    let dungeonOreNodes: ResourceNode[] = [];
+    let dungeonBeasts: WildAnimal[] = [];
+    let dungeonBoss: DungeonBossState | null = null;
+    let pendingEnterCaveId: CaveId | null = null;
+    let pendingCaveOre: ResourceNode | null = null;
+    let pendingCaveBossTarget = false;
+    let pendingExitCave = false;
 
     // Scenic Ponds & Strange Fish Containers
     const pondsGroup = new THREE.Group();
@@ -1034,6 +1112,12 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     // Local Player Avatar (stays centered horizontally at (0, y, 0) in render space)
     let playerWX = 0;
     let playerWZ = 0;
+    let savedOutdoorWX = 0;
+    let savedOutdoorWZ = 0;
+    let caveLocalX = 0;
+    let caveLocalZ = 10.2;
+    let builtCaveId: CaveId | null = null;
+    let builtRaidBossLevel = 1;
     let playerKey = '';
     let playerGroup = createPlayerAvatar(appearanceRef.current);
     playerGroup.position.set(0, groundHeightAt(playerWX, playerWZ, worldSizeRef.current), 0);
@@ -1056,15 +1140,135 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
     const popups: FloatingPopup[] = [];
     const spawnPopup = (wx: number, wz: number, text: string, color: string) => {
+      const baseY = activeCaveIdRef.current !== null ? 2.5 : groundHeightAt(wx, wz, worldSizeRef.current) + 2.5;
       popups.push({
         id: `${Date.now()}-${Math.random()}`,
         wx,
         wz,
-        baseY: groundHeightAt(wx, wz, worldSizeRef.current) + 2.5,
+        baseY,
         text,
         color,
         createdAt: performance.now(),
       });
+    };
+
+    const clearCaveInterior = () => {
+      disposeGroupChildren(dungeonGroup);
+      dungeonFloorMesh = null;
+      dungeonRoomGroup = null;
+      dungeonOreNodes = [];
+      dungeonBeasts = [];
+      dungeonBoss = null;
+      pendingCaveOre = null;
+      pendingCaveBossTarget = false;
+      pendingExitCave = false;
+      builtCaveId = null;
+    };
+
+    const rebuildCaveInterior = (caveId: CaveId, raidLevel: number) => {
+      clearCaveInterior();
+      builtCaveId = caveId;
+      builtRaidBossLevel = raidLevel;
+      const spec = getCaveDefinition(caveId);
+
+      dungeonRoomGroup = createDungeonInteriorRoom(caveId, spec.ambientGlowHex);
+      dungeonGroup.add(dungeonRoomGroup);
+
+      // Invisible circular floor for raycasting click-to-move inside dungeon
+      dungeonFloorMesh = new THREE.Mesh(
+        new THREE.CircleGeometry(17.5, 32),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      dungeonFloorMesh.rotation.x = -Math.PI / 2;
+      dungeonFloorMesh.position.y = 0.01;
+      dungeonGroup.add(dungeonFloorMesh);
+
+      // Spawn mineral veins matching this cave's allowed ores (10 veins)
+      const veinCount = 10;
+      for (let i = 0; i < veinCount; i += 1) {
+        const oreType = spec.allowedOres[i % spec.allowedOres.length] as ResourceType;
+        const a = (i / veinCount) * Math.PI * 1.65 - Math.PI * 0.82;
+        const dist = 7.2 + (i % 3) * 3.1;
+        const vx = Math.sin(a) * dist;
+        const vz = -Math.cos(a) * dist;
+        const mesh = createResourceNodeModel(oreType);
+        mesh.position.set(vx, 0, vz);
+        mesh.userData.caveOreIndex = i;
+        dungeonGroup.add(mesh);
+        dungeonOreNodes.push({
+          id: `cave-ore-${caveId}-${i}`,
+          type: oreType,
+          wx: vx,
+          wz: vz,
+          baseY: 0,
+          collected: false,
+          respawnAt: 0,
+          group: mesh,
+        });
+      }
+
+      // Spawn cave monsters inside chamber
+      const monsterCount = caveId === 'gua_atap' ? 2 : 4;
+      for (let i = 0; i < monsterCount; i += 1) {
+        const tpl = spec.monsters[i % spec.monsters.length];
+        const a = i * 1.55 + 0.65;
+        const dist = 6.2 + (i % 2) * 3.4;
+        const mx = Math.cos(a) * dist;
+        const mz = Math.sin(a) * dist - 2.2;
+        const mesh = createWildAnimal(tpl.speciesId);
+        mesh.position.set(mx, 0, mz);
+        dungeonGroup.add(mesh);
+        dungeonBeasts.push({
+          id: `cave-mob-${caveId}-${i}`,
+          type: tpl.speciesId,
+          name: tpl.name,
+          group: mesh,
+          health: tpl.maxHealth,
+          maxHealth: tpl.maxHealth,
+          attackDamage: tpl.attackDamage,
+          moveSpeed: tpl.moveSpeed,
+          aggroRange: tpl.aggroRange,
+          respawnAt: 0,
+          lastAttackAt: 0,
+          isAggro: false,
+          lastSoundAt: -10,
+          homeWX: mx,
+          homeWZ: mz,
+          wx: mx,
+          wz: mz,
+        });
+      }
+
+      // Spawn Dungeon Boss for Gua Pindul or Gua Atap (Lv.1-10)
+      const bossSpec = getCaveBossSpec(caveId, raidLevel);
+      if (bossSpec) {
+        const bossMesh = createDungeonBossModel(bossSpec.level, spec.ambientGlowHex);
+        bossMesh.position.set(0, 0, -6.5);
+        dungeonGroup.add(bossMesh);
+        const override = raidBossHpOverrideRef.current;
+        const initHp =
+          caveId === 'gua_atap' && override && override.maxHp > 0
+            ? Math.max(0, Math.min(override.maxHp, override.hp))
+            : bossSpec.maxHealth;
+        dungeonBoss = {
+          id: bossSpec.id,
+          caveId,
+          name: bossSpec.name,
+          level: bossSpec.level,
+          group: bossMesh,
+          health: initHp,
+          maxHealth: bossSpec.maxHealth,
+          attackDamage: bossSpec.attackDamage,
+          moveSpeed: bossSpec.moveSpeed,
+          respawnAt: initHp <= 0 ? 15 : 0,
+          lastAttackAt: 0,
+          wx: 0,
+          wz: -6.5,
+          homeWX: 0,
+          homeWZ: -6.5,
+        };
+        bossMesh.visible = initHp > 0;
+      }
     };
 
     const raycaster = new THREE.Raycaster();
@@ -1144,7 +1348,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
 
-      // 1. Check Remote Players
+      const curCaveId = activeCaveIdRef.current;
+
+      // 1. Check Remote Players (works in both open world and inside cave)
       for (const [personalId, entry] of Array.from(remoteAvatars.entries())) {
         if (entry.group.visible && raycaster.intersectObject(entry.group, true).length > 0) {
           const found = remotePlayersRef.current.find((p) => p.personalId === personalId);
@@ -1153,7 +1359,91 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 2. Check Scenic Ponds (Click pond water / lotus / fish to walk to bank & cast line)
+      // === MODE DALAM GUA DUNGEON ===
+      if (curCaveId !== null) {
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingPond = null;
+        pendingEnterCaveId = null;
+
+        // Check Dungeon Boss
+        if (dungeonBoss && dungeonBoss.health > 0 && dungeonBoss.group.visible && raycaster.intersectObject(dungeonBoss.group, true).length > 0) {
+          pendingAnimal = null;
+          pendingCaveOre = null;
+          pendingExitCave = false;
+          pendingCaveBossTarget = true;
+          moveTargetWX = dungeonBoss.wx;
+          moveTargetWZ = dungeonBoss.wz;
+          isClickMoving = true;
+          moveRing.visible = true;
+          return;
+        }
+
+        // Check Cave Monsters
+        const aliveCaveBeasts = dungeonBeasts.filter((a) => a.health > 0 && a.group.visible);
+        const cBeastHit = raycaster.intersectObjects(aliveCaveBeasts.map((a) => a.group), true)[0];
+        if (cBeastHit) {
+          let obj: THREE.Object3D | null = cBeastHit.object;
+          while (obj && !aliveCaveBeasts.some((a) => a.group === obj)) obj = obj.parent;
+          const beast = aliveCaveBeasts.find((a) => a.group === obj);
+          if (beast) {
+            pendingAnimal = beast;
+            pendingCaveOre = null;
+            pendingCaveBossTarget = false;
+            pendingExitCave = false;
+            moveTargetWX = beast.wx;
+            moveTargetWZ = beast.wz;
+            isClickMoving = true;
+            moveRing.visible = true;
+            return;
+          }
+        }
+
+        // Check Cave Mineral Veins
+        const activeOres = dungeonOreNodes.filter((n) => !n.collected && n.group.visible);
+        const oreHit = raycaster.intersectObjects(activeOres.map((n) => n.group), true)[0];
+        if (oreHit) {
+          let obj: THREE.Object3D | null = oreHit.object;
+          while (obj && obj.userData.caveOreIndex === undefined) obj = obj.parent;
+          const ore = obj ? dungeonOreNodes[obj.userData.caveOreIndex as number] : null;
+          if (ore && !ore.collected) {
+            pendingCaveOre = ore;
+            pendingAnimal = null;
+            pendingCaveBossTarget = false;
+            pendingExitCave = false;
+            moveTargetWX = ore.wx;
+            moveTargetWZ = ore.wz;
+            isClickMoving = true;
+            moveRing.visible = true;
+            return;
+          }
+        }
+
+        // Check Cave Floor Click (including Exit Portal area at (0, 14))
+        if (dungeonFloorMesh) {
+          const floorHit = raycaster.intersectObject(dungeonFloorMesh, false)[0];
+          if (floorHit) {
+            const targetX = caveLocalX + floorHit.point.x;
+            const targetZ = caveLocalZ + floorHit.point.z;
+            const r = Math.hypot(targetX, targetZ);
+            const clampedScale = r > 16.2 ? 16.2 / r : 1;
+            const fx = targetX * clampedScale;
+            const fz = targetZ * clampedScale;
+            pendingAnimal = null;
+            pendingCaveOre = null;
+            pendingCaveBossTarget = false;
+            pendingExitCave = Math.hypot(fx, fz - 14.0) <= 2.7;
+            moveTargetWX = pendingExitCave ? 0 : fx;
+            moveTargetWZ = pendingExitCave ? 13.6 : fz;
+            isClickMoving = true;
+            moveRing.visible = true;
+          }
+        }
+        return;
+      }
+
+      // === MODE ALAM BEBAS ===
+      // 2. Check Scenic Ponds
       const visiblePondObjects = pondEntries
         .filter((e) => e.waterMesh.visible)
         .flatMap((e) => [e.waterMesh, e.decorGroup, ...e.fishes.map((f) => f.mesh)]);
@@ -1168,21 +1458,29 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // 2b. Check 3D Cave Dungeon Landmark (walk to cave mouth & dig!)
-      if (caveDungeonLandmark.visible && raycaster.intersectObject(caveDungeonLandmark, true).length > 0) {
-        pendingNode = null;
-        pendingPlotId = null;
-        pendingAnimal = null;
-        pendingPond = null;
-        pendingCaveDig = true;
-        moveTargetWX = CAVE_DUNGEON_POS.wx;
-        moveTargetWZ = wrapCoord(CAVE_DUNGEON_POS.wz + 4.8, wSize);
-        isClickMoving = true;
-        moveRing.visible = true;
-        return;
+      // 2b. Check 5 Cave Portals (walk to portal mouth & enter cave!)
+      const visiblePortals = portalEntries.filter((e) => e.mesh.visible).map((e) => e.mesh);
+      const portalHit = raycaster.intersectObjects(visiblePortals, true)[0];
+      if (portalHit) {
+        let obj: THREE.Object3D | null = portalHit.object;
+        while (obj && !obj.userData.cavePortalId) obj = obj.parent;
+        const portalId = obj?.userData.cavePortalId as CaveId | undefined;
+        if (portalId) {
+          const portal = getCavePortalById(portalId);
+          pendingNode = null;
+          pendingPlotId = null;
+          pendingAnimal = null;
+          pendingPond = null;
+          pendingEnterCaveId = portal.id;
+          moveTargetWX = portal.wx;
+          moveTargetWZ = wrapCoord(portal.wz + 3.1, wSize);
+          isClickMoving = true;
+          moveRing.visible = true;
+          return;
+        }
       }
 
-      // 3. Check Visible Resource Nodes
+      // 3. Check Visible Open-World Gatherable Resource Nodes
       const activeNodes = resourceNodes.filter((n) => !n.collected && n.group.visible);
       const nodeHit = raycaster.intersectObjects(activeNodes.map((n) => n.group), true)[0];
       if (nodeHit) {
@@ -1194,7 +1492,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = null;
           pendingPond = null;
-          pendingCaveDig = false;
+          pendingEnterCaveId = null;
           moveTargetWX = node.wx;
           moveTargetWZ = node.wz;
           isClickMoving = true;
@@ -1215,6 +1513,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = String(plotHit.object.userData.plotId);
           pendingAnimal = null;
           pendingPond = null;
+          pendingEnterCaveId = null;
           moveTargetWX = entry.wx;
           moveTargetWZ = entry.wz;
           isClickMoving = true;
@@ -1235,6 +1534,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = animal;
           pendingPond = null;
+          pendingEnterCaveId = null;
           moveTargetWX = animal.wx;
           moveTargetWZ = animal.wz;
           isClickMoving = true;
@@ -1250,6 +1550,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         pendingPlotId = null;
         pendingAnimal = null;
         pendingPond = null;
+        pendingEnterCaveId = null;
         moveTargetWX = wrapCoord(playerWX + groundHit.point.x, wSize);
         moveTargetWZ = wrapCoord(playerWZ + groundHit.point.z, wSize);
         isClickMoving = true;
@@ -1322,6 +1623,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
     actionsRef.current = {
       gatherNearest: () => {
+        if (activeCaveIdRef.current !== null) {
+          // Inside cave, Kumpul delegates to mining ore or warns cleanly
+          actionsRef.current.mineNearest();
+          return;
+        }
         const wSize = worldSizeRef.current;
         let bestNode: ResourceNode | null = null;
         let bestDist = Infinity;
@@ -1338,6 +1644,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = null;
           pendingPond = null;
+          pendingEnterCaveId = null;
           moveTargetWX = bestNode.wx;
           moveTargetWZ = bestNode.wz;
           isClickMoving = true;
@@ -1345,6 +1652,38 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       },
       attackNearest: () => {
+        if (activeCaveIdRef.current !== null) {
+          if (dungeonBoss && dungeonBoss.health > 0) {
+            pendingCaveBossTarget = true;
+            pendingAnimal = null;
+            pendingCaveOre = null;
+            moveTargetWX = dungeonBoss.wx;
+            moveTargetWZ = dungeonBoss.wz;
+            isClickMoving = true;
+            moveRing.visible = true;
+            return;
+          }
+          let bestMob: WildAnimal | null = null;
+          let bestDist = Infinity;
+          for (const mob of dungeonBeasts) {
+            if (mob.health <= 0) continue;
+            const d = Math.hypot(mob.wx - caveLocalX, mob.wz - caveLocalZ);
+            if (d < bestDist) {
+              bestDist = d;
+              bestMob = mob;
+            }
+          }
+          if (bestMob) {
+            pendingAnimal = bestMob;
+            pendingCaveOre = null;
+            pendingCaveBossTarget = false;
+            moveTargetWX = bestMob.wx;
+            moveTargetWZ = bestMob.wz;
+            isClickMoving = true;
+            moveRing.visible = true;
+          }
+          return;
+        }
         const wSize = worldSizeRef.current;
         let bestAnimal: WildAnimal | null = null;
         let bestDist = Infinity;
@@ -1361,6 +1700,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = bestAnimal;
           pendingPond = null;
+          pendingEnterCaveId = null;
           moveTargetWX = bestAnimal.wx;
           moveTargetWZ = bestAnimal.wz;
           isClickMoving = true;
@@ -1368,6 +1708,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       },
       castFishingNearest: () => {
+        if (activeCaveIdRef.current !== null) {
+          onFishingBlockedRef.current('Kolam ikan ada di Alam Bebas! Keluar lewat Portal Hijau terlebih dahulu.');
+          return;
+        }
         const wSize = worldSizeRef.current;
         let bestPond: PondSceneEntry | null = null;
         let bestDist = Infinity;
@@ -1384,58 +1728,115 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       },
       mineNearest: () => {
         const wSize = worldSizeRef.current;
-        if (isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5)) {
+        const curCave = activeCaveIdRef.current;
+        if (curCave === null) {
+          // STRICT RULE: Outdoor mining is NOT allowed! Must enter one of the 5 cave portals.
+          const nearPortal = isNearCavePortal(playerWX, playerWZ, wSize, 2.5);
+          if (nearPortal) {
+            onEnterCaveRef.current?.(nearPortal.id);
+            return;
+          }
+          onCaveBlockedRef.current?.(
+            'Tidak bisa menggali di alam bebas! Berjalanlah masuk melalui salah satu Portal Gua untuk menambang mineral.',
+          );
+          const nearest = findNearestCavePortal(playerWX, playerWZ, wSize);
+          pendingNode = null;
+          pendingPlotId = null;
+          pendingAnimal = null;
+          pendingPond = null;
+          pendingEnterCaveId = nearest.portal.id;
+          moveTargetWX = nearest.portal.wx;
+          moveTargetWZ = wrapCoord(nearest.portal.wz + 3.1, wSize);
+          isClickMoving = true;
+          moveRing.visible = true;
+          spawnPopup(playerWX, playerWZ, `Menuju Portal ${nearest.portal.name}...`, nearest.portal.accentColor);
+          return;
+        }
+
+        // Inside Cave Dungeon: Mine nearest mineral vein
+        let bestOre: ResourceNode | null = null;
+        let bestDist = Infinity;
+        for (const ore of dungeonOreNodes) {
+          if (ore.collected) continue;
+          const d = Math.hypot(ore.wx - caveLocalX, ore.wz - caveLocalZ);
+          if (d < bestDist) {
+            bestDist = d;
+            bestOre = ore;
+          }
+        }
+        if (!bestOre) {
           swingTimer = 0.4;
-          spawnPopup(playerWX, playerWZ, '⛏️ Menggali Urat Gua...', '#38bdf8');
+          spawnPopup(caveLocalX, caveLocalZ, '⛏️ Menggali Urat Dinding Gua...', '#38bdf8');
           onMineActionRef.current?.(true);
           return;
         }
-        // Cek apakah dekat mineral atau arahkan ke Gua Tambang
-        const mineralTypes = new Set<ResourceType>([
-          'batu',
-          'batu_bara',
-          'bijih_besi',
-          'bijih_tembaga',
-          'perak',
-          'kuarsa',
-          'bijih_emas',
-          'berlian',
-        ]);
-        let bestMineNode: ResourceNode | null = null;
-        let bestDist = 18;
-        for (const node of resourceNodes) {
-          if (node.collected || !mineralTypes.has(node.type)) continue;
-          const d = wrappedDistance(node.wx, node.wz, playerWX, playerWZ, wSize);
-          if (d < bestDist) {
-            bestDist = d;
-            bestMineNode = node;
-          }
-        }
-        if (bestMineNode && bestDist <= 4.5) {
+        if (bestDist <= 3.6) {
+          bestOre.collected = true;
+          bestOre.respawnAt = clock.elapsedTime + 12;
+          bestOre.group.visible = false;
           swingTimer = 0.4;
-          spawnPopup(bestMineNode.wx, bestMineNode.wz, '⛏️ Menggali Mineral...', '#fbbf24');
-          onMineActionRef.current?.(false, bestMineNode.type);
+          spawnPopup(bestOre.wx, bestOre.wz, `⛏️ Gali ${RESOURCE_NAMES[bestOre.type]}`, '#38bdf8');
+          onMineActionRef.current?.(true, bestOre.type);
           return;
         }
+        pendingCaveOre = bestOre;
+        pendingAnimal = null;
+        pendingCaveBossTarget = false;
+        moveTargetWX = bestOre.wx;
+        moveTargetWZ = bestOre.wz;
+        isClickMoving = true;
+        moveRing.visible = true;
+      },
+      enterNearestPortal: () => {
+        if (activeCaveIdRef.current !== null) return;
+        const wSize = worldSizeRef.current;
+        const nearPortal = isNearCavePortal(playerWX, playerWZ, wSize, 2.5);
+        if (nearPortal) {
+          onEnterCaveRef.current?.(nearPortal.id);
+          return;
+        }
+        const nearest = findNearestCavePortal(playerWX, playerWZ, wSize);
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
         pendingPond = null;
-        pendingCaveDig = true;
-        moveTargetWX = bestMineNode ? bestMineNode.wx : CAVE_DUNGEON_POS.wx;
-        moveTargetWZ = bestMineNode
-          ? bestMineNode.wz
-          : wrapCoord(CAVE_DUNGEON_POS.wz + 4.8, wSize);
+        pendingEnterCaveId = nearest.portal.id;
+        moveTargetWX = nearest.portal.wx;
+        moveTargetWZ = wrapCoord(nearest.portal.wz + 3.1, wSize);
         isClickMoving = true;
         moveRing.visible = true;
-        spawnPopup(playerWX, playerWZ, 'Menuju Gua Tambang...', '#38bdf8');
+      },
+      exitCave: () => {
+        if (activeCaveIdRef.current === null) return;
+        onExitCaveRef.current?.();
+      },
+      navigateToPortal: (caveId) => {
+        if (activeCaveIdRef.current !== null) {
+          onExitCaveRef.current?.();
+        }
+        const wSize = worldSizeRef.current;
+        const portal = getCavePortalById(caveId);
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        pendingPond = null;
+        pendingEnterCaveId = portal.id;
+        moveTargetWX = portal.wx;
+        moveTargetWZ = wrapCoord(portal.wz + 3.1, wSize);
+        isClickMoving = true;
+        moveRing.visible = true;
+        spawnPopup(playerWX, playerWZ, `Menuju ${portal.name}`, portal.accentColor);
       },
       moveToHome: (homePos) => {
+        if (activeCaveIdRef.current !== null) {
+          onExitCaveRef.current?.();
+        }
         const wSize = worldSizeRef.current;
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
         pendingPond = null;
+        pendingEnterCaveId = null;
         playerWX = wrapCoord(homePos.x, wSize);
         playerWZ = wrapCoord(homePos.z + 3.2, wSize);
         isClickMoving = false;
@@ -1444,11 +1845,15 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         spawnPopup(playerWX, playerWZ, 'Pulang ke Rumah', '#25e0a1');
       },
       respawnToSafePoint: (savePos, label) => {
+        if (activeCaveIdRef.current !== null) {
+          onExitCaveRef.current?.();
+        }
         const wSize = worldSizeRef.current;
         pendingNode = null;
         pendingPlotId = null;
         pendingAnimal = null;
         pendingPond = null;
+        pendingEnterCaveId = null;
         isClickMoving = false;
         moveRing.visible = false;
         for (const beast of animals) {
@@ -1463,7 +1868,72 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       },
       castSkill: (skill) => {
         const wSize = worldSizeRef.current;
+        const curCave = activeCaveIdRef.current;
         swingTimer = 0.35;
+        if (curCave !== null) {
+          // Cast skill inside Cave Dungeon
+          let tx = caveLocalX;
+          let tz = caveLocalZ;
+          if (skill === 'heal') {
+            visualEffects.castSkill(skill, tx, tz, 0);
+            spawnPopup(tx, tz, '+ Pemulihan Gua', '#34d399');
+            return;
+          }
+          const skillDmg = Math.round(weaponDamageRef.current * (skill === 'lightning' ? 1.45 : skill === 'fire' ? 1.3 : 1.15) + 10);
+          const color = skill === 'fire' ? '#fb923c' : skill === 'ice' ? '#38bdf8' : '#c084fc';
+          if (dungeonBoss && dungeonBoss.health > 0 && Math.hypot(dungeonBoss.wx - caveLocalX, dungeonBoss.wz - caveLocalZ) <= 10.5) {
+            tx = dungeonBoss.wx;
+            tz = dungeonBoss.wz;
+            playerGroup.rotation.y = Math.atan2(tx - caveLocalX, tz - caveLocalZ);
+            visualEffects.castSkill(skill, tx, tz, 0);
+            dungeonBoss.health -= skillDmg;
+            spawnPopup(tx, tz, `-${skillDmg} (${skill.toUpperCase()})`, color);
+            onMeleeHitRef.current?.(skill === 'lightning');
+            onDamageBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level, skillDmg);
+            if (dungeonBoss.health <= 0) {
+              dungeonBoss.health = 0;
+              dungeonBoss.group.visible = false;
+              dungeonBoss.respawnAt = clock.elapsedTime + 25;
+              spawnPopup(tx, tz, `Bos ${dungeonBoss.name} Kalah!`, '#fbbf24');
+              onDefeatBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level);
+            }
+            return;
+          }
+          let targetMob: WildAnimal | null = null;
+          let bestDist = 10.5;
+          for (const mob of dungeonBeasts) {
+            if (mob.health <= 0) continue;
+            const d = Math.hypot(mob.wx - caveLocalX, mob.wz - caveLocalZ);
+            if (d < bestDist) {
+              bestDist = d;
+              targetMob = mob;
+            }
+          }
+          if (targetMob) {
+            tx = targetMob.wx;
+            tz = targetMob.wz;
+            playerGroup.rotation.y = Math.atan2(tx - caveLocalX, tz - caveLocalZ);
+            visualEffects.castSkill(skill, tx, tz, 0);
+            targetMob.health -= skillDmg;
+            spawnPopup(tx, tz, `-${skillDmg} (${skill.toUpperCase()})`, color);
+            onMeleeHitRef.current?.(skill === 'lightning');
+            if (targetMob.health <= 0) {
+              targetMob.group.visible = false;
+              targetMob.respawnAt = clock.elapsedTime + 18;
+              targetMob.isAggro = false;
+              spawnPopup(tx, tz, 'Monster Gua Kalah!', '#fbbf24');
+              onBeastSoundRef.current?.(targetMob.type, 'defeat');
+              onDefeatRef.current(targetMob.type);
+            } else {
+              onBeastSoundRef.current?.(targetMob.type, 'hurt');
+            }
+          } else {
+            const ang = playerGroup.rotation.y;
+            visualEffects.castSkill(skill, caveLocalX + Math.sin(ang) * 3.0, caveLocalZ + Math.cos(ang) * 3.0, 0);
+          }
+          return;
+        }
+
         let targetWX = playerWX;
         let targetWZ = playerWZ;
         let targetBeast: WildAnimal | null = null;
@@ -1585,6 +2055,22 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       }
     };
 
+    let caveEnteredAt = -10;
+    const outdoorSceneObjects: THREE.Object3D[] = [
+      terrainMesh,
+      bridgeGroup,
+      plazaRing,
+      villageLandmark,
+      cavePortalsGroup,
+      pondsGroup,
+      floraGroup,
+      wildflowersGroup,
+      grassInstances,
+      boulderInstances,
+      resourceGroup,
+      animalsGroup,
+    ];
+
     const updateTerrainGeometry = (snapX: number, snapZ: number, wSize: number) => {
       const pondsList = getWorldPonds(wSize);
       for (let i = 0; i < posAttr.count; i += 1) {
@@ -1599,7 +2085,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const rz = riverCenterZ(wx, wSize);
         const rDist = Math.abs(wrapDelta(wz, rz, wSize));
         const nearPond = pondsList.some((p) => wrappedDistance(wx, wz, p.wx, p.wz, wSize) < p.radius + 1.8);
-        const nearCave = wrappedDistance(wx, wz, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize) < 10.5;
+        const nearCave = CAVE_PORTALS.some((p) => wrappedDistance(wx, wz, p.wx, p.wz, wSize) < 8.5);
         const plazaPath =
           wrappedDistance(wx, wz, 0, 0, wSize) < 10.5 ||
           (Math.abs(wrapDelta(wx, 0, wSize)) < 2.2 && wrapDelta(wz, 0, wSize) > -2 && wz < riverCenterZ(0, wSize));
@@ -1614,7 +2100,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         } else if (rawY > 1.2) {
           _colorA.setHex(0x47733c);
         } else {
-          // Variasi padang rumput subur dan lumut
           const wave = Math.sin(wx * 0.25) * Math.cos(wz * 0.25);
           _colorA.setHex(wave > 0.25 ? 0x4f8440 : 0x5c9149);
         }
@@ -1641,9 +2126,68 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         playerWZ = wrapCoord(playerWZ, wSize);
       }
 
-      // Rebuild local avatar if equipment/era/vehicle/torch changed
+      // Sync transition between Alam Bebas and 5 Gua Dungeons
+      const curCaveId = activeCaveIdRef.current;
+      const curRaidLevel = Math.max(1, Math.min(10, Math.round(activeRaidBossLevelRef.current || 1)));
+      if (curCaveId !== null && (curCaveId !== builtCaveId || (curCaveId === 'gua_atap' && curRaidLevel !== builtRaidBossLevel))) {
+        if (builtCaveId === null) {
+          savedOutdoorWX = playerWX;
+          savedOutdoorWZ = playerWZ;
+          caveLocalX = 0;
+          caveLocalZ = 10.5;
+          caveEnteredAt = elapsed;
+        }
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        pendingPond = null;
+        pendingEnterCaveId = null;
+        isClickMoving = false;
+        moveRing.visible = false;
+        rebuildCaveInterior(curCaveId, curRaidLevel);
+        const cDef = getCaveDefinition(curCaveId);
+        spawnPopup(caveLocalX, caveLocalZ, `Masuk ${cDef.name}`, cDef.accentColor);
+      } else if (curCaveId === null && builtCaveId !== null) {
+        const exitedPortal = getCavePortalById(builtCaveId);
+        playerWX = savedOutdoorWX;
+        playerWZ = savedOutdoorWZ;
+        if (isNearCavePortal(playerWX, playerWZ, wSize, 2.5)) {
+          playerWX = exitedPortal.wx;
+          playerWZ = wrapCoord(exitedPortal.wz + 3.6, wSize);
+        }
+        clearCaveInterior();
+        pendingAnimal = null;
+        pendingNode = null;
+        pendingPond = null;
+        pendingPlotId = null;
+        isClickMoving = false;
+        moveRing.visible = false;
+        onMoveRef.current(playerWX, playerWZ);
+        spawnPopup(playerWX, playerWZ, 'Kembali ke Alam Bebas', '#34d399');
+      }
+
+      const inCave = curCaveId !== null;
+
+      // Toggle scene layers cleanly between Outdoor Earth and Underground Cave Dungeon
+      outdoorSceneObjects.forEach((obj) => {
+        obj.visible = !inCave;
+      });
+      dungeonGroup.visible = inCave;
+      if (inCave) {
+        riverPool.forEach((seg) => { seg.visible = false; });
+        fishingBobber.visible = false;
+        farmPlotMeshes.forEach((entry) => {
+          entry.mesh.visible = false;
+          entry.stalks.forEach((s) => { s.visible = false; });
+        });
+        houseMeshes.forEach((h) => { h.group.visible = false; });
+        villageHearthLight.intensity = 0;
+        caveLanternLight.intensity = 0;
+      }
+
+      // Rebuild local avatar if equipment/era/accessory/vehicle/torch changed
       const ap = appearanceRef.current;
-      const nextKey = `${ap.era}|${ap.equippedWeapon}|${ap.equippedArmor}|${ap.equippedTool}|${ap.activeVehicle || ''}|${ap.torchLit}`;
+      const nextKey = `${ap.era}|${ap.equippedWeapon}|${ap.equippedArmor}|${ap.equippedAccessory || 'tanpa-asesoris'}|${ap.equippedTool}|${ap.activeVehicle || ''}|${ap.torchLit}`;
       if (nextKey !== playerKey) {
         const savedRot = playerGroup.rotation.y;
         scene.remove(playerGroup);
@@ -1664,7 +2208,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       if (keys.KeyQ) cameraYaw += delta * 1.8;
       if (keys.KeyE) cameraYaw -= delta * 1.8;
 
-      // WASD / Arrow movement (completely unbounded wrap-around Earth!)
+      // WASD / Arrow movement
       let moveX = 0;
       let moveZ = 0;
       const forwardX = -Math.sin(cameraYaw);
@@ -1680,6 +2224,607 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       const moveSpeed = 4.6 * speedMultiplierRef.current;
       let playerIsMoving = false;
       const curAutoMode = autoModeRef.current;
+      const hasManualAxis = moveX !== 0 || moveZ !== 0;
+
+      if (inCave) {
+        // ============================================================
+        // CAVE DUNGEON MOVEMENT, MINING & MONSTER / BOSS COMBAT
+        // ============================================================
+        if (pendingCaveOre && pendingCaveOre.collected) {
+          pendingCaveOre = null;
+          isClickMoving = false;
+          moveRing.visible = false;
+        }
+        if (pendingAnimal && pendingAnimal.health <= 0) {
+          pendingAnimal = null;
+          isClickMoving = false;
+          moveRing.visible = false;
+        }
+        if (pendingCaveBossTarget && (!dungeonBoss || dungeonBoss.health <= 0)) {
+          pendingCaveBossTarget = false;
+          isClickMoving = false;
+          moveRing.visible = false;
+        }
+
+        if (hasManualAxis) {
+          isClickMoving = false;
+          pendingCaveOre = null;
+          pendingAnimal = null;
+          pendingCaveBossTarget = false;
+          pendingExitCave = false;
+          moveRing.visible = false;
+          const len = Math.hypot(moveX, moveZ);
+          let nextX = caveLocalX + (moveX / len) * moveSpeed * delta;
+          let nextZ = caveLocalZ + (moveZ / len) * moveSpeed * delta;
+          const rad = Math.hypot(nextX, nextZ);
+          if (rad > 16.4) {
+            nextX = (nextX / rad) * 16.4;
+            nextZ = (nextZ / rad) * 16.4;
+          }
+          caveLocalX = nextX;
+          caveLocalZ = nextZ;
+          playerGroup.rotation.y = Math.atan2(moveX, moveZ);
+          playerIsMoving = true;
+        } else if (isClickMoving) {
+          if (pendingAnimal && pendingAnimal.health > 0) {
+            moveTargetWX = pendingAnimal.wx;
+            moveTargetWZ = pendingAnimal.wz;
+          } else if (pendingCaveBossTarget && dungeonBoss && dungeonBoss.health > 0) {
+            moveTargetWX = dungeonBoss.wx;
+            moveTargetWZ = dungeonBoss.wz;
+          }
+          const dx = moveTargetWX - caveLocalX;
+          const dz = moveTargetWZ - caveLocalZ;
+          const dist = Math.hypot(dx, dz);
+          const weaponMaxRange = isRangedWeapon(ap.equippedWeapon) ? 5.2 : 2.35;
+          const arriveRadius =
+            pendingAnimal || pendingCaveBossTarget
+              ? weaponMaxRange
+              : pendingCaveOre
+                ? 2.15
+                : pendingExitCave
+                  ? 1.75
+                  : 0.28;
+
+          if (dist > arriveRadius) {
+            const step = Math.min(dist, moveSpeed * delta);
+            caveLocalX += (dx / dist) * step;
+            caveLocalZ += (dz / dist) * step;
+            playerGroup.rotation.y = Math.atan2(dx, dz);
+            playerIsMoving = true;
+          } else {
+            let keepFighting = false;
+            if (pendingExitCave) {
+              pendingExitCave = false;
+              onExitCaveRef.current?.();
+            } else if (pendingCaveOre && !pendingCaveOre.collected) {
+              pendingCaveOre.collected = true;
+              pendingCaveOre.respawnAt = elapsed + 12;
+              pendingCaveOre.group.visible = false;
+              swingTimer = 0.4;
+              spawnPopup(pendingCaveOre.wx, pendingCaveOre.wz, `⛏️ Gali ${RESOURCE_NAMES[pendingCaveOre.type]}`, '#38bdf8');
+              onMineActionRef.current?.(true, pendingCaveOre.type);
+              pendingCaveOre = null;
+            } else if (pendingCaveBossTarget && dungeonBoss && dungeonBoss.health > 0) {
+              playerGroup.rotation.y = Math.atan2(dx, dz);
+              if (elapsed - lastMeleeSwingAt >= 0.62) {
+                lastMeleeSwingAt = elapsed;
+                swingTimer = 0.35;
+                const baseDmg = weaponDamageRef.current;
+                const isCrit = Math.random() < 0.24;
+                const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+                dungeonBoss.health = Math.max(0, dungeonBoss.health - dmg);
+                spawnPopup(dungeonBoss.wx, dungeonBoss.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+                onMeleeHitRef.current?.(isCrit);
+                onDamageBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level, dmg);
+                if (dungeonBoss.health <= 0) {
+                  dungeonBoss.group.visible = false;
+                  dungeonBoss.respawnAt = elapsed + 22;
+                  spawnPopup(dungeonBoss.wx, dungeonBoss.wz, `Bos ${dungeonBoss.name} Kalah!`, '#fbbf24');
+                  onDefeatBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level);
+                  pendingCaveBossTarget = false;
+                } else {
+                  keepFighting = true;
+                }
+              } else {
+                keepFighting = true;
+              }
+            } else if (pendingAnimal && pendingAnimal.health > 0) {
+              playerGroup.rotation.y = Math.atan2(dx, dz);
+              if (elapsed - lastMeleeSwingAt >= 0.58) {
+                lastMeleeSwingAt = elapsed;
+                swingTimer = 0.35;
+                const baseDmg = weaponDamageRef.current;
+                const isCrit = Math.random() < 0.22;
+                const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+                pendingAnimal.health -= dmg;
+                spawnPopup(pendingAnimal.wx, pendingAnimal.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+                onMeleeHitRef.current?.(isCrit);
+                if (pendingAnimal.health <= 0) {
+                  pendingAnimal.group.visible = false;
+                  pendingAnimal.respawnAt = elapsed + 16;
+                  pendingAnimal.isAggro = false;
+                  spawnPopup(pendingAnimal.wx, pendingAnimal.wz, 'Monster Gua Kalah!', '#fbbf24');
+                  onBeastSoundRef.current?.(pendingAnimal.type, 'defeat');
+                  onDefeatRef.current(pendingAnimal.type);
+                  pendingAnimal = null;
+                } else {
+                  onBeastSoundRef.current?.(pendingAnimal.type, 'hurt');
+                  keepFighting = true;
+                }
+              } else {
+                keepFighting = true;
+              }
+            }
+
+            if (!keepFighting) {
+              isClickMoving = false;
+              moveRing.visible = false;
+            } else {
+              isClickMoving = true;
+              moveRing.visible = true;
+            }
+          }
+        }
+
+        // Auto-Exit if walking directly into Return Portal ring after initial grace period
+        if (Math.hypot(caveLocalX, caveLocalZ - 14.0) < 1.65 && elapsed - caveEnteredAt > 1.8) {
+          onExitCaveRef.current?.();
+        }
+
+        // Weapon Auto-Attack inside Cave when steering/approaching monsters or boss
+        const hasArmedWeapon = Boolean(ap.equippedWeapon && ap.equippedWeapon !== 'tangan-kosong');
+        const autoStrikeRange = hasArmedWeapon
+          ? (isRangedWeapon(ap.equippedWeapon) ? 5.6 : 2.9)
+          : 2.0;
+        if (
+          (hasArmedWeapon || hasManualAxis) &&
+          (playerIsMoving || hasManualAxis) &&
+          elapsed - lastMeleeSwingAt >= (hasArmedWeapon ? 0.66 : 0.9)
+        ) {
+          const faceX = Math.sin(playerGroup.rotation.y);
+          const faceZ = Math.cos(playerGroup.rotation.y);
+          let hitTarget = false;
+
+          if (dungeonBoss && dungeonBoss.health > 0) {
+            const bx = dungeonBoss.wx - caveLocalX;
+            const bz = dungeonBoss.wz - caveLocalZ;
+            const bd = Math.hypot(bx, bz);
+            const dot = bd > 0.01 ? (bx * faceX + bz * faceZ) / bd : 1;
+            if (bd <= autoStrikeRange && (dot >= 0.12 || bd <= 2.3)) {
+              lastMeleeSwingAt = elapsed;
+              swingTimer = 0.35;
+              playerGroup.rotation.y = Math.atan2(bx, bz);
+              const baseDmg = weaponDamageRef.current;
+              const isCrit = Math.random() < 0.24;
+              const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+              dungeonBoss.health = Math.max(0, dungeonBoss.health - dmg);
+              spawnPopup(dungeonBoss.wx, dungeonBoss.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+              onMeleeHitRef.current?.(isCrit);
+              onDamageBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level, dmg);
+              if (dungeonBoss.health <= 0) {
+                dungeonBoss.group.visible = false;
+                dungeonBoss.respawnAt = elapsed + 22;
+                spawnPopup(dungeonBoss.wx, dungeonBoss.wz, `Bos ${dungeonBoss.name} Kalah!`, '#fbbf24');
+                onDefeatBossRef.current?.(dungeonBoss.caveId, dungeonBoss.level);
+              }
+              hitTarget = true;
+            }
+          }
+
+          if (!hitTarget) {
+            for (const mob of dungeonBeasts) {
+              if (mob.health <= 0) continue;
+              const mx = mob.wx - caveLocalX;
+              const mz = mob.wz - caveLocalZ;
+              const md = Math.hypot(mx, mz);
+              const dot = md > 0.01 ? (mx * faceX + mz * faceZ) / md : 1;
+              if (md <= autoStrikeRange && (dot >= 0.12 || md <= 2.15)) {
+                lastMeleeSwingAt = elapsed;
+                swingTimer = 0.35;
+                playerGroup.rotation.y = Math.atan2(mx, mz);
+                const baseDmg = weaponDamageRef.current;
+                const isCrit = Math.random() < 0.22;
+                const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+                mob.health -= dmg;
+                spawnPopup(mob.wx, mob.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+                onMeleeHitRef.current?.(isCrit);
+                if (mob.health <= 0) {
+                  mob.group.visible = false;
+                  mob.respawnAt = elapsed + 16;
+                  mob.isAggro = false;
+                  spawnPopup(mob.wx, mob.wz, 'Monster Gua Kalah!', '#fbbf24');
+                  onBeastSoundRef.current?.(mob.type, 'defeat');
+                  onDefeatRef.current(mob.type);
+                } else {
+                  onBeastSoundRef.current?.(mob.type, 'hurt');
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        // Cave Scene Positioning & Lighting
+        playerGroup.position.set(0, 0, 0);
+        dungeonGroup.position.set(-caveLocalX, 0, -caveLocalZ);
+
+        const cSpec = getCaveDefinition(curCaveId!);
+        scene.background = new THREE.Color(0x090d16);
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.setHex(0x090d16);
+          scene.fog.density = 0.028;
+        }
+        hemisphere.intensity = 0.65;
+        sun.intensity = 0.4;
+        rimLight.intensity = 0.45;
+        caveInteriorLight.color.setHex(cSpec.ambientGlowHex);
+        caveInteriorLight.intensity = 2.6 + Math.sin(elapsed * 4.5) * 0.22;
+        caveInteriorLight.position.set(-caveLocalX, 7.2, -caveLocalZ - 2.0);
+        playerLight.position.set(0, 2.3, 0);
+        playerLight.intensity = ap.torchLit ? 3.2 : 1.7;
+        playerLight.distance = ap.torchLit ? 22 : 14;
+        playerLight.color.setHex(ap.torchLit ? 0xff9f45 : 0xbae6fd);
+
+        if (dungeonRoomGroup?.userData.returnRing) {
+          (dungeonRoomGroup.userData.returnRing as THREE.Mesh).rotation.z = elapsed * 1.4;
+        }
+
+        // Cave Mineral Veins Respawn
+        for (const ore of dungeonOreNodes) {
+          if (ore.collected && ore.respawnAt && elapsed >= ore.respawnAt) {
+            ore.collected = false;
+            ore.respawnAt = 0;
+            ore.group.visible = true;
+          }
+        }
+
+        // Cave Monsters AI (aggressive in Gua Pawon & Pindul)
+        for (const mob of dungeonBeasts) {
+          if (mob.health <= 0) {
+            if (mob.respawnAt && elapsed >= mob.respawnAt) {
+              mob.health = mob.maxHealth;
+              mob.respawnAt = 0;
+              mob.wx = mob.homeWX;
+              mob.wz = mob.homeWZ;
+              mob.group.visible = true;
+            } else {
+              mob.group.visible = false;
+              continue;
+            }
+          }
+          const dxP = caveLocalX - mob.wx;
+          const dzP = caveLocalZ - mob.wz;
+          const dP = Math.hypot(dxP, dzP);
+          const aggroRange = mob.aggroRange ?? 9.5;
+          if (dP < aggroRange) {
+            if (!mob.isAggro) {
+              mob.isAggro = true;
+              if (elapsed - mob.lastSoundAt > 5.5) {
+                mob.lastSoundAt = elapsed;
+                onBeastSoundRef.current?.(mob.type, 'aggro');
+              }
+            }
+            if (dP > 1.55) {
+              const step = delta * mob.moveSpeed;
+              mob.wx += (dxP / dP) * step;
+              mob.wz += (dzP / dP) * step;
+              mob.group.rotation.y = Math.atan2(dxP, dzP) - Math.PI / 2;
+              mob.group.userData.legs?.forEach((leg: THREE.Mesh, idx: number) => {
+                leg.rotation.x = Math.sin(elapsed * 8 + idx * Math.PI) * 0.45;
+              });
+            } else if (elapsed - mob.lastAttackAt > 1.45) {
+              mob.lastAttackAt = elapsed;
+              const dmg = Math.max(4, Math.round(mob.attackDamage - armorDefenseRef.current * 0.25));
+              spawnPopup(caveLocalX, caveLocalZ, `-${dmg} HP`, '#ef4444');
+              onBeastSoundRef.current?.(mob.type, 'attack');
+              onDamageRef.current(dmg);
+            }
+          } else {
+            mob.isAggro = false;
+            const dxH = mob.homeWX - mob.wx;
+            const dzH = mob.homeWZ - mob.wz;
+            const dH = Math.hypot(dxH, dzH);
+            if (dH > 0.5) {
+              mob.wx += (dxH / dH) * delta * 0.85;
+              mob.wz += (dzH / dH) * delta * 0.85;
+              mob.group.rotation.y = Math.atan2(dxH, dzH) - Math.PI / 2;
+            }
+            mob.group.userData.legs?.forEach((leg: THREE.Mesh) => { leg.rotation.x *= 0.85; });
+          }
+          mob.group.position.set(mob.wx, 0, mob.wz);
+        }
+
+        // Dungeon Boss AI + Real-Time Party HP Sync (Gua Pindul & Gua Atap Lv.1-10)
+        if (dungeonBoss) {
+          const override = raidBossHpOverrideRef.current;
+          if (curCaveId === 'gua_atap' && override && override.maxHp > 0) {
+            const clampedHp = Math.max(0, Math.min(dungeonBoss.maxHealth, override.hp));
+            if (Math.abs(clampedHp - dungeonBoss.health) >= 1) {
+              dungeonBoss.health = clampedHp;
+            }
+            dungeonBoss.group.visible = dungeonBoss.health > 0;
+          }
+          if (dungeonBoss.health <= 0) {
+            if (curCaveId !== 'gua_atap' && dungeonBoss.respawnAt && elapsed >= dungeonBoss.respawnAt) {
+              dungeonBoss.health = dungeonBoss.maxHealth;
+              dungeonBoss.respawnAt = 0;
+              dungeonBoss.wx = dungeonBoss.homeWX;
+              dungeonBoss.wz = dungeonBoss.homeWZ;
+              dungeonBoss.group.visible = true;
+            } else {
+              dungeonBoss.group.visible = false;
+            }
+          } else {
+            dungeonBoss.group.visible = true;
+            const dxP = caveLocalX - dungeonBoss.wx;
+            const dzP = caveLocalZ - dungeonBoss.wz;
+            const dP = Math.hypot(dxP, dzP);
+            if (dP < 13.5 && caveLocalZ < 11.5) {
+              if (dP > 2.15) {
+                const step = delta * dungeonBoss.moveSpeed;
+                dungeonBoss.wx += (dxP / dP) * step;
+                dungeonBoss.wz += (dzP / dP) * step;
+                dungeonBoss.group.rotation.y = Math.atan2(dxP, dzP);
+              } else if (elapsed - dungeonBoss.lastAttackAt > 1.7) {
+                dungeonBoss.lastAttackAt = elapsed;
+                const dmg = Math.max(6, Math.round(dungeonBoss.attackDamage - armorDefenseRef.current * 0.25));
+                spawnPopup(caveLocalX, caveLocalZ, `-${dmg} HP (BOS!)`, '#ef4444');
+                onDamageRef.current(dmg);
+              }
+            } else {
+              const dxH = dungeonBoss.homeWX - dungeonBoss.wx;
+              const dzH = dungeonBoss.homeWZ - dungeonBoss.wz;
+              const dH = Math.hypot(dxH, dzH);
+              if (dH > 0.5) {
+                dungeonBoss.wx += (dxH / dH) * delta * 1.1;
+                dungeonBoss.wz += (dzH / dH) * delta * 1.1;
+                dungeonBoss.group.rotation.y = Math.atan2(dxH, dzH);
+              }
+            }
+            dungeonBoss.group.position.set(dungeonBoss.wx, Math.sin(elapsed * 2.4) * 0.08, dungeonBoss.wz);
+            if (dungeonBoss.group.userData.core) {
+              (dungeonBoss.group.userData.core as THREE.Mesh).rotation.y = elapsed * 2.2;
+            }
+          }
+        }
+
+        if (moveRing.visible) {
+          moveRing.position.set(moveTargetWX - caveLocalX, 0.08, moveTargetWZ - caveLocalZ);
+          moveRing.scale.setScalar(1 + Math.sin(elapsed * 6) * 0.12);
+        }
+
+        const u = playerGroup.userData;
+        if (playerIsMoving) {
+          const walk = Math.sin(elapsed * 11);
+          if (u.legLeft) u.legLeft.rotation.x = walk * 0.52;
+          if (u.legRight) u.legRight.rotation.x = -walk * 0.52;
+          if (u.armLeft) u.armLeft.rotation.x = ap.torchLit ? -0.45 : -walk * 0.35;
+          if (u.armRight && swingTimer <= 0) u.armRight.rotation.x = walk * 0.35;
+          if (elapsed - lastMoveSent > 0.14) {
+            onMoveRef.current(caveLocalX, caveLocalZ);
+            lastMoveSent = elapsed;
+          }
+        } else {
+          if (u.legLeft) u.legLeft.rotation.x *= 0.8;
+          if (u.legRight) u.legRight.rotation.x *= 0.8;
+          if (u.armLeft) u.armLeft.rotation.x = ap.torchLit ? -0.45 : u.armLeft.rotation.x * 0.8;
+          if (u.armRight && swingTimer <= 0) u.armRight.rotation.x *= 0.8;
+        }
+        if (swingTimer > 0) {
+          swingTimer -= delta;
+          if (u.armRight) {
+            u.armRight.rotation.x = -Math.sin((swingTimer / 0.35) * Math.PI) * 1.45;
+          }
+        }
+
+        // Sync remote co-op players inside the SAME cave
+        const activeRemoteIds = new Set<string>();
+        remotePlayersRef.current.forEach((remote) => {
+          if (remote.personalId === currentPlayerId) return;
+          activeRemoteIds.add(remote.personalId);
+
+          const rKey = `${remote.era || 'kegelapan'}|${remote.equippedWeapon || ''}|${remote.equippedArmor || ''}|${remote.equippedAccessory || 'tanpa-asesoris'}|${remote.equippedTool || ''}|${remote.activeVehicle || ''}|${Boolean(remote.torchLit)}`;
+          let entry = remoteAvatars.get(remote.personalId);
+          if (!entry || entry.key !== rKey) {
+            if (entry) scene.remove(entry.group);
+            const group = createPlayerAvatar({
+              era: remote.era || 'kegelapan',
+              equippedWeapon: remote.equippedWeapon || 'tangan-kosong',
+              equippedArmor: remote.equippedArmor || 'kain-lusuh',
+              equippedAccessory: remote.equippedAccessory || 'tanpa-asesoris',
+              equippedTool: remote.equippedTool || 'tangan',
+              activeVehicle: remote.activeVehicle || null,
+              torchLit: Boolean(remote.torchLit),
+            });
+            scene.add(group);
+            entry = { group, key: rKey, wx: remote.x, wz: remote.y };
+            remoteAvatars.set(remote.personalId, entry);
+          }
+
+          if (remote.activeCaveId !== curCaveId) {
+            entry.group.visible = false;
+            return;
+          }
+          const dx = remote.x - entry.wx;
+          const dz = remote.y - entry.wz;
+          const dist = Math.hypot(dx, dz);
+          const alpha = 1 - Math.exp(-8 * delta);
+          entry.wx += dx * alpha;
+          entry.wz += dz * alpha;
+          if (dist > 0.08) {
+            entry.group.rotation.y = Math.atan2(dx, dz);
+            entry.group.userData.legLeft.rotation.x = Math.sin(elapsed * 9) * 0.48;
+            entry.group.userData.legRight.rotation.x = -Math.sin(elapsed * 9) * 0.48;
+          } else {
+            entry.group.userData.legLeft.rotation.x *= 0.8;
+            entry.group.userData.legRight.rotation.x *= 0.8;
+          }
+          entry.group.visible = true;
+          entry.group.position.set(entry.wx - caveLocalX, 0, entry.wz - caveLocalZ);
+        });
+
+        remoteAvatars.forEach((entry, pid) => {
+          if (!activeRemoteIds.has(pid)) {
+            scene.remove(entry.group);
+            remoteAvatars.delete(pid);
+          }
+        });
+
+        const camOffsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+        const camOffsetY = Math.sin(cameraPitch) * cameraDist + 1.4;
+        const camOffsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+        _vec3B.set(camOffsetX, camOffsetY, camOffsetZ);
+        camera.position.lerp(_vec3B, 1 - Math.exp(-9 * delta));
+        camera.lookAt(0, 1.35, 0);
+
+        if (composer && bloomEnabledRef.current) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+
+        if (nowMs - lastOverlayPush > 85) {
+          lastOverlayPush = nowMs;
+          const w = mount.clientWidth;
+          const h = mount.clientHeight;
+          const nextTags: FloatingTag[] = [];
+          const projectToTag = (
+            id: string,
+            pos: THREE.Vector3,
+            yOffset: number,
+            label: string,
+            sublabel?: string,
+            color?: string,
+          ) => {
+            _vec3C.set(pos.x, pos.y + yOffset, pos.z).project(camera);
+            if (_vec3C.z > 1) return;
+            const sx = ((_vec3C.x + 1) / 2) * w;
+            const sy = ((-_vec3C.y + 1) / 2) * h;
+            if (sx < -60 || sx > w + 60 || sy < -40 || sy > h + 40) return;
+            nextTags.push({ id, x: sx, y: sy, label, sublabel, color });
+          };
+
+          // Tag Return Portal
+          _vec3A.set(0 - caveLocalX, 0, 14.0 - caveLocalZ);
+          projectToTag('cave-exit-portal', _vec3A, 2.3, 'Portal Keluar Gua', 'Kembali ke Alam Bebas', '#34d399');
+
+          // Tag Mineral Veins
+          let nearestOreLabel: string | null = null;
+          let nearestOreDist = 4.2;
+          for (const ore of dungeonOreNodes) {
+            if (ore.collected) continue;
+            const d = Math.hypot(ore.wx - caveLocalX, ore.wz - caveLocalZ);
+            if (d < nearestOreDist) {
+              nearestOreDist = d;
+              nearestOreLabel = RESOURCE_NAMES[ore.type];
+            }
+            if (d < 16) {
+              _vec3A.set(ore.wx - caveLocalX, 0, ore.wz - caveLocalZ);
+              projectToTag(ore.id, _vec3A, 1.5, RESOURCE_NAMES[ore.type], 'Klik / Gali Mineral', cSpec.accentColor);
+            }
+          }
+
+          // Tag Cave Monsters
+          for (const mob of dungeonBeasts) {
+            if (mob.health <= 0) continue;
+            _vec3A.set(mob.wx - caveLocalX, 0, mob.wz - caveLocalZ);
+            projectToTag(mob.id, _vec3A, 2.1, mob.name, `HP ${mob.health}/${mob.maxHealth}`, '#fda4af');
+          }
+
+          // Tag Dungeon Boss
+          if (dungeonBoss && dungeonBoss.health > 0) {
+            _vec3A.set(dungeonBoss.wx - caveLocalX, 0, dungeonBoss.wz - caveLocalZ);
+            projectToTag(
+              dungeonBoss.id,
+              _vec3A,
+              3.2,
+              `👑 ${dungeonBoss.name} (Lv.${dungeonBoss.level})`,
+              `HP ${dungeonBoss.health}/${dungeonBoss.maxHealth}`,
+              '#fbbf24',
+            );
+          }
+
+          // Tag Co-op Friends inside same cave
+          remotePlayersRef.current.forEach((remote) => {
+            if (remote.personalId === currentPlayerId || remote.activeCaveId !== curCaveId) return;
+            const entry = remoteAvatars.get(remote.personalId);
+            if (!entry || !entry.group.visible) return;
+            projectToTag(
+              `plr-${remote.personalId}`,
+              entry.group.position,
+              2.8,
+              `${remote.playerName} · Lv.${remote.level || 1}`,
+              'Rekan Satu Gua',
+              '#38bdf8',
+            );
+          });
+
+          setProjectedTags(nextTags);
+
+          const nextPopups: Array<{ id: string; x: number; y: number; text: string; color: string; opacity: number }> = [];
+          for (let i = popups.length - 1; i >= 0; i -= 1) {
+            const p = popups[i];
+            const age = (nowMs - p.createdAt) / 1000;
+            if (age > 1.35) {
+              popups.splice(i, 1);
+              continue;
+            }
+            const prx = p.wx - caveLocalX;
+            const prz = p.wz - caveLocalZ;
+            const pry = p.baseY + age * 1.4;
+            _vec3C.set(prx, pry, prz).project(camera);
+            if (_vec3C.z <= 1) {
+              nextPopups.push({
+                id: p.id,
+                x: ((_vec3C.x + 1) / 2) * w,
+                y: ((-_vec3C.y + 1) / 2) * h,
+                text: p.text,
+                color: p.color,
+                opacity: Math.max(0, 1 - age / 1.35),
+              });
+            }
+          }
+          setProjectedPopups(nextPopups);
+
+          onHudUpdateRef.current?.({
+            playerX: Math.round(caveLocalX),
+            playerZ: Math.round(caveLocalZ),
+            biomeName: cSpec.name,
+            zoneSafety: 'danger',
+            zoneLabel: `${cSpec.name} (${cSpec.levelRange})`,
+            nearestLabel: nearestOreLabel,
+            nearestPondName: null,
+            nearestPondDist: 999,
+            nearCave: true,
+            caveDist: 0,
+            activeCaveId: curCaveId,
+            activeCaveName: cSpec.name,
+            nearPortalId: null,
+            nearPortalName: null,
+            nearExitPortal: Math.hypot(caveLocalX, caveLocalZ - 14.0) < 3.0,
+            bossInfo: dungeonBoss
+              ? {
+                  name: dungeonBoss.name,
+                  level: dungeonBoss.level,
+                  hp: dungeonBoss.health,
+                  maxHp: dungeonBoss.maxHealth,
+                }
+              : null,
+            nearbyNodes: [],
+            pondCoords: [],
+          });
+        }
+
+        if (isSoftwareGl) afterDraw(animate);
+        else frameId = window.requestAnimationFrame(animate);
+        return;
+      }
+
+      // ============================================================
+      // ALAM BEBAS (OPEN WORLD) MODE
+      // ============================================================
+      caveInteriorLight.intensity = 0;
 
       if (curAutoMode !== prevAutoMode) {
         lastAutoSearchAt = -10;
@@ -1688,6 +2833,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = null;
           pendingPond = null;
+          pendingEnterCaveId = null;
           isClickMoving = false;
           moveRing.visible = false;
         } else {
@@ -1715,9 +2861,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         moveRing.visible = false;
       }
 
-      const hasManualAxis = moveX !== 0 || moveZ !== 0;
-
-      if (!hasManualAxis && curAutoMode !== 'manual' && !pendingPlotId && !pendingPond) {
+      if (!hasManualAxis && curAutoMode !== 'manual' && !pendingPlotId && !pendingPond && !pendingEnterCaveId) {
         if (curAutoMode === 'both' && pendingNode) {
           let closeAggro: WildAnimal | null = null;
           let closeAggroDist = 4.5;
@@ -1772,6 +2916,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         pendingPlotId = null;
         pendingAnimal = null;
         pendingPond = null;
+        pendingEnterCaveId = null;
         moveRing.visible = false;
         const len = Math.hypot(moveX, moveZ);
         playerWX = wrapCoord(playerWX + (moveX / len) * moveSpeed * delta, wSize);
@@ -1786,7 +2931,17 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const dx = wrapDelta(moveTargetWX, playerWX, wSize);
         const dz = wrapDelta(moveTargetWZ, playerWZ, wSize);
         const dist = Math.hypot(dx, dz);
-        const arriveRadius = pendingAnimal || pendingNode || pendingPlotId ? 1.85 : pendingPond ? 1.45 : 0.28;
+        const weaponMaxRange = isRangedWeapon(ap.equippedWeapon) ? 5.2 : 1.95;
+        const arriveRadius =
+          pendingAnimal
+            ? weaponMaxRange
+            : pendingNode || pendingPlotId
+              ? 1.85
+              : pendingEnterCaveId
+                ? 2.2
+                : pendingPond
+                  ? 1.45
+                  : 0.28;
 
         if (dist > arriveRadius) {
           const step = Math.min(dist, moveSpeed * delta);
@@ -1797,7 +2952,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         } else {
           let keepChasingBeast = false;
 
-          if (pendingNode && !pendingNode.collected) {
+          if (pendingEnterCaveId) {
+            const targetPortalId = pendingEnterCaveId;
+            pendingEnterCaveId = null;
+            onEnterCaveRef.current?.(targetPortalId);
+          } else if (pendingNode && !pendingNode.collected) {
             pendingNode.collected = true;
             pendingNode.respawnAt = elapsed + 18;
             nodeRespawnMemory.set(pendingNode.id, pendingNode.respawnAt);
@@ -1807,11 +2966,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             onGatherSfxRef.current?.();
             onCollectRef.current(pendingNode.type, { x: pendingNode.wx, z: pendingNode.wz });
             pendingNode = null;
-          }
-          if (pendingCaveDig) {
-            pendingCaveDig = false;
-            swingTimer = 0.4;
-            onMineActionRef.current?.(isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5));
           }
           if (pendingPlotId) {
             swingTimer = 0.3;
@@ -1850,7 +3004,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
           if (pendingAnimal && pendingAnimal.health > 0) {
             const isAutoHunting = curAutoMode === 'hunt' || curAutoMode === 'both';
-            const swingCooldown = isAutoHunting ? 0.55 : 0.3;
+            const swingCooldown = isAutoHunting ? 0.55 : 0.35;
             playerGroup.rotation.y = Math.atan2(dx, dz);
 
             if (elapsed - lastMeleeSwingAt >= swingCooldown) {
@@ -1898,6 +3052,49 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           } else {
             isClickMoving = true;
             moveRing.visible = true;
+          }
+        }
+      }
+
+      // Weapon Auto-Attack in Alam Bebas when steering/approaching wild beasts!
+      const hasArmedOutdoorWeapon = Boolean(ap.equippedWeapon && ap.equippedWeapon !== 'tangan-kosong');
+      const outdoorStrikeRange = hasArmedOutdoorWeapon
+        ? (isRangedWeapon(ap.equippedWeapon) ? 5.6 : 2.9)
+        : 2.05;
+      if (
+        (hasArmedOutdoorWeapon || hasManualAxis) &&
+        (playerIsMoving || hasManualAxis) &&
+        elapsed - lastMeleeSwingAt >= (hasArmedOutdoorWeapon ? 0.66 : 0.9)
+      ) {
+        const faceX = Math.sin(playerGroup.rotation.y);
+        const faceZ = Math.cos(playerGroup.rotation.y);
+        for (const animal of animals) {
+          if (animal.health <= 0) continue;
+          const ax = wrapDelta(animal.wx, playerWX, wSize);
+          const az = wrapDelta(animal.wz, playerWZ, wSize);
+          const ad = Math.hypot(ax, az);
+          const dot = ad > 0.01 ? (ax * faceX + az * faceZ) / ad : 1;
+          if (ad <= outdoorStrikeRange && (dot >= 0.12 || ad <= 2.15)) {
+            lastMeleeSwingAt = elapsed;
+            swingTimer = 0.35;
+            playerGroup.rotation.y = Math.atan2(ax, az);
+            const baseDmg = weaponDamageRef.current;
+            const isCrit = Math.random() < 0.22;
+            const dmg = isCrit ? Math.round(baseDmg * 1.45) : baseDmg;
+            animal.health -= dmg;
+            spawnPopup(animal.wx, animal.wz, isCrit ? `-${dmg}!` : `-${dmg}`, isCrit ? '#fbbf24' : '#f87171');
+            onMeleeHitRef.current?.(isCrit);
+            if (animal.health <= 0) {
+              animal.group.visible = false;
+              animal.respawnAt = elapsed + 22;
+              animal.isAggro = false;
+              spawnPopup(animal.wx, animal.wz, 'Buruan Didapat!', '#fbbf24');
+              onBeastSoundRef.current?.(animal.type, 'defeat');
+              onDefeatRef.current(animal.type);
+            } else {
+              onBeastSoundRef.current?.(animal.type, 'hurt');
+            }
+            break;
           }
         }
       }
@@ -1979,18 +3176,43 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         villageHearthLight.intensity = 0;
       }
 
-      // Position Cave Dungeon Mineral Landmark & flickering lantern
-      const caveRX = wrapDelta(CAVE_DUNGEON_POS.wx, playerWX, wSize);
-      const caveRZ = wrapDelta(CAVE_DUNGEON_POS.wz, playerWZ, wSize);
-      if (Math.hypot(caveRX, caveRZ) < HORIZON_VISIBLE_RADIUS) {
-        const caveY = groundHeightAt(CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize);
-        const caveDrop = earthCurvatureDrop(caveRX, caveRZ, wSize);
-        caveDungeonLandmark.visible = true;
-        caveDungeonLandmark.position.set(caveRX, caveY - caveDrop, caveRZ);
-        caveLanternLight.intensity = 1.9 + Math.sin(elapsed * 7.5) * 0.35;
-        caveLanternLight.position.set(caveRX - 1.2, caveY + 2.8 - caveDrop, caveRZ + 2.5);
+      // Position all 5 Cave Portals & flickering portal lantern
+      let closestVisiblePortalDist = Infinity;
+      let closestVisiblePortalPos: { rx: number; ry: number; rz: number; hex: number } | null = null;
+      for (const entry of portalEntries) {
+        const rx = wrapDelta(entry.portal.wx, playerWX, wSize);
+        const rz = wrapDelta(entry.portal.wz, playerWZ, wSize);
+        const d = Math.hypot(rx, rz);
+        if (d < HORIZON_VISIBLE_RADIUS) {
+          const py = groundHeightAt(entry.portal.wx, entry.portal.wz, wSize);
+          const pDrop = earthCurvatureDrop(rx, rz, wSize);
+          entry.mesh.visible = true;
+          entry.mesh.position.set(rx, py - pDrop, rz);
+          if (entry.mesh.userData.portalRing) {
+            (entry.mesh.userData.portalRing as THREE.Mesh).rotation.z = elapsed * 1.2;
+          }
+          if (d < closestVisiblePortalDist) {
+            closestVisiblePortalDist = d;
+            closestVisiblePortalPos = {
+              rx,
+              ry: py - pDrop,
+              rz,
+              hex: Number.parseInt(entry.portal.accentColor.replace('#', ''), 16) || 0x38bdf8,
+            };
+          }
+        } else {
+          entry.mesh.visible = false;
+        }
+      }
+      if (closestVisiblePortalPos && closestVisiblePortalDist < 28) {
+        caveLanternLight.color.setHex(closestVisiblePortalPos.hex);
+        caveLanternLight.intensity = 2.1 + Math.sin(elapsed * 7.5) * 0.35;
+        caveLanternLight.position.set(
+          closestVisiblePortalPos.rx,
+          closestVisiblePortalPos.ry + 2.6,
+          closestVisiblePortalPos.rz + 2.2,
+        );
       } else {
-        caveDungeonLandmark.visible = false;
         caveLanternLight.intensity = 0;
       }
 
@@ -2047,14 +3269,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         fishingBobber.visible = false;
       }
 
-      // Tahap 2: Update Sky Dome, Parallax Horizon, Palet Area, Partikel (Kelopak, Kunang-kunang, Debu Cahaya, Salju, Hujan) & Skill VFX
-      const curBiomeName = detectBiome(playerWX, playerWZ, wSize);
-      const nearMineOrCave = resourceNodes.some(
-        (n) =>
-          !n.collected &&
-          (n.type === 'kuarsa' || n.type === 'bijih_emas' || n.type === 'batu_bara') &&
-          wrappedDistance(n.wx, n.wz, playerWX, playerWZ, wSize) < 12,
-      );
+      // Sky Dome, Parallax Horizon, Biome Atmosphere & Weather Particles
+      const curBiomeName = detectBiome(playerWX, playerWZ, wSize, null);
+      const nearMineOrCave = closestVisiblePortalDist < 12;
       visualEffects.update({
         delta,
         elapsed,
@@ -2147,8 +3364,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const mrZ = wrapDelta(moveTargetWZ, playerWZ, wSize);
         const mrY = groundHeightAt(moveTargetWX, moveTargetWZ, wSize) + 0.08 - earthCurvatureDrop(mrX, mrZ, wSize);
         moveRing.position.set(mrX, mrY, mrZ);
-        const pulse = 1 + Math.sin(elapsed * 6) * 0.12;
-        moveRing.scale.setScalar(pulse);
+        moveRing.scale.setScalar(1 + Math.sin(elapsed * 6) * 0.12);
       }
 
       // Animate walking & tool swing
@@ -2177,7 +3393,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
-      // Respawn & position resource nodes
+      // Respawn & position open-world gatherable resource nodes
       for (const node of resourceNodes) {
         if (node.collected && node.respawnAt && elapsed >= node.respawnAt) {
           node.collected = false;
@@ -2257,7 +3473,6 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             const speed = delta * animal.moveSpeed;
             const candX = wrapCoord(animal.wx + (dxPlayer / dPlayer) * speed, wSize);
             const candZ = wrapCoord(animal.wz + (dzPlayer / dPlayer) * speed, wSize);
-            // Enforce Peace Barrier around Desa Damai
             if (wrappedDistance(candX, candZ, 0, 0, wSize) >= SAFE_BEAST_EXCLUSION_RADIUS) {
               animal.wx = candX;
               animal.wz = candZ;
@@ -2304,13 +3519,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       // Local & remote player houses
       syncHouse(currentPlayerId, currentPlayerName, localHomeTierRef.current, localHomePosRef.current, wSize);
 
-      // Remote Multiplayer Players (wrap-smooth interpolation)
+      // Remote Multiplayer Players (wrap-smooth interpolation outdoors)
       const activeRemoteIds = new Set<string>();
       remotePlayersRef.current.forEach((remote) => {
         if (remote.personalId === currentPlayerId) return;
         activeRemoteIds.add(remote.personalId);
 
-        const rKey = `${remote.era || 'kegelapan'}|${remote.equippedWeapon || ''}|${remote.equippedArmor || ''}|${remote.equippedTool || ''}|${remote.activeVehicle || ''}|${Boolean(remote.torchLit)}`;
+        const rKey = `${remote.era || 'kegelapan'}|${remote.equippedWeapon || ''}|${remote.equippedArmor || ''}|${remote.equippedAccessory || 'tanpa-asesoris'}|${remote.equippedTool || ''}|${remote.activeVehicle || ''}|${Boolean(remote.torchLit)}`;
         let entry = remoteAvatars.get(remote.personalId);
         if (!entry || entry.key !== rKey) {
           const initWX = entry ? entry.wx : wrapCoord(remote.x, wSize);
@@ -2320,6 +3535,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             era: remote.era || 'kegelapan',
             equippedWeapon: remote.equippedWeapon || 'tangan-kosong',
             equippedArmor: remote.equippedArmor || 'kain-lusuh',
+            equippedAccessory: remote.equippedAccessory || 'tanpa-asesoris',
             equippedTool: remote.equippedTool || 'tangan',
             activeVehicle: remote.activeVehicle || null,
             torchLit: Boolean(remote.torchLit),
@@ -2329,33 +3545,37 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           remoteAvatars.set(remote.personalId, entry);
         }
 
-        const dx = wrapDelta(remote.x, entry.wx, wSize);
-        const dz = wrapDelta(remote.y, entry.wz, wSize);
-        const dist = Math.hypot(dx, dz);
-        const alpha = 1 - Math.exp(-8 * delta);
-        entry.wx = wrapCoord(entry.wx + dx * alpha, wSize);
-        entry.wz = wrapCoord(entry.wz + dz * alpha, wSize);
-
-        if (dist > 0.08) {
-          entry.group.rotation.y = Math.atan2(dx, dz);
-          entry.group.userData.legLeft.rotation.x = Math.sin(elapsed * 9) * 0.48;
-          entry.group.userData.legRight.rotation.x = -Math.sin(elapsed * 9) * 0.48;
-        } else {
-          entry.group.userData.legLeft.rotation.x *= 0.8;
-          entry.group.userData.legRight.rotation.x *= 0.8;
-        }
-
-        const rx = wrapDelta(entry.wx, playerWX, wSize);
-        const rz = wrapDelta(entry.wz, playerWZ, wSize);
-        if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+        if (remote.activeCaveId) {
           entry.group.visible = false;
         } else {
-          entry.group.visible = true;
-          entry.group.position.set(
-            rx,
-            groundHeightAt(entry.wx, entry.wz, wSize) - earthCurvatureDrop(rx, rz, wSize),
-            rz,
-          );
+          const dx = wrapDelta(remote.x, entry.wx, wSize);
+          const dz = wrapDelta(remote.y, entry.wz, wSize);
+          const dist = Math.hypot(dx, dz);
+          const alpha = 1 - Math.exp(-8 * delta);
+          entry.wx = wrapCoord(entry.wx + dx * alpha, wSize);
+          entry.wz = wrapCoord(entry.wz + dz * alpha, wSize);
+
+          if (dist > 0.08) {
+            entry.group.rotation.y = Math.atan2(dx, dz);
+            entry.group.userData.legLeft.rotation.x = Math.sin(elapsed * 9) * 0.48;
+            entry.group.userData.legRight.rotation.x = -Math.sin(elapsed * 9) * 0.48;
+          } else {
+            entry.group.userData.legLeft.rotation.x *= 0.8;
+            entry.group.userData.legRight.rotation.x *= 0.8;
+          }
+
+          const rx = wrapDelta(entry.wx, playerWX, wSize);
+          const rz = wrapDelta(entry.wz, playerWZ, wSize);
+          if (Math.hypot(rx, rz) > HORIZON_VISIBLE_RADIUS) {
+            entry.group.visible = false;
+          } else {
+            entry.group.visible = true;
+            entry.group.position.set(
+              rx,
+              groundHeightAt(entry.wx, entry.wz, wSize) - earthCurvatureDrop(rx, rz, wSize),
+              rz,
+            );
+          }
         }
 
         syncHouse(
@@ -2434,7 +3654,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         };
 
         remotePlayersRef.current.forEach((remote) => {
-          if (remote.personalId === currentPlayerId) return;
+          if (remote.personalId === currentPlayerId || remote.activeCaveId) return;
           const entry = remoteAvatars.get(remote.personalId);
           if (!entry || !entry.group.visible) return;
           const rEra = (remote.era as TechEra) || 'kegelapan';
@@ -2487,15 +3707,17 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
         }
 
-        if (caveDungeonLandmark.visible && Math.hypot(caveDungeonLandmark.position.x, caveDungeonLandmark.position.z) < 30) {
-          projectToTag(
-            'cave-dungeon',
-            caveDungeonLandmark.position,
-            4.1,
-            'Gua Tambang Mineral',
-            'Dekati & klik Gali (Batu Bara -> Berlian)',
-            '#60a5fa',
-          );
+        for (const entry of portalEntries) {
+          if (entry.mesh.visible && Math.hypot(entry.mesh.position.x, entry.mesh.position.z) < 34) {
+            projectToTag(
+              `portal-${entry.portal.id}`,
+              entry.mesh.position,
+              4.1,
+              entry.portal.name,
+              `${entry.portal.levelLabel} · Klik Portal untuk Masuk`,
+              entry.portal.accentColor,
+            );
+          }
         }
 
         let nearestLabel: string | null = null;
@@ -2513,8 +3735,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         const zone = getZoneSafety(playerWX, playerWZ, wSize);
         const closestPond = findNearestPond(playerWX, playerWZ, wSize);
-        const caveDist = wrappedDistance(playerWX, playerWZ, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize);
-        const nearCave = isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5);
+        const nearestPortalInfo = findNearestCavePortal(playerWX, playerWZ, wSize);
+        const nearPortal = isNearCavePortal(playerWX, playerWZ, wSize, 2.5);
         const pondCoords = pondEntries.map((e) => ({
           id: e.pond.id,
           x: e.pond.wx,
@@ -2552,14 +3774,20 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         onHudUpdateRef.current?.({
           playerX: Math.round(playerWX),
           playerZ: Math.round(playerWZ),
-          biomeName: detectBiome(playerWX, playerWZ, wSize),
+          biomeName: curBiomeName,
           zoneSafety: zone.level,
           zoneLabel: zone.label,
           nearestLabel,
           nearestPondName: closestPond.pond ? closestPond.pond.name : null,
           nearestPondDist: Math.round(closestPond.distance),
-          nearCave,
-          caveDist: Math.round(caveDist),
+          nearCave: Boolean(nearPortal),
+          caveDist: Math.round(nearestPortalInfo.distance),
+          activeCaveId: null,
+          activeCaveName: null,
+          nearPortalId: nearPortal ? nearPortal.id : null,
+          nearPortalName: nearPortal ? `${nearPortal.name} (${nearPortal.levelLabel})` : null,
+          nearExitPortal: false,
+          bossInfo: null,
           nearbyNodes,
           pondCoords,
         });

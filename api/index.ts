@@ -37,6 +37,23 @@ const VALID_ARMOR_SET = new Set<string>([
   'exo-armor',
 ]);
 
+const VALID_ACCESSORY_SET = new Set<string>([
+  'tanpa-asesoris',
+  'jimat_giok',
+  'kalung_taring',
+  'cincin_perak_gua',
+  'sabuk_kristal',
+  'inti_nusantara',
+]);
+
+const VALID_CAVE_SET = new Set<string>([
+  'gua_teras',
+  'gua_pintu',
+  'gua_pawon',
+  'gua_pindul',
+  'gua_atap',
+]);
+
 const VALID_TOOL_SET = new Set<string>([
   'tangan',
   'obor',
@@ -68,6 +85,10 @@ const VALID_ITEM_IDS = new Set<string>([
   'kulit',
   'taring_buas',
   'cakar_gunung',
+  'taring_bos_gua',
+  'inti_kristal_gua',
+  'relik_mesin_kuno',
+  'sel_surya_purba',
   'daging',
   'padi',
   'ikan_lentera',
@@ -93,6 +114,7 @@ const VALID_ITEM_IDS = new Set<string>([
   ...VALID_TOOL_SET,
   ...VALID_WEAPON_SET,
   ...VALID_ARMOR_SET,
+  ...VALID_ACCESSORY_SET,
 ]);
 
 const FALLBACK_QUESTION_COUNT = 28;
@@ -139,8 +161,10 @@ interface ActivePlayerState {
   level: number;
   equippedWeapon: string;
   equippedArmor: string;
+  equippedAccessory: string;
   equippedTool: string;
   activeVehicle: string | null;
+  activeCaveId: string | null;
   homeTier: number;
   homePos: { x: number; z: number } | null;
   torchLit: boolean;
@@ -582,7 +606,46 @@ const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
 const fishExhibits = new Map<string, FishExhibit>();
 const fishAuctions = new Map<string, FishAuction>();
+interface PendingBossLoot {
+  id: string;
+  bossId: string;
+  bossName: string;
+  bossLevel: number;
+  itemId: string;
+  itemName: string;
+  quantity: number;
+  approvals: string[];
+  createdAt: string;
+}
+
+interface PartyState {
+  id: string;
+  name: string;
+  leaderId: string;
+  memberIds: string[];
+  members: Array<{ personalId: string; playerName: string }>;
+  lootMode: 'auto' | 'approval';
+  raidLevel: number;
+  pendingLoot: PendingBossLoot[];
+  createdAt: string;
+}
+
+interface RaidBossState {
+  key: string;
+  caveId: 'gua_pindul' | 'gua_atap';
+  bossId: string;
+  bossName: string;
+  bossLevel: number;
+  hp: number;
+  maxHp: number;
+  defeated: boolean;
+  defeatedAt: number | null;
+  updatedAt: number;
+}
+
 const parcels = new Map<string, Parcel[]>();
+const parties = new Map<string, PartyState>();
+const raidBosses = new Map<string, RaidBossState>();
 const pendingNotices = new Map<string, string[]>();
 const claimedMilestones = new Map<string, Set<string>>();
 const activeSessionTokens = new Map<string, { tokenHash: string; lastSeen: number }>();
@@ -665,6 +728,117 @@ function serializeFishExhibits(): FishExhibit[] {
 
 function serializeFishAuctions(): FishAuction[] {
   return Array.from(fishAuctions.values()).sort((a, b) => a.endsAt - b.endsAt);
+}
+
+const SERVERLESS_ITEM_NAMES: Record<string, string> = {
+  inti_kristal_gua: 'Inti Kristal Gua',
+  taring_bos_gua: 'Taring Raja Gua',
+  relik_mesin_kuno: 'Relik Roda Purba',
+  sel_surya_purba: 'Sel Foton Purba',
+  bijih_emas: 'Bijih Emas Aluvial',
+  berlian: 'Berlian Kristal',
+  chip: 'Mikrochip Silikon',
+};
+
+function getServerlessCaveBossSpec(caveId: 'gua_pindul' | 'gua_atap', requestedBossLevel = 1) {
+  if (caveId === 'gua_pindul') {
+    return {
+      id: 'bos_pindul',
+      caveId: 'gua_pindul' as const,
+      name: 'Raja Kristal Gua Pindul',
+      level: 1,
+      maxHealth: 520,
+      coinsReward: 160,
+      drops: [
+        { itemId: 'inti_kristal_gua', minQty: 1, maxQty: 2, chance: 1.0 },
+        { itemId: 'taring_bos_gua', minQty: 1, maxQty: 2, chance: 1.0 },
+        { itemId: 'relik_mesin_kuno', minQty: 1, maxQty: 1, chance: 0.75 },
+        { itemId: 'bijih_emas', minQty: 2, maxQty: 3, chance: 1.0 },
+        { itemId: 'berlian', minQty: 1, maxQty: 1, chance: 0.55 },
+      ],
+    };
+  }
+  const lvl = Math.max(1, Math.min(10, Math.floor(requestedBossLevel)));
+  const drops = [
+    { itemId: 'inti_kristal_gua', minQty: 1, maxQty: lvl >= 6 ? 3 : 2, chance: 1.0 },
+    { itemId: 'taring_bos_gua', minQty: 1, maxQty: lvl >= 5 ? 3 : 2, chance: 1.0 },
+    { itemId: 'relik_mesin_kuno', minQty: 1, maxQty: lvl >= 7 ? 2 : 1, chance: 0.85 },
+    { itemId: 'bijih_emas', minQty: 1 + Math.floor(lvl / 3), maxQty: 2 + Math.floor(lvl / 2), chance: 1.0 },
+    { itemId: 'berlian', minQty: 1, maxQty: lvl >= 7 ? 2 : 1, chance: 0.45 + lvl * 0.05 },
+  ];
+  if (lvl >= 3) {
+    drops.push({ itemId: 'sel_surya_purba', minQty: 1, maxQty: lvl >= 8 ? 2 : 1, chance: 0.55 + lvl * 0.04 });
+  }
+  if (lvl >= 5) {
+    drops.push({ itemId: 'chip', minQty: 1, maxQty: 1, chance: 0.4 + lvl * 0.04 });
+  }
+  return {
+    id: `bos_atap_lv${lvl}`,
+    caveId: 'gua_atap' as const,
+    name: `Titan Obsidian Atap Lv.${lvl}`,
+    level: lvl,
+    maxHealth: Math.round(450 + lvl * 280 + lvl * lvl * 12),
+    coinsReward: 110 + lvl * 55,
+    drops,
+  };
+}
+
+function findPartyByPersonalId(personalId: string): PartyState | null {
+  for (const party of parties.values()) {
+    if (party.memberIds.includes(personalId)) return party;
+  }
+  return null;
+}
+
+function resolveRaidBossKey(personalId: string, caveId: 'gua_pindul' | 'gua_atap', bossLevel: number): string {
+  const party = findPartyByPersonalId(personalId);
+  return party ? `party:${party.id}:${caveId}:${bossLevel}` : `solo:${personalId}:${caveId}:${bossLevel}`;
+}
+
+function getOrInitRaidBoss(personalId: string, caveId: 'gua_pindul' | 'gua_atap', bossLevel: number): RaidBossState {
+  const safeLevel = caveId === 'gua_atap' ? Math.max(1, Math.min(10, Math.floor(bossLevel || 1))) : 1;
+  const spec = getServerlessCaveBossSpec(caveId, safeLevel);
+  const key = resolveRaidBossKey(personalId, caveId, safeLevel);
+  const existing = raidBosses.get(key);
+  const now = Date.now();
+  if (existing && (!existing.defeated || !existing.defeatedAt || now - existing.defeatedAt < 18000)) {
+    return existing;
+  }
+  const fresh: RaidBossState = {
+    key,
+    caveId,
+    bossId: spec.id,
+    bossName: spec.name,
+    bossLevel: spec.level,
+    hp: spec.maxHealth,
+    maxHp: spec.maxHealth,
+    defeated: false,
+    defeatedAt: null,
+    updatedAt: now,
+  };
+  raidBosses.set(key, fresh);
+  return fresh;
+}
+
+function serializeAllParties(): PartyState[] {
+  return Array.from(parties.values()).map((p) => ({
+    ...p,
+    members: p.memberIds.map((pid) => {
+      const online = players.get(pid);
+      const cached = p.members.find((m) => m.personalId === pid);
+      return { personalId: pid, playerName: online?.playerName || cached?.playerName || pid };
+    }),
+  }));
+}
+
+function getActiveRaidBossForPlayer(personalId: string): RaidBossState | null {
+  const plr = players.get(personalId);
+  const caveId = plr?.activeCaveId;
+  const party = findPartyByPersonalId(personalId);
+  if (caveId === 'gua_pindul') return getOrInitRaidBoss(personalId, 'gua_pindul', 1);
+  if (caveId === 'gua_atap') return getOrInitRaidBoss(personalId, 'gua_atap', party?.raidLevel || 1);
+  if (party) return getOrInitRaidBoss(personalId, 'gua_atap', party.raidLevel);
+  return null;
 }
 
 async function ensureReady(): Promise<void> {
@@ -1340,7 +1514,9 @@ function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
   if (Number.isFinite(Number(obj.xp))) out.xp = Math.max(0, Math.min(100000000, Math.floor(Number(obj.xp))));
   if (typeof obj.equippedWeapon === 'string' && VALID_WEAPON_SET.has(obj.equippedWeapon)) out.equippedWeapon = obj.equippedWeapon;
   if (typeof obj.equippedArmor === 'string' && VALID_ARMOR_SET.has(obj.equippedArmor)) out.equippedArmor = obj.equippedArmor;
+  if (typeof obj.equippedAccessory === 'string' && VALID_ACCESSORY_SET.has(obj.equippedAccessory)) out.equippedAccessory = obj.equippedAccessory;
   if (typeof obj.equippedTool === 'string' && VALID_TOOL_SET.has(obj.equippedTool)) out.equippedTool = obj.equippedTool;
+  if (Number.isFinite(Number(obj.maxHealth))) out.maxHealth = Math.max(100, Math.min(2000, Math.floor(Number(obj.maxHealth))));
   if (obj.activeVehicle === null || (typeof obj.activeVehicle === 'string' && VALID_VEHICLE_SET.has(obj.activeVehicle))) {
     out.activeVehicle = obj.activeVehicle;
   }
@@ -1728,8 +1904,10 @@ app.post('/api/world/sync', async (req, res) => {
     const rawEra = String(body.era || 'kegelapan').slice(0, 24);
     const rawWeapon = String(body.equippedWeapon || 'tangan-kosong').slice(0, 32);
     const rawArmor = String(body.equippedArmor || 'kain-lusuh').slice(0, 32);
+    const rawAccessory = String(body.equippedAccessory || 'tanpa-asesoris').slice(0, 32);
     const rawTool = String(body.equippedTool || 'tangan').slice(0, 32);
     const rawVehicle = body.activeVehicle ? String(body.activeVehicle).slice(0, 32) : null;
+    const rawCaveId = typeof body.activeCaveId === 'string' ? body.activeCaveId.slice(0, 24) : null;
     const rawHomePos = body.homePos as { x?: unknown; z?: unknown } | null | undefined;
     const homePos =
       rawHomePos && Number.isFinite(Number(rawHomePos.x)) && Number.isFinite(Number(rawHomePos.z))
@@ -1752,8 +1930,10 @@ app.post('/api/world/sync', async (req, res) => {
       level: Math.max(1, Math.min(999, Math.floor(Number(body.level) || 1))),
       equippedWeapon: VALID_WEAPON_SET.has(rawWeapon) ? rawWeapon : 'tangan-kosong',
       equippedArmor: VALID_ARMOR_SET.has(rawArmor) ? rawArmor : 'kain-lusuh',
+      equippedAccessory: VALID_ACCESSORY_SET.has(rawAccessory) ? rawAccessory : 'tanpa-asesoris',
       equippedTool: VALID_TOOL_SET.has(rawTool) ? rawTool : 'tangan',
       activeVehicle: rawVehicle && VALID_VEHICLE_SET.has(rawVehicle) ? rawVehicle : null,
+      activeCaveId: rawCaveId && VALID_CAVE_SET.has(rawCaveId) ? rawCaveId : null,
       homeTier: Math.max(0, Math.min(5, Math.floor(Number(body.homeTier) || 0))),
       homePos,
       torchLit: Boolean(body.torchLit),
@@ -1833,6 +2013,9 @@ app.post('/api/world/sync', async (req, res) => {
     const notices = drainNotices(personalId);
     const claimedList = Array.from(getClaimedMilestoneSet(personalId));
 
+    const allParties = serializeAllParties();
+    const myParty = allParties.find((pt) => pt.memberIds.includes(personalId)) || null;
+
     res.json({
       ok: true,
       players: serializePlayersWithEconomy(),
@@ -1843,6 +2026,9 @@ app.post('/api/world/sync', async (req, res) => {
       tradeOffers: myOffers,
       outgoingTradeOffers: myOutgoing,
       parcels: myParcels || [],
+      party: myParty,
+      allParties,
+      raidBoss: getActiveRaidBossForPlayer(personalId),
       notices,
       economy,
       claimedMilestones: claimedList,
@@ -1994,6 +2180,8 @@ app.post('/api/world/economy-action', async (req, res) => {
         (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
       const claimedList = Array.from(getClaimedMilestoneSet(personalId));
+      const allParties = serializeAllParties();
+      const myParty = allParties.find((pt) => pt.memberIds.includes(personalId)) || null;
       res.status(statusCode).json({
         ok: statusCode < 400,
         error: statusCode >= 400 ? notice : undefined,
@@ -2006,6 +2194,9 @@ app.post('/api/world/economy-action', async (req, res) => {
         tradeOffers: myOffers,
         outgoingTradeOffers: myOutgoing,
         parcels: myParcels,
+        party: myParty,
+        allParties,
+        raidBoss: getActiveRaidBossForPlayer(personalId),
         claimedMilestones: claimedList,
         economyProof: signEconomyProof(personalId, economy.coins, claimedList),
       });
@@ -2691,6 +2882,277 @@ app.post('/api/world/economy-action', async (req, res) => {
         summary = `Lelang ditutup tanpa penawar; ikan dikembalikan ke ${auction.sellerName}.`;
       }
       respondWithState(summary);
+      return;
+    }
+
+    if (action === 'party:create') {
+      const existingParty = findPartyByPersonalId(personalId);
+      if (existingParty) {
+        respondWithState(`Kamu sudah tergabung di kelompok ${existingParty.name}.`, 400);
+        return;
+      }
+      const partyName = String(body.name || '').trim().slice(0, 36) || `Tim ${actor?.playerName || playerName || personalId}`;
+      const lootMode = body.lootMode === 'approval' ? 'approval' : 'auto';
+      const raidLevel = Math.max(1, Math.min(10, Math.floor(Number(body.raidLevel) || 1)));
+      const party: PartyState = {
+        id: `pty_${crypto.randomBytes(4).toString('hex')}`,
+        name: partyName,
+        leaderId: personalId,
+        memberIds: [personalId],
+        members: [{ personalId, playerName: actor?.playerName || playerName || personalId }],
+        lootMode,
+        raidLevel,
+        pendingLoot: [],
+        createdAt: new Date().toISOString(),
+      };
+      parties.set(party.id, party);
+      respondWithState(`Kelompok "${party.name}" dibentuk untuk Gua Atap Lv.${raidLevel}!`);
+      return;
+    }
+
+    if (action === 'party:join') {
+      const partyId = String(body.partyId || '').trim();
+      const targetParty = parties.get(partyId);
+      if (!targetParty) {
+        respondWithState('Kelompok tidak ditemukan.', 404);
+        return;
+      }
+      const currentParty = findPartyByPersonalId(personalId);
+      if (currentParty && currentParty.id !== targetParty.id) {
+        currentParty.memberIds = currentParty.memberIds.filter((id) => id !== personalId);
+        currentParty.members = currentParty.members.filter((m) => m.personalId !== personalId);
+        if (currentParty.memberIds.length === 0) parties.delete(currentParty.id);
+        else if (currentParty.leaderId === personalId) currentParty.leaderId = currentParty.memberIds[0];
+      }
+      if (!targetParty.memberIds.includes(personalId)) {
+        if (targetParty.memberIds.length >= 6) {
+          respondWithState('Kelompok sudah penuh (maksimal 6 penjelajah).', 400);
+          return;
+        }
+        targetParty.memberIds.push(personalId);
+        targetParty.members.push({ personalId, playerName: actor?.playerName || playerName || personalId });
+        for (const mid of targetParty.memberIds) {
+          if (mid !== personalId) {
+            pushNotice(mid, `${actor?.playerName || playerName || personalId} bergabung ke kelompok ${targetParty.name}!`);
+          }
+        }
+      }
+      respondWithState(`Bergabung ke kelompok "${targetParty.name}".`);
+      return;
+    }
+
+    if (action === 'party:leave') {
+      const party = findPartyByPersonalId(personalId);
+      if (!party) {
+        respondWithState('Kamu belum berada dalam kelompok.');
+        return;
+      }
+      party.memberIds = party.memberIds.filter((id) => id !== personalId);
+      party.members = party.members.filter((m) => m.personalId !== personalId);
+      if (party.memberIds.length === 0) {
+        parties.delete(party.id);
+      } else {
+        if (party.leaderId === personalId) party.leaderId = party.memberIds[0];
+        for (const mid of party.memberIds) {
+          pushNotice(mid, `${actor?.playerName || playerName || personalId} keluar dari kelompok ${party.name}.`);
+        }
+      }
+      respondWithState(`Keluar dari kelompok "${party.name}".`);
+      return;
+    }
+
+    if (action === 'party:set_loot_mode') {
+      const party = findPartyByPersonalId(personalId);
+      if (!party || party.leaderId !== personalId) {
+        respondWithState('Hanya Ketua Kelompok yang dapat mengubah aturan kelompok.', 403);
+        return;
+      }
+      if (body.lootMode === 'auto' || body.lootMode === 'approval') party.lootMode = body.lootMode;
+      if (Number.isFinite(Number(body.raidLevel))) {
+        party.raidLevel = Math.max(1, Math.min(10, Math.floor(Number(body.raidLevel))));
+      }
+      respondWithState(`Aturan kelompok disimpan: Gua Atap Lv.${party.raidLevel} (${party.lootMode === 'auto' ? 'Bagi Otomatis' : 'Persetujuan Kelompok'}).`);
+      return;
+    }
+
+    if (action === 'boss:damage') {
+      const caveId = body.caveId === 'gua_atap' ? 'gua_atap' : body.caveId === 'gua_pindul' ? 'gua_pindul' : null;
+      if (!caveId) {
+        respondWithState('Gua bos tidak valid.', 400);
+        return;
+      }
+      const party = findPartyByPersonalId(personalId);
+      const bossLevel = caveId === 'gua_atap' ? Math.max(1, Math.min(10, Math.floor(Number(body.bossLevel) || party?.raidLevel || 1))) : 1;
+      const bossState = getOrInitRaidBoss(personalId, caveId, bossLevel);
+      const dmg = Math.max(1, Math.min(450, Math.floor(Number(body.damage) || 10)));
+      if (!bossState.defeated) {
+        bossState.hp = Math.max(0, bossState.hp - dmg);
+        bossState.updatedAt = Date.now();
+      }
+      respondWithState(`Menyerang ${bossState.bossName} (-${dmg} HP).`);
+      return;
+    }
+
+    if (action === 'boss:defeat') {
+      const caveId = body.caveId === 'gua_atap' ? 'gua_atap' : body.caveId === 'gua_pindul' ? 'gua_pindul' : null;
+      if (!caveId) {
+        respondWithState('Gua bos tidak valid.', 400);
+        return;
+      }
+      const party = findPartyByPersonalId(personalId);
+      const bossLevel = caveId === 'gua_atap' ? Math.max(1, Math.min(10, Math.floor(Number(body.bossLevel) || party?.raidLevel || 1))) : 1;
+      const spec = getServerlessCaveBossSpec(caveId, bossLevel);
+      const key = resolveRaidBossKey(personalId, caveId, spec.level);
+      const existingBoss = raidBosses.get(key);
+      const now = Date.now();
+      if (existingBoss && existingBoss.defeated && existingBoss.defeatedAt && now - existingBoss.defeatedAt < 18000) {
+        respondWithState(`Bos ${spec.name} baru saja dikalahkan; hadiah sudah dicatat!`);
+        return;
+      }
+      raidBosses.set(key, {
+        key,
+        caveId,
+        bossId: spec.id,
+        bossName: spec.name,
+        bossLevel: spec.level,
+        hp: 0,
+        maxHp: spec.maxHealth,
+        defeated: true,
+        defeatedAt: now,
+        updatedAt: now,
+      });
+
+      const rolledDrops: Array<{ itemId: string; itemName: string; quantity: number }> = [];
+      for (const rule of spec.drops) {
+        if (Math.random() <= rule.chance) {
+          const qty = rule.minQty + Math.floor(Math.random() * (rule.maxQty - rule.minQty + 1));
+          if (qty > 0) {
+            rolledDrops.push({
+              itemId: rule.itemId,
+              itemName: SERVERLESS_ITEM_NAMES[rule.itemId] || rule.itemId.replace(/_/g, ' '),
+              quantity: qty,
+            });
+          }
+        }
+      }
+
+      const recipientIds = party ? party.memberIds : [personalId];
+      const coinPerMember = Math.max(30, Math.round(spec.coinsReward / Math.max(1, recipientIds.length)) + (recipientIds.length > 1 ? 25 : 0));
+      for (const mid of recipientIds) {
+        const memberEco = mid === personalId ? economy : economies.get(mid) || (await loadEconomy(mid)) || { coins: 0, inventory: {} };
+        memberEco.coins += coinPerMember;
+        economies.set(mid, memberEco);
+        if (databaseEnabled) {
+          const mName = players.get(mid)?.playerName || party?.members.find((m) => m.personalId === mid)?.playerName || mid;
+          await upsertEconomy(mid, mName, memberEco);
+        }
+      }
+
+      if (!party || party.lootMode === 'auto') {
+        const gainedByMember = new Map<string, string[]>();
+        let cursor = 0;
+        for (const drop of rolledDrops) {
+          if (!party || drop.quantity === 1) {
+            const receiverId = recipientIds[cursor % recipientIds.length];
+            cursor += 1;
+            const receiverEco = economies.get(receiverId)!;
+            receiverEco.inventory[drop.itemId] = (receiverEco.inventory[drop.itemId] || 0) + drop.quantity;
+            const list = gainedByMember.get(receiverId) || [];
+            list.push(`${drop.quantity}x ${drop.itemName}`);
+            gainedByMember.set(receiverId, list);
+          } else {
+            for (let u = 0; u < drop.quantity; u += 1) {
+              const receiverId = recipientIds[(cursor + u) % recipientIds.length];
+              const receiverEco = economies.get(receiverId)!;
+              receiverEco.inventory[drop.itemId] = (receiverEco.inventory[drop.itemId] || 0) + 1;
+              const list = gainedByMember.get(receiverId) || [];
+              list.push(`1x ${drop.itemName}`);
+              gainedByMember.set(receiverId, list);
+            }
+            cursor += 1;
+          }
+        }
+        if (databaseEnabled) {
+          for (const mid of recipientIds) {
+            const mName = players.get(mid)?.playerName || party?.members.find((m) => m.personalId === mid)?.playerName || mid;
+            await upsertEconomy(mid, mName, economies.get(mid)!);
+          }
+        }
+        for (const mid of recipientIds) {
+          if (mid !== personalId) {
+            const itemsSummary = (gainedByMember.get(mid) || []).join(', ');
+            pushNotice(mid, `Bos ${spec.name} kalah! +${coinPerMember} koin${itemsSummary ? ` & drop otomatis: ${itemsSummary}` : ''}.`);
+          }
+        }
+        const ownItemsText = (gainedByMember.get(personalId) || []).join(', ');
+        respondWithState(`Bos ${spec.name} dikalahkan! +${coinPerMember} koin${ownItemsText ? ` & Drop Otomatis: ${ownItemsText}` : ''}.`);
+        return;
+      }
+
+      for (const drop of rolledDrops) {
+        party.pendingLoot.push({
+          id: `loot_${crypto.randomBytes(4).toString('hex')}`,
+          bossId: spec.id,
+          bossName: spec.name,
+          bossLevel: spec.level,
+          itemId: drop.itemId,
+          itemName: drop.itemName,
+          quantity: drop.quantity,
+          approvals: [personalId],
+          createdAt: new Date().toISOString(),
+        });
+      }
+      for (const mid of recipientIds) {
+        if (mid !== personalId) {
+          pushNotice(mid, `Bos ${spec.name} kalah! +${coinPerMember} koin. Buka tab Kelompok untuk menyetujui drop bos.`);
+        }
+      }
+      respondWithState(`Bos ${spec.name} kalah! +${coinPerMember} koin. ${rolledDrops.length} drop menunggu persetujuan kelompok.`);
+      return;
+    }
+
+    if (action === 'party:approve_loot') {
+      const party = findPartyByPersonalId(personalId);
+      if (!party) {
+        respondWithState('Kamu tidak berada dalam kelompok.', 400);
+        return;
+      }
+      const lootId = String(body.lootId || '').trim();
+      const recipientId = normalizePersonalId(body.recipientId || personalId);
+      const lootIndex = party.pendingLoot.findIndex((l) => l.id === lootId);
+      if (lootIndex < 0) {
+        respondWithState('Item jarahan bos sudah dibagikan.', 404);
+        return;
+      }
+      if (!party.memberIds.includes(recipientId)) {
+        respondWithState('Penerima harus merupakan anggota kelompok.', 400);
+        return;
+      }
+      const loot = party.pendingLoot[lootIndex];
+      if (!loot.approvals.includes(personalId)) loot.approvals.push(personalId);
+      const requiredApprovals = Math.max(1, Math.ceil(party.memberIds.length / 2));
+      if (party.leaderId !== personalId && loot.approvals.length < requiredApprovals) {
+        respondWithState(`Persetujuan tercatat (${loot.approvals.length}/${requiredApprovals}).`);
+        return;
+      }
+      party.pendingLoot.splice(lootIndex, 1);
+      const receiverEco =
+        recipientId === personalId
+          ? economy
+          : economies.get(recipientId) || (await loadEconomy(recipientId)) || { coins: 0, inventory: {} };
+      receiverEco.inventory[loot.itemId] = (receiverEco.inventory[loot.itemId] || 0) + loot.quantity;
+      economies.set(recipientId, receiverEco);
+      const recipientName =
+        players.get(recipientId)?.playerName ||
+        party.members.find((m) => m.personalId === recipientId)?.playerName ||
+        recipientId;
+      if (databaseEnabled) await upsertEconomy(recipientId, recipientName, receiverEco);
+      for (const mid of party.memberIds) {
+        if (mid !== personalId) {
+          pushNotice(mid, `Drop Bos disetujui: ${loot.quantity}x ${loot.itemName} untuk ${recipientName}!`);
+        }
+      }
+      respondWithState(`Disetujui! ${loot.quantity}x ${loot.itemName} diserahkan kepada ${recipientName}.`);
       return;
     }
 

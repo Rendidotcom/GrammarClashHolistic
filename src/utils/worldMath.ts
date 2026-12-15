@@ -244,8 +244,105 @@ export function isDangerMountainZone(wx: number, wz: number, worldSize = WORLD_B
   return groundHeightAt(wx, wz, worldSize) >= 2.15;
 }
 
+export type CaveId = 'gua_teras' | 'gua_pintu' | 'gua_pawon' | 'gua_pindul' | 'gua_atap';
+
+export interface CavePortalCoord {
+  id: CaveId;
+  name: string;
+  levelLabel: string;
+  summary: string;
+  wx: number;
+  wz: number;
+  portalRadius: number;
+  accentColor: string;
+}
+
+export const CAVE_PORTALS: CavePortalCoord[] = [
+  {
+    id: 'gua_teras',
+    name: 'Gua Teras',
+    levelLabel: 'Lv. 1–10',
+    summary: 'Hewan jinak & mineral dasar (Bijih Besi, Batu Bara)',
+    wx: 18,
+    wz: -20,
+    portalRadius: 4.8,
+    accentColor: '#34d399',
+  },
+  {
+    id: 'gua_pintu',
+    name: 'Gua Pintu',
+    levelLabel: 'Lv. 11–20',
+    summary: 'Hewan bawah-menengah & tambang Besi, Batu Bara, Perak, Tembaga',
+    wx: -26,
+    wz: 36,
+    portalRadius: 4.8,
+    accentColor: '#38bdf8',
+  },
+  {
+    id: 'gua_pawon',
+    name: 'Gua Pawon',
+    levelLabel: 'Lv. 21–50',
+    summary: 'Hewan buas agresif & semua barang tambang termasuk Emas',
+    wx: 36,
+    wz: -28,
+    portalRadius: 4.8,
+    accentColor: '#f59e0b',
+  },
+  {
+    id: 'gua_pindul',
+    name: 'Gua Pindul',
+    levelLabel: 'Hewan Buas + Bos',
+    summary: 'Predator gua & Bos Monster berhadiah drop langka',
+    wx: -46,
+    wz: -32,
+    portalRadius: 5.0,
+    accentColor: '#f43f5e',
+  },
+  {
+    id: 'gua_atap',
+    name: 'Gua Atap',
+    levelLabel: 'Co-op Bos Lv. 1–10',
+    summary: 'Bos Monster Lv.1–10 kerja sama grup & bagi drop otomatis/setuju',
+    wx: 52,
+    wz: -44,
+    portalRadius: 5.2,
+    accentColor: '#a855f7',
+  },
+];
+
 export const CAVE_DUNGEON_POS = { wx: 36, wz: -28 };
-export const CAVE_DUNGEON_RADIUS = 8.2;
+export const CAVE_DUNGEON_RADIUS = 5.2;
+
+export function getCavePortalById(caveId: CaveId): CavePortalCoord {
+  return CAVE_PORTALS.find((c) => c.id === caveId) || CAVE_PORTALS[0];
+}
+
+export function findNearestCavePortal(
+  wx: number,
+  wz: number,
+  worldSize = WORLD_BASE_SIZE,
+): { portal: CavePortalCoord; distance: number } {
+  let best = CAVE_PORTALS[0];
+  let bestDist = Infinity;
+  for (const portal of CAVE_PORTALS) {
+    const dist = wrappedDistance(wx, wz, portal.wx, portal.wz, worldSize);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = portal;
+    }
+  }
+  return { portal: best, distance: bestDist };
+}
+
+export function isNearCavePortal(
+  wx: number,
+  wz: number,
+  worldSize = WORLD_BASE_SIZE,
+  extraRange = 1.5,
+): CavePortalCoord | null {
+  const { portal, distance } = findNearestCavePortal(wx, wz, worldSize);
+  return distance <= portal.portalRadius + extraRange ? portal : null;
+}
 
 export function isNearCaveDungeon(
   wx: number,
@@ -253,18 +350,16 @@ export function isNearCaveDungeon(
   worldSize = WORLD_BASE_SIZE,
   extraRange = 1.5,
 ): boolean {
-  return (
-    wrappedDistance(wx, wz, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, worldSize) <=
-    CAVE_DUNGEON_RADIUS + extraRange
-  );
+  return isNearCavePortal(wx, wz, worldSize, extraRange) !== null;
 }
 
 export function getZoneSafety(wx: number, wz: number, worldSize = WORLD_BASE_SIZE): {
   level: ZoneSafety;
   label: string;
 } {
-  if (isNearCaveDungeon(wx, wz, worldSize, 0.5)) {
-    return { level: 'wild', label: 'Gua Tambang Mineral · Zona Gali' };
+  const nearPortal = isNearCavePortal(wx, wz, worldSize, 1.0);
+  if (nearPortal) {
+    return { level: 'wild', label: `Portal ${nearPortal.name} (${nearPortal.levelLabel})` };
   }
   if (isPeacefulVillageZone(wx, wz, worldSize)) {
     return { level: 'safe', label: 'Desa Damai · Zona Aman' };

@@ -15,20 +15,30 @@ import { moderateChatMessage, sanitizeDisplayChatText } from '../src/utils/chatM
 import { getAreaPalette, resolveVisualArea, type TimeOfDayPhase, type VisualAreaId } from '../src/components/worldEffects.ts';
 import {
   CAVE_DUNGEON_POS,
+  CAVE_PORTALS,
   computeWorldMetrics,
   isDangerMountainZone,
   isNearCaveDungeon,
+  isNearCavePortal,
   isPeacefulVillageZone,
   resolveRespawnSavePoint,
   selectNextAutoTarget,
 } from '../src/utils/worldMath.ts';
 import {
+  ACCESSORIES,
+  CAVE_DEFINITIONS,
+  computeAccessoryAttackBonus,
+  computeEffectiveMaxHealth,
+  computeTotalDefense,
   evaluateSkillAvailability,
   FISH_SPECIES,
+  getCaveBossSpec,
   HOME_BLUEPRINTS,
+  isRangedWeapon,
   MAX_MINING_LEVEL,
   MINING_ORE_TIERS,
   miningLevelFromXp,
+  rollCaveMiningYield,
   rollMiningYield,
   STORY_CHAPTERS,
   WILD_BEAST_SPECIES,
@@ -826,6 +836,123 @@ async function runFoundationChecks() {
           }),
         });
         assert.equal(cancelBlocked.status, 400);
+
+        // 5. Kelompok Co-op Gua Atap (Lv.1-10): Buat -> Gabung -> Persetujuan Drop -> Bagi Otomatis
+        const partyCreate = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'party:create',
+            name: 'Tim Gua Atap',
+            lootMode: 'approval',
+            raidLevel: 3,
+          }),
+        }).then((r) => r.json());
+        assert.equal(partyCreate.ok, true);
+        assert.equal(partyCreate.party.lootMode, 'approval');
+        assert.equal(partyCreate.party.raidLevel, 3);
+
+        const partyJoin = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'party:join',
+            partyId: partyCreate.party.id,
+          }),
+        }).then((r) => r.json());
+        assert.equal(partyJoin.ok, true);
+        assert.equal(partyJoin.party.memberIds.length, 2);
+
+        const bossDmg = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'boss:damage',
+            caveId: 'gua_atap',
+            bossLevel: 3,
+            damage: 120,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bossDmg.ok, true);
+        assert.ok(bossDmg.raidBoss && bossDmg.raidBoss.hp < bossDmg.raidBoss.maxHp);
+
+        const bossDefeatApproval = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'boss:defeat',
+            caveId: 'gua_atap',
+            bossLevel: 3,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bossDefeatApproval.ok, true);
+        assert.ok(bossDefeatApproval.party.pendingLoot.length >= 1);
+
+        const pendingDrop = bossDefeatApproval.party.pendingLoot[0];
+        const approveDrop = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'party:approve_loot',
+            lootId: pendingDrop.id,
+            recipientId: 'VERIFY2',
+          }),
+        }).then((r) => r.json());
+        assert.equal(approveDrop.ok, true);
+        assert.equal(approveDrop.party.pendingLoot.length, bossDefeatApproval.party.pendingLoot.length - 1);
+
+        // Ubah ke Bagi Otomatis & kalahkan Bos Lv.4
+        const switchAuto = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'party:set_loot_mode',
+            lootMode: 'auto',
+            raidLevel: 4,
+          }),
+        }).then((r) => r.json());
+        assert.equal(switchAuto.ok, true);
+        assert.equal(switchAuto.party.lootMode, 'auto');
+        assert.equal(switchAuto.party.raidLevel, 4);
+
+        const bossDefeatAuto = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'boss:defeat',
+            caveId: 'gua_atap',
+            bossLevel: 4,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bossDefeatAuto.ok, true);
       } finally {
         server.close();
       }
@@ -1120,6 +1247,48 @@ async function runFoundationChecks() {
       assert.equal(c.rewardCoins, undefined, `Story ${ch.id} tidak boleh memberi rewardCoins client-only`);
     }
   }
+
+  // 9. Kontrak 5 Gua Nusantara, Tambang Khusus Gua, Asesoris Penambah HP & Bos Lv.1-10
+  assert.equal(CAVE_PORTALS.length, 5);
+  assert.equal(CAVE_DEFINITIONS.length, 5);
+  assert.equal(isNearCavePortal(0, 0, 160), null, 'Alam bebas Desa Damai bukan portal gua');
+  for (const portal of CAVE_PORTALS) {
+    assert.equal(isNearCavePortal(portal.wx, portal.wz, 160)?.id, portal.id);
+  }
+  const teras = CAVE_DEFINITIONS.find((c) => c.id === 'gua_teras');
+  const pintu = CAVE_DEFINITIONS.find((c) => c.id === 'gua_pintu');
+  const pawon = CAVE_DEFINITIONS.find((c) => c.id === 'gua_pawon');
+  const pindul = CAVE_DEFINITIONS.find((c) => c.id === 'gua_pindul');
+  const atap = CAVE_DEFINITIONS.find((c) => c.id === 'gua_atap');
+  assert.ok(teras && teras.allowedOres.includes('bijih_besi') && teras.allowedOres.includes('batu_bara'));
+  assert.ok(pintu && pintu.allowedOres.includes('perak') && pintu.allowedOres.includes('bijih_tembaga'));
+  assert.ok(pawon && pawon.aggressiveMonsters && pawon.allowedOres.includes('bijih_emas'));
+  assert.ok(pindul && pindul.hasBoss);
+  assert.ok(atap && atap.coopBoss);
+
+  for (let i = 0; i < 12; i += 1) {
+    const tRoll = rollCaveMiningYield('gua_teras', 1, 'tangan');
+    assert.ok(tRoll.drops.every((d) => teras.allowedOres.includes(d.itemId)));
+    const pRoll = rollCaveMiningYield('gua_pintu', 1, 'beliung_besi');
+    assert.ok(pRoll.drops.every((d) => pintu.allowedOres.includes(d.itemId)));
+  }
+
+  // Asesoris & pakaian menambah HP Maks, DEF, ATK, serta deteksi senjata jarak jauh
+  assert.ok(ACCESSORIES.length >= 6);
+  assert.equal(computeEffectiveMaxHealth('kain-lusuh', 'tanpa-asesoris'), 100);
+  assert.ok(computeEffectiveMaxHealth('pakaian-rami', 'jimat_giok') > 150);
+  assert.ok(computeTotalDefense('zirah-baja', 'sabuk_kristal') > 30);
+  assert.ok(computeAccessoryAttackBonus('inti_nusantara') > 0);
+  assert.equal(isRangedWeapon('senapan-uap'), true);
+  assert.equal(isRangedWeapon('pedang-tajam'), false);
+
+  // Bos Gua Pindul & Bos Gua Atap Lv.1-10
+  const bosPindul = getCaveBossSpec('gua_pindul');
+  assert.ok(bosPindul && bosPindul.drops.some((d) => d.itemId === 'inti_kristal_gua'));
+  const bosAtap1 = getCaveBossSpec('gua_atap', 1);
+  const bosAtap10 = getCaveBossSpec('gua_atap', 10);
+  assert.ok(bosAtap1 && bosAtap10 && bosAtap10.maxHealth > bosAtap1.maxHealth);
+  assert.equal(bosAtap10.level, 10);
 
   console.log('TECHONLINE FOUNDATION VERIFIED: All checks passed!');
 }

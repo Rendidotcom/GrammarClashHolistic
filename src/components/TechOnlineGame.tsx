@@ -9,6 +9,8 @@ import {
   CloudRain,
   Coins,
   Compass,
+  Crown,
+  DoorOpen,
   Eye,
   EyeOff,
   Fish,
@@ -38,6 +40,7 @@ import {
   ScrollText,
   Send,
   ShieldCheck,
+  Skull,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -60,7 +63,9 @@ import {
 import { AudioMixerPanel } from './AudioMixerPanel';
 import { DualTradeDesk } from './DualTradeDesk';
 import {
+  ACCESSORIES,
   ARMORS,
+  CAVE_DEFINITIONS,
   COIN_EXCHANGE_OFFERS,
   COIN_MILESTONES,
   CRAFTING_RECIPES,
@@ -73,6 +78,8 @@ import {
   evaluateSkillAvailability,
   FISH_SPECIES,
   getBestFishingRod,
+  getCaveBossSpec,
+  getCaveDefinition,
   getPlayerEra,
   getToolHarvestBonus,
   HOME_BLUEPRINTS,
@@ -81,7 +88,10 @@ import {
   MINING_ORE_TIERS,
   miningLevelFromXp,
   miningXpForLevel,
-  rollMiningYield,
+  computeAccessoryAttackBonus,
+  computeEffectiveMaxHealth,
+  computeTotalDefense,
+  rollCaveMiningYield,
   STORY_CHAPTERS,
   TECHNOLOGIES,
   TOOL_ORDER,
@@ -113,10 +123,11 @@ import { useGameAudio } from '../hooks/useGameAudio';
 import { serverApiUrl } from '../services/serverApi';
 import { RESOURCE_NAMES } from './worldModels';
 import {
-  CAVE_DUNGEON_POS,
+  CAVE_PORTALS,
   isInRiver,
   resolveRespawnSavePoint,
   riverCenterZ,
+  type CaveId,
   wrapCoord,
   wrapDelta,
   wrappedDistance,
@@ -128,7 +139,7 @@ const ACTIVE_TOKEN_KEY = 'techonline_earth_token_v2';
 const DOCK_OFFSET_KEY = 'techonline_dock_offset_v1';
 
 type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'alam' | 'bursa' | 'rumah';
-type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian';
+type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian' | 'asesoris';
 
 function createFarmPlots(): PlayerProfile['farmPlots'] {
   return [
@@ -177,6 +188,7 @@ function createProfile(id: string, name: string): PlayerProfile {
     maxStamina: 100,
     equippedWeapon: 'tangan-kosong',
     equippedArmor: 'kain-lusuh',
+    equippedAccessory: 'tanpa-asesoris',
     equippedTool: 'tangan',
     torchLit: false,
     farmPlots: createFarmPlots(),
@@ -267,7 +279,10 @@ function loadProfiles(): Record<string, PlayerProfile> {
         discoveredOres: saved.discoveredOres || [],
         completedStories: saved.completedStories || [],
         ownedVehicles: saved.ownedVehicles || [],
+        equippedAccessory: saved.equippedAccessory || 'tanpa-asesoris',
       };
+      candidate.maxHealth = computeEffectiveMaxHealth(candidate.equippedArmor, candidate.equippedAccessory);
+      candidate.health = Math.min(candidate.maxHealth, Math.max(1, candidate.health || candidate.maxHealth));
       const existing = normalized[cleanId];
       if (
         !existing ||
@@ -308,7 +323,13 @@ function formatCoins(value: number): string {
 }
 
 function itemLabel(id: string): string {
-  return ITEMS[id]?.name || WEAPONS.find((w) => w.id === id)?.name || ARMORS.find((a) => a.id === id)?.name || id.replace(/_/g, ' ');
+  return (
+    ITEMS[id]?.name ||
+    WEAPONS.find((w) => w.id === id)?.name ||
+    ARMORS.find((a) => a.id === id)?.name ||
+    ACCESSORIES.find((acc) => acc.id === id)?.name ||
+    id.replace(/_/g, ' ')
+  );
 }
 
 function computeResourceScore(profile: PlayerProfile): number {
@@ -926,6 +947,14 @@ export function TechOnlineGame() {
   });
   const combatResetTimerRef = useRef<number | null>(null);
   const [selectedRemote, setSelectedRemote] = useState<WorldPlayer | null>(null);
+  const [activeCaveId, setActiveCaveId] = useState<CaveId | null>(null);
+  const activeCaveIdRef = useRef<CaveId | null>(null);
+  activeCaveIdRef.current = activeCaveId;
+  const [activeRaidBossLevel, setActiveRaidBossLevel] = useState<number>(1);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [partyNameInput, setPartyNameInput] = useState('Skuad Nusantara');
+  const [partyCreateMode, setPartyCreateMode] = useState<'auto' | 'approval'>('auto');
+  const [lootRecipientMap, setLootRecipientMap] = useState<Record<string, string>>({});
   const [worldHud, setWorldHud] = useState<WorldHudSnapshot>({
     playerX: 0,
     playerZ: 0,
@@ -936,7 +965,13 @@ export function TechOnlineGame() {
     nearestPondName: 'Telaga Teratai Desa Damai',
     nearestPondDist: 15,
     nearCave: false,
-    caveDist: 46,
+    caveDist: 26,
+    activeCaveId: null,
+    activeCaveName: null,
+    nearPortalId: null,
+    nearPortalName: null,
+    nearExitPortal: false,
+    bossInfo: null,
     nearbyNodes: [],
     pondCoords: [],
   });
@@ -991,8 +1026,10 @@ export function TechOnlineGame() {
       level: profile?.level || 1,
       equippedWeapon: profile?.equippedWeapon || 'tangan-kosong',
       equippedArmor: profile?.equippedArmor || 'kain-lusuh',
+      equippedAccessory: profile?.equippedAccessory || 'tanpa-asesoris',
       equippedTool: profile?.equippedTool || 'tangan',
       activeVehicle: profile?.activeVehicle || null,
+      activeCaveId,
       homeTier: profile?.homeTier || 0,
       homePos: profile?.homePos || null,
       torchLit: Boolean(profile?.torchLit),
@@ -1004,6 +1041,7 @@ export function TechOnlineGame() {
             xp: profile.xp,
             equippedWeapon: profile.equippedWeapon,
             equippedArmor: profile.equippedArmor,
+            equippedAccessory: profile.equippedAccessory || 'tanpa-asesoris',
             equippedTool: profile.equippedTool,
             activeVehicle: profile.activeVehicle,
             homeTier: profile.homeTier,
@@ -1022,7 +1060,7 @@ export function TechOnlineGame() {
           }
         : undefined,
     }),
-    [profile, currentEra],
+    [profile, currentEra, activeCaveId],
   );
 
   const social = useWorldSocial(
@@ -1281,6 +1319,7 @@ export function TechOnlineGame() {
                 xp: localSaved.xp,
                 equippedWeapon: localSaved.equippedWeapon,
                 equippedArmor: localSaved.equippedArmor,
+                equippedAccessory: localSaved.equippedAccessory || 'tanpa-asesoris',
                 equippedTool: localSaved.equippedTool,
                 activeVehicle: localSaved.activeVehicle,
                 homeTier: localSaved.homeTier,
@@ -1396,9 +1435,15 @@ export function TechOnlineGame() {
         homePos: snap.homePos ?? baseProfile.homePos,
         equippedWeapon: snap.equippedWeapon || baseProfile.equippedWeapon,
         equippedArmor: snap.equippedArmor || baseProfile.equippedArmor,
+        equippedAccessory: snap.equippedAccessory || baseProfile.equippedAccessory || 'tanpa-asesoris',
         equippedTool: snap.equippedTool || baseProfile.equippedTool,
         activeVehicle: snap.activeVehicle !== undefined ? snap.activeVehicle : baseProfile.activeVehicle,
       };
+      mergedProfile.maxHealth = computeEffectiveMaxHealth(
+        mergedProfile.equippedArmor,
+        mergedProfile.equippedAccessory,
+      );
+      mergedProfile.health = Math.min(mergedProfile.maxHealth, Math.max(1, mergedProfile.health));
 
       setSessionToken(data.sessionToken);
       setProfile(mergedProfile);
@@ -1445,6 +1490,8 @@ export function TechOnlineGame() {
     safeRemoveSessionStorage(ACTIVE_TOKEN_KEY);
     setSessionToken('');
     setAutoMode('manual');
+    setActiveCaveId(null);
+    setPartyModalOpen(false);
     setProfile(null);
     setLoginError('');
     if (active) {
@@ -1507,6 +1554,45 @@ export function TechOnlineGame() {
     () => ARMORS.find((a) => a.id === profile?.equippedArmor) || ARMORS[0],
     [profile?.equippedArmor],
   );
+  const activeAccessory = useMemo(
+    () => ACCESSORIES.find((a) => a.id === (profile?.equippedAccessory || 'tanpa-asesoris')) || ACCESSORIES[0],
+    [profile?.equippedAccessory],
+  );
+  const effectiveMaxHealth = useMemo(
+    () => (profile ? computeEffectiveMaxHealth(profile.equippedArmor, profile.equippedAccessory) : 100),
+    [profile?.equippedArmor, profile?.equippedAccessory],
+  );
+  const totalDefense = useMemo(
+    () => (profile ? computeTotalDefense(profile.equippedArmor, profile.equippedAccessory) : 1),
+    [profile?.equippedArmor, profile?.equippedAccessory],
+  );
+  const totalAttack = useMemo(
+    () => activeWeapon.damage + (profile ? computeAccessoryAttackBonus(profile.equippedAccessory) : 0),
+    [activeWeapon.damage, profile?.equippedAccessory],
+  );
+
+  useEffect(() => {
+    if (!profile) return;
+    if (profile.maxHealth !== effectiveMaxHealth || profile.health > effectiveMaxHealth) {
+      updateProfile((current) => {
+        const nextMax = computeEffectiveMaxHealth(current.equippedArmor, current.equippedAccessory);
+        const delta = nextMax - current.maxHealth;
+        const boostedHealth = delta > 0 ? Math.min(nextMax, current.health + delta) : Math.min(nextMax, current.health);
+        return {
+          ...current,
+          maxHealth: nextMax,
+          health: Math.max(1, boostedHealth),
+        };
+      });
+    }
+  }, [profile?.equippedArmor, profile?.equippedAccessory, effectiveMaxHealth]);
+
+  useEffect(() => {
+    if (social.party?.raidLevel) {
+      setActiveRaidBossLevel(social.party.raidLevel);
+    }
+  }, [social.party?.raidLevel]);
+
   const activeFishingRod = useMemo(
     () => (profile ? getBestFishingRod(profile.equippedTool, profile.inventory) : null),
     [profile],
@@ -1578,19 +1664,21 @@ export function TechOnlineGame() {
     setToast(`+${amount} ${RESOURCE_NAMES[type]} (+${xpGain} XP)`);
   };
 
-  const handleCaveMine = (nearCave: boolean, nodeType?: ResourceType) => {
+  const handleCaveMine = (_nearCave: boolean, nodeType?: ResourceType) => {
     if (!profile) return;
-    if (!nearCave && !nodeType) {
+    const currentCave = activeCaveIdRef.current;
+    if (!currentCave) {
       setToast(
-        `Menuju Gua Tambang di (${CAVE_DUNGEON_POS.wx}, ${CAVE_DUNGEON_POS.wz}) — berjarak ${worldHud.caveDist}m dari posisimu untuk menggali mineral!`,
+        'Tidak bisa menggali di alam bebas! Berjalanlah masuk melalui salah satu Portal Gua (Gua Teras, Gua Pintu, Gua Pawon, Gua Pindul, atau Gua Atap).',
       );
       return;
     }
+    const caveSpec = getCaveDefinition(currentCave);
     const prevMiningLevel = Math.max(1, profile.miningLevel || 1);
     const preferredOre = (
       nodeType && MINING_ORE_TIERS.some((t) => t.itemId === nodeType) ? nodeType : undefined
     ) as (typeof MINING_ORE_TIERS)[number]['itemId'] | undefined;
-    const roll = rollMiningYield(prevMiningLevel, profile.equippedTool, nearCave, preferredOre);
+    const roll = rollCaveMiningYield(currentCave, prevMiningLevel, profile.equippedTool, preferredOre);
 
     audio.playSfx('mine');
     let leveledMiningTo = prevMiningLevel;
@@ -1628,10 +1716,10 @@ export function TechOnlineGame() {
         .map((t) => t.name)
         .join(' & ');
       setToast(
-        `⛏️ Gali Gua: ${summary}! SKILL TAMBANG NAIK ke Lv.${leveledMiningTo}${newlyUnlocked ? ` (Terbuka: ${newlyUnlocked}!)` : ''}`,
+        `⛏️ Tambang ${caveSpec.name}: ${summary}! SKILL TAMBANG NAIK ke Lv.${leveledMiningTo}${newlyUnlocked ? ` (Terbuka: ${newlyUnlocked}!)` : ''}`,
       );
     } else {
-      setToast(`⛏️ Hasil Gali Gua: ${summary} (+${roll.gainedMiningXp} XP Tambang · Lv.${prevMiningLevel})`);
+      setToast(`⛏️ Hasil Tambang ${caveSpec.name}: ${summary} (+${roll.gainedMiningXp} XP Tambang · Lv.${prevMiningLevel})`);
     }
   };
 
@@ -1710,6 +1798,7 @@ export function TechOnlineGame() {
         setAutoMode('manual');
         const savePoint = resolveRespawnSavePoint(current.homeTier, current.homePos);
         window.setTimeout(() => {
+          setActiveCaveId(null);
           setProfile((latest) =>
             latest
               ? {
@@ -1733,6 +1822,31 @@ export function TechOnlineGame() {
       }
       return { ...current, health: nextHealth };
     });
+  };
+
+  const handleDefeatCaveBoss = (caveId: CaveId, bossLevel: number) => {
+    if (caveId !== 'gua_pindul' && caveId !== 'gua_atap') return;
+    const bossSpec = getCaveBossSpec(caveId, bossLevel);
+    if (!bossSpec) return;
+    markCombatActivity(true);
+    audio.playSfx('level_up');
+    updateProfile((current) => {
+      const nextXp = current.xp + bossSpec.xp;
+      const nextLevel = levelFromXp(nextXp);
+      return {
+        ...current,
+        xp: nextXp,
+        level: nextLevel,
+      };
+    });
+    void social.defeatDungeonBoss(caveId, bossLevel).then((res) => {
+      if (!res.ok && res.error) {
+        setToast(`👑 ${bossSpec.name} dikalahkan (+${bossSpec.xp} XP)! ${res.error}`);
+      }
+    });
+    setToast(
+      `👑 ${bossSpec.name} ditaklukkan (+${bossSpec.xp} XP)! Menghitung pembagian drop kelompok & hadiah koin...`,
+    );
   };
 
   const defeatWildAnimal = (type: WildBeastId) => {
@@ -1855,7 +1969,10 @@ export function TechOnlineGame() {
     setToast(`${recipe.outputAmount}x ${recipe.outputName} berhasil ditempa!`);
   };
 
-  const craftGear = (item: (typeof WEAPONS)[number] | (typeof ARMORS)[number], kind: 'weapon' | 'armor') => {
+  const craftGear = (
+    item: (typeof WEAPONS)[number] | (typeof ARMORS)[number] | (typeof ACCESSORIES)[number],
+    kind: 'weapon' | 'armor' | 'accessory',
+  ) => {
     if (!profile) return;
     const missing = Object.entries(item.requirements).find(([mat, qty]) => (profile.inventory[mat] || 0) < qty);
     if (missing) {
@@ -1870,30 +1987,54 @@ export function TechOnlineGame() {
       }
       inv[item.id] = (inv[item.id] || 0) + 1;
       const nextXp = current.xp + 75;
+      const nextArmor = kind === 'armor' ? item.id : current.equippedArmor;
+      const nextAccessory = kind === 'accessory' ? item.id : current.equippedAccessory;
+      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory);
+      const hpDelta = Math.max(0, nextMaxHp - current.maxHealth);
       return {
         ...current,
         inventory: inv,
         xp: nextXp,
         level: levelFromXp(nextXp),
         equippedWeapon: kind === 'weapon' ? item.id : current.equippedWeapon,
-        equippedArmor: kind === 'armor' ? item.id : current.equippedArmor,
+        equippedArmor: nextArmor,
+        equippedAccessory: nextAccessory,
+        maxHealth: nextMaxHp,
+        health: Math.min(nextMaxHp, current.health + hpDelta),
       };
     });
+    audio.playSfx('craft');
     setToast(`${item.name} berhasil ditempa dan langsung dikenakan!`);
   };
 
-  const equipGear = (id: string, kind: 'weapon' | 'armor' | 'tool') => {
+  const equipGear = (id: string, kind: 'weapon' | 'armor' | 'accessory' | 'tool') => {
     if (!profile) return;
-    if (id !== 'tangan-kosong' && id !== 'kain-lusuh' && id !== 'tangan' && (profile.inventory[id] || 0) < 1) {
+    if (
+      id !== 'tangan-kosong' &&
+      id !== 'kain-lusuh' &&
+      id !== 'tanpa-asesoris' &&
+      id !== 'tangan' &&
+      (profile.inventory[id] || 0) < 1
+    ) {
       setToast('Kamu belum memiliki perlengkapan ini.');
       return;
     }
-    updateProfile((current) => ({
-      ...current,
-      equippedWeapon: kind === 'weapon' ? id : current.equippedWeapon,
-      equippedArmor: kind === 'armor' ? id : current.equippedArmor,
-      equippedTool: kind === 'tool' ? id : current.equippedTool,
-    }));
+    updateProfile((current) => {
+      const nextArmor = kind === 'armor' ? id : current.equippedArmor;
+      const nextAccessory = kind === 'accessory' ? id : current.equippedAccessory;
+      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory);
+      const hpDelta = nextMaxHp - current.maxHealth;
+      const nextHp = hpDelta > 0 ? Math.min(nextMaxHp, current.health + hpDelta) : Math.min(nextMaxHp, current.health);
+      return {
+        ...current,
+        equippedWeapon: kind === 'weapon' ? id : current.equippedWeapon,
+        equippedArmor: nextArmor,
+        equippedAccessory: nextAccessory,
+        equippedTool: kind === 'tool' ? id : current.equippedTool,
+        maxHealth: nextMaxHp,
+        health: Math.max(1, nextHp),
+      };
+    });
     setToast(`${itemLabel(id)} terpasang pada karakter.`);
   };
 
@@ -2700,6 +2841,272 @@ export function TechOnlineGame() {
     }, 90);
   };
 
+  const raidLevelInUse = social.party?.raidLevel || activeRaidBossLevel;
+  const atapBossPreview = getCaveBossSpec('gua_atap', raidLevelInUse);
+  const partyPendingLootCount = social.party?.pendingLoot?.length || 0;
+
+  const renderPartyCoopPanel = (fromModal = false) => (
+    <div className="party-coop-panel">
+      <div className="party-coop-intro">
+        <div>
+          <strong>Kerja Sama Grup Bos Monster Gua Atap (Lv.1–10)</strong>
+          <p>
+            Masuk ke <strong>Gua Atap (52, -44)</strong> bersama anggota kelompokmu. Bos dapat dikalahkan bersama-sama,
+            dan hasil drop Bos dapat dibagi <strong>Otomatis Bergilir</strong> atau melalui <strong>Persetujuan Kelompok</strong>.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn-outline"
+          onClick={() => {
+            if (fromModal) setPartyModalOpen(false);
+            setActiveTab('dunia');
+            window.setTimeout(() => worldRef.current?.navigateToPortal('gua_atap'), 80);
+          }}
+        >
+          <DoorOpen size={15} /> Pergi ke Portal Gua Atap
+        </button>
+      </div>
+
+      {social.party ? (
+        <div className="party-active-card">
+          <div className="party-active-head">
+            <div>
+              <span className="party-badge-live">Kelompok Aktif · {social.party.members.length}/6 Anggota</span>
+              <h4>{social.party.name}</h4>
+            </div>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={async () => {
+                const res = await social.leaveParty();
+                if (!res.ok && res.error) setToast(res.error);
+              }}
+            >
+              Keluar Kelompok
+            </button>
+          </div>
+
+          <div className="party-members-strip">
+            {social.party.members.map((m) => {
+              const isLeader = m.personalId === social.party?.leaderId;
+              const isSelf = m.personalId === profile.id;
+              return (
+                <div key={m.personalId} className={`party-member-chip ${isSelf ? 'self' : ''}`}>
+                  {isLeader ? <Crown size={13} /> : <Users size={13} />}
+                  <span>
+                    {m.playerName}
+                    {isSelf ? ' (Kamu)' : ''}
+                    {isLeader ? ' · Ketua' : ''}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="party-settings-grid">
+            <div className="party-setting-box">
+              <label>Mode Pembagian Drop Bos</label>
+              <div className="party-mode-btns">
+                <button
+                  type="button"
+                  className={social.party.lootMode === 'auto' ? 'active' : ''}
+                  disabled={social.party.leaderId !== profile.id}
+                  onClick={async () => {
+                    const res = await social.setPartyLootMode('auto');
+                    if (!res.ok && res.error) setToast(res.error);
+                  }}
+                >
+                  Bagi Otomatis
+                </button>
+                <button
+                  type="button"
+                  className={social.party.lootMode === 'approval' ? 'active' : ''}
+                  disabled={social.party.leaderId !== profile.id}
+                  onClick={async () => {
+                    const res = await social.setPartyLootMode('approval');
+                    if (!res.ok && res.error) setToast(res.error);
+                  }}
+                >
+                  Persetujuan Kelompok
+                </button>
+              </div>
+              <small>
+                {social.party.leaderId === profile.id
+                  ? social.party.lootMode === 'auto'
+                    ? 'Drop Bos otomatis dibagikan bergilir ke setiap anggota kelompok.'
+                    : 'Drop Bos masuk antrean persetujuan agar kelompok sepakat siapa penerimanya.'
+                  : `Diatur oleh Ketua · Mode saat ini: ${social.party.lootMode === 'auto' ? 'Bagi Otomatis' : 'Persetujuan Kelompok'}`}
+              </small>
+            </div>
+
+            <div className="party-setting-box">
+              <label>Tingkat Bos Gua Atap (Lv.1–10)</label>
+              <div className="party-level-pills">
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={social.party?.raidLevel === lvl ? 'active' : ''}
+                    disabled={social.party?.leaderId !== profile.id}
+                    onClick={async () => {
+                      setActiveRaidBossLevel(lvl);
+                      const res = await social.setPartyLootMode(social.party?.lootMode || 'auto', lvl);
+                      if (!res.ok && res.error) setToast(res.error);
+                    }}
+                  >
+                    Lv.{lvl}
+                  </button>
+                ))}
+              </div>
+              {atapBossPreview && (
+                <small>
+                  Target: <strong>{atapBossPreview.name}</strong> · HP {atapBossPreview.maxHealth} · +{atapBossPreview.coinsReward} Koin/orang
+                </small>
+              )}
+            </div>
+          </div>
+
+          <div className="party-pending-loot-box">
+            <div className="party-pending-head">
+              <strong>Antrean Persetujuan Drop Bos ({partyPendingLootCount})</strong>
+              <span>Ketua atau mayoritas anggota menyetujui pembagian barang</span>
+            </div>
+            {partyPendingLootCount === 0 ? (
+              <p className="empty-note">
+                Belum ada drop yang menunggu persetujuan. Kalahkan Bos Monster di Gua Atap bersama kelompokmu!
+              </p>
+            ) : (
+              <div className="party-loot-list">
+                {social.party.pendingLoot.map((loot) => {
+                  const defaultRec = lootRecipientMap[loot.id] || social.party?.members[0]?.personalId || profile.id;
+                  const alreadyApproved = loot.approvals.includes(profile.id);
+                  const neededApprovals = Math.max(1, Math.ceil((social.party?.members.length || 1) / 2));
+                  return (
+                    <div key={loot.id} className="party-loot-row">
+                      <div>
+                        <strong>
+                          {loot.quantity}x {itemLabel(loot.itemId)}
+                        </strong>
+                        <small>
+                          Dari {loot.bossName} · Setuju: {loot.approvals.length}/{neededApprovals}
+                        </small>
+                      </div>
+                      <div className="party-loot-actions">
+                        <select
+                          value={defaultRec}
+                          onChange={(e) =>
+                            setLootRecipientMap((prev) => ({ ...prev, [loot.id]: e.target.value }))
+                          }
+                          aria-label="Pilih penerima drop bos"
+                        >
+                          {social.party?.members.map((m) => (
+                            <option key={m.personalId} value={m.personalId}>
+                              Berikan ke: {m.playerName}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={alreadyApproved && social.party?.leaderId !== profile.id}
+                          onClick={async () => {
+                            const res = await social.approvePartyLoot(loot.id, defaultRec);
+                            if (!res.ok && res.error) setToast(res.error);
+                          }}
+                        >
+                          {social.party?.leaderId === profile.id
+                            ? 'Setujui & Bagikan'
+                            : alreadyApproved
+                              ? 'Sudah Setuju'
+                              : 'Setujui Drop'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="party-lobby-grid">
+          <div className="party-create-box">
+            <h4>Buat Kelompok Baru</h4>
+            <div className="gallery-form-row">
+              <input
+                type="text"
+                value={partyNameInput}
+                onChange={(e) => setPartyNameInput(e.target.value)}
+                maxLength={28}
+                placeholder="Nama kelompok (misal: Tim Gua Atap)"
+              />
+              <select
+                value={partyCreateMode}
+                onChange={(e) => setPartyCreateMode(e.target.value as 'auto' | 'approval')}
+              >
+                <option value="auto">Drop: Bagi Otomatis</option>
+                <option value="approval">Drop: Persetujuan Kelompok</option>
+              </select>
+              <select
+                value={activeRaidBossLevel}
+                onChange={(e) => setActiveRaidBossLevel(Number(e.target.value) || 1)}
+              >
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    Bos Gua Atap Lv.{lvl}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={async () => {
+                const res = await social.createParty(partyNameInput, partyCreateMode, activeRaidBossLevel);
+                if (!res.ok && res.error) setToast(res.error);
+              }}
+            >
+              <Users size={15} /> Bentuk Kelompok Co-op
+            </button>
+          </div>
+
+          <div className="party-list-box">
+            <h4>Daftar Kelompok Aktif ({social.allParties.length})</h4>
+            {social.allParties.length === 0 ? (
+              <p className="empty-note">Belum ada kelompok aktif. Buat kelompok baru dan ajak pemain lain bergabung!</p>
+            ) : (
+              <div className="party-join-list">
+                {social.allParties.map((p) => (
+                  <div key={p.id} className="party-join-row">
+                    <div>
+                      <strong>{p.name}</strong>
+                      <small>
+                        {p.members.length}/6 Anggota · Bos Lv.{p.raidLevel} ·{' '}
+                        {p.lootMode === 'auto' ? 'Bagi Otomatis' : 'Persetujuan'}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      disabled={p.members.length >= 6}
+                      onClick={async () => {
+                        const res = await social.joinParty(p.id);
+                        if (!res.ok && res.error) setToast(res.error);
+                      }}
+                    >
+                      {p.members.length >= 6 ? 'Penuh' : 'Gabung'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={shellRef}
@@ -2850,6 +3257,7 @@ export function TechOnlineGame() {
               era: currentEra,
               equippedWeapon: profile.equippedWeapon,
               equippedArmor: profile.equippedArmor,
+              equippedAccessory: profile.equippedAccessory || 'tanpa-asesoris',
               equippedTool: profile.equippedTool,
               activeVehicle: profile.activeVehicle,
               torchLit: profile.torchLit,
@@ -2860,13 +3268,43 @@ export function TechOnlineGame() {
             speedMultiplier={activeVehicleObj ? activeVehicleObj.speedMultiplier : 1}
             remotePlayers={social.players}
             farmPlots={profile.farmPlots}
-            weaponDamage={activeWeapon.damage}
-            armorDefense={activeArmor.defense}
+            weaponDamage={totalAttack}
+            armorDefense={totalDefense}
             fishingRod={activeFishingRod}
             timeMode={timeMode}
             weatherMode={weatherMode}
             bloomEnabled={bloomEnabled}
             autoMode={activeQuizTech || activeStory ? 'manual' : autoMode}
+            activeCaveId={activeCaveId}
+            activeRaidBossLevel={activeCaveId === 'gua_atap' ? raidLevelInUse : 1}
+            raidBossHpOverride={
+              social.raidBoss &&
+              activeCaveId &&
+              social.raidBoss.caveId === activeCaveId &&
+              social.raidBoss.bossLevel === (activeCaveId === 'gua_atap' ? raidLevelInUse : 1)
+                ? { hp: social.raidBoss.hp, maxHp: social.raidBoss.maxHp, defeated: social.raidBoss.defeated }
+                : null
+            }
+            onEnterCave={(cid) => {
+              setActiveCaveId(cid);
+              setAutoMode('manual');
+              const spec = getCaveDefinition(cid);
+              setToast(
+                `Memasuki ${spec.name} (${spec.levelRange})! Gali mineral dengan tombol G / Gali, atau dekati Portal Keluar untuk kembali.`,
+              );
+            }}
+            onExitCave={() => {
+              setActiveCaveId(null);
+              setToast('Keluar dari gua kembali ke Alam Bebas Nusantara.');
+            }}
+            onCaveBlocked={(reason) => setToast(reason)}
+            onDamageBoss={(cid, lvl, dmg) => {
+              markCombatActivity(true);
+              if (cid === 'gua_pindul' || cid === 'gua_atap') {
+                void social.damageRaidBoss(cid, lvl, dmg);
+              }
+            }}
+            onDefeatBoss={(cid, lvl) => handleDefeatCaveBoss(cid, lvl)}
             onCollect={collectResource}
             onMineAction={handleCaveMine}
             onMove={social.sendMove}
@@ -2896,11 +3334,13 @@ export function TechOnlineGame() {
                       ) : (
                         <Compass size={12} />
                       )}
-                      {worldHud.zoneSafety === 'safe'
-                        ? 'Zona Aman'
-                        : worldHud.zoneSafety === 'danger'
-                          ? 'Bahaya Gunung'
-                          : 'Alam Bebas'}
+                      {activeCaveId
+                        ? worldHud.activeCaveName || 'Dalam Gua'
+                        : worldHud.zoneSafety === 'safe'
+                          ? 'Zona Aman'
+                          : worldHud.zoneSafety === 'danger'
+                            ? 'Bahaya Gunung'
+                            : 'Alam Bebas'}
                     </span>
                     <span>·</span>
                     <span className="tabular-nums">{worldHud.playerX},{worldHud.playerZ}</span>
@@ -2980,18 +3420,130 @@ export function TechOnlineGame() {
                     </span>
                     <span>·</span>
                     <span>
-                      {worldHud.nearCave
-                        ? 'Di Gua Tambang! Klik Gali (G)'
-                        : worldHud.nearestLabel
-                          ? `Dekat: ${worldHud.nearestLabel} (Spasi / 1)`
-                          : worldHud.nearestPondName
-                            ? `${worldHud.nearestPondName} (${worldHud.nearestPondDist}m)`
-                            : `Gua Tambang (${CAVE_DUNGEON_POS.wx},${CAVE_DUNGEON_POS.wz}) · ${worldHud.caveDist}m`}
+                      {activeCaveId
+                        ? `Di dalam ${worldHud.activeCaveName || 'Gua'}! Klik Gali (G)`
+                        : worldHud.nearPortalName
+                          ? `Portal ${worldHud.nearPortalName} · Masuk Gua`
+                          : worldHud.nearestLabel
+                            ? `Dekat: ${worldHud.nearestLabel} (Spasi / 1)`
+                            : worldHud.nearestPondName
+                              ? `${worldHud.nearestPondName} (${worldHud.nearestPondDist}m)`
+                              : `Portal Gua terdekat · ${worldHud.caveDist}m`}
                     </span>
                   </div>
-                  {worldHud.nearCave && (
-                    <div className="cave-hint">
-                      Gua Tambang Mineral! Tekan <strong>Gali (G)</strong> untuk menambang sesuai Skill Tambang Lv.{profile.miningLevel || 1}.
+
+                  {/* Cave Interior Status, Boss HP Bar & 5 Portal Quick Bar */}
+                  {activeCaveId ? (
+                    <div className="cave-interior-banner">
+                      <div className="cave-interior-head">
+                        <span>
+                          ⛏️ <strong>{getCaveDefinition(activeCaveId).name}</strong> ({getCaveDefinition(activeCaveId).levelRange})
+                        </span>
+                        <div className="cave-interior-btns">
+                          {activeCaveId === 'gua_atap' && (
+                            <button
+                              type="button"
+                              className="cave-mini-btn"
+                              onClick={() => setPartyModalOpen(true)}
+                              title="Kelola Kelompok Co-op & Mode Drop Bos Gua Atap"
+                            >
+                              <Users size={12} /> Kelompok ({social.party ? social.party.members.length : 0})
+                              {partyPendingLootCount > 0 ? ` · ${partyPendingLootCount} Drop` : ''}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="cave-mini-btn exit"
+                            onClick={() => worldRef.current?.exitCave()}
+                          >
+                            <DoorOpen size={12} /> Keluar Gua
+                          </button>
+                        </div>
+                      </div>
+                      {activeCaveId === 'gua_atap' && (
+                        <div className="atap-raid-level-row">
+                          <span>Bos Tingkat:</span>
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              className={raidLevelInUse === lvl ? 'active' : ''}
+                              disabled={Boolean(social.party && social.party.leaderId !== profile.id)}
+                              onClick={() => {
+                                setActiveRaidBossLevel(lvl);
+                                if (social.party && social.party.leaderId === profile.id) {
+                                  void social.setPartyLootMode(social.party.lootMode, lvl);
+                                }
+                              }}
+                            >
+                              {lvl}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {worldHud.bossInfo && (
+                        <div className="boss-hp-card">
+                          <div className="boss-hp-head">
+                            <span>
+                              <Skull size={12} /> {worldHud.bossInfo.name}
+                            </span>
+                            <span className="tabular-nums">
+                              {worldHud.bossInfo.hp}/{worldHud.bossInfo.maxHp} HP
+                            </span>
+                          </div>
+                          <div className="boss-hp-track">
+                            <div
+                              className="boss-hp-fill"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, (worldHud.bossInfo.hp / Math.max(1, worldHud.bossInfo.maxHp)) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="cave-portal-strip">
+                      {CAVE_PORTALS.map((portal) => (
+                        <button
+                          key={portal.id}
+                          type="button"
+                          className={worldHud.nearPortalId === portal.id ? 'portal-chip near' : 'portal-chip'}
+                          style={{ ['--portal-accent' as string]: portal.accentColor }}
+                          onClick={() => worldRef.current?.navigateToPortal(portal.id)}
+                          title={`${portal.name} (${portal.levelLabel}) — ${portal.summary}`}
+                        >
+                          <span className="portal-dot" />
+                          <span>{portal.name}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className={`portal-chip party ${social.party ? 'joined' : ''}`}
+                        onClick={() => setPartyModalOpen(true)}
+                        title="Bentuk / gabung Kelompok Co-op Bos Gua Atap (Lv.1–10)"
+                      >
+                        <Users size={11} />
+                        <span>
+                          Kelompok{social.party ? ` (${social.party.members.length})` : ''}
+                          {partyPendingLootCount > 0 ? ` · ${partyPendingLootCount}` : ''}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {worldHud.nearPortalId && !activeCaveId && (
+                    <div className="cave-hint flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Di depan Portal <strong>{worldHud.nearPortalName}</strong>! Klik masuk untuk menambang mineral &amp; menghadapi monster gua.
+                      </span>
+                      <button
+                        type="button"
+                        className="cave-mini-btn enter"
+                        onClick={() => worldRef.current?.enterNearestPortal()}
+                      >
+                        Masuk Gua
+                      </button>
                     </div>
                   )}
                   {social.connectionMode === 'conflict' && (
@@ -3006,14 +3558,14 @@ export function TechOnlineGame() {
                       </button>
                     </div>
                   )}
-                  {worldHud.zoneSafety === 'danger' && (
+                  {!activeCaveId && worldHud.zoneSafety === 'danger' && (
                     <div className="danger-hint">
                       Peringatan Pegunungan Berbahaya: Hewan buas (Serigala, Macan Tebing, Beruang Cadas) menjaga puncak ini. Desa Damai (0,0) selalu aman!
                     </div>
                   )}
-                  {currentEra === 'kegelapan' && !profile.torchLit && (
+                  {!activeCaveId && currentEra === 'kegelapan' && !profile.torchLit && (
                     <div className="darkness-hint">
-                      Desa Damai aman untuk pemula: kumpulkan Kayu & Serat untuk menempa Obor Damar dan Joran Pancing Bambu, lalu pancing ikan aneh di Telaga Teratai!
+                      Desa Damai aman untuk pemula: kumpulkan Kayu & Serat untuk menempa Obor Damar dan Joran Pancing Bambu, atau masuki Portal Gua Teras untuk mulai menambang!
                     </div>
                   )}
                 </div>
@@ -3344,6 +3896,7 @@ export function TechOnlineGame() {
               <div className="inspect-gear">
                 <span>Senjata: {itemLabel(liveSelectedRemote.equippedWeapon || 'tangan-kosong')}</span>
                 <span>Pakaian: {itemLabel(liveSelectedRemote.equippedArmor || 'kain-lusuh')}</span>
+                <span>Asesoris: {itemLabel(liveSelectedRemote.equippedAccessory || 'tanpa-asesoris')}</span>
                 <span>Rumah: {liveSelectedRemote.homeTier ? `Tingkat ${liveSelectedRemote.homeTier}` : 'Belum dibangun'}</span>
                 <span>
                   Tas Rekan:{' '}
@@ -3512,9 +4065,9 @@ export function TechOnlineGame() {
                     </div>
                   </div>
                   <div className="vitals-stats">
-                    <span>ATK {activeWeapon.damage}</span>
+                    <span>ATK {totalAttack}</span>
                     <span>·</span>
-                    <span>DEF {activeArmor.defense}</span>
+                    <span>DEF {totalDefense}</span>
                     <span>·</span>
                     <span>Tambang Lv.{profile.miningLevel || 1}</span>
                     <span>·</span>
@@ -3720,18 +4273,39 @@ export function TechOnlineGame() {
                 </button>
                 <button
                   type="button"
-                  className={worldHud.nearCave ? 'active cave-dig-ready' : ''}
-                  onClick={() => worldRef.current?.mineNearest()}
+                  className={activeCaveId || worldHud.nearPortalId ? 'active cave-dig-ready' : ''}
+                  onClick={() => {
+                    if (!activeCaveId && worldHud.nearPortalId) {
+                      worldRef.current?.enterNearestPortal();
+                    } else {
+                      worldRef.current?.mineNearest();
+                    }
+                  }}
                   title={
-                    worldHud.nearCave
-                      ? `Gali mineral Gua Tambang sekarang (Skill Lv.${profile.miningLevel || 1}) · Tombol G`
-                      : `Gali tambang terdekat atau menuju Gua (${CAVE_DUNGEON_POS.wx}, ${CAVE_DUNGEON_POS.wz}) · Tombol G`
+                    activeCaveId
+                      ? `Gali mineral di ${worldHud.activeCaveName || 'dalam gua'} (Skill Lv.${profile.miningLevel || 1}) · Tombol G`
+                      : worldHud.nearPortalName
+                        ? `Masuk ke Portal ${worldHud.nearPortalName} untuk menambang mineral`
+                        : 'Tidak bisa menggali di alam bebas — klik untuk berjalan menuju Portal Gua terdekat (Tombol G)'
                   }
                 >
-                  <Gem size={17} />
-                  <span>{worldHud.nearCave ? 'Gali Gua' : 'Gali'}</span>
+                  {activeCaveId ? <Gem size={17} /> : worldHud.nearPortalId ? <DoorOpen size={17} /> : <Gem size={17} />}
+                  <span>
+                    {activeCaveId ? 'Gali Gua' : worldHud.nearPortalId ? 'Masuk Gua' : 'Portal Gua'}
+                  </span>
                   <kbd>G</kbd>
                 </button>
+                {activeCaveId && (
+                  <button
+                    type="button"
+                    className="active"
+                    onClick={() => worldRef.current?.exitCave()}
+                    title="Keluar dari gua dan kembali ke Alam Bebas Nusantara"
+                  >
+                    <DoorOpen size={17} />
+                    <span>Keluar</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className={autoMode === 'hunt' || autoMode === 'both' ? 'active' : ''}
@@ -3855,7 +4429,7 @@ export function TechOnlineGame() {
                 <p>Gunakan tungku, kayu, batu, dan bijih bumi untuk menempa perlengkapan kerja.</p>
               </div>
               <div className="filter-bar">
-                {(['semua', 'alat', 'olahan', 'komponen', 'konsumsi', 'senjata', 'pakaian'] as CraftFilter[]).map((f) => (
+                {(['semua', 'alat', 'olahan', 'komponen', 'konsumsi', 'senjata', 'pakaian', 'asesoris'] as CraftFilter[]).map((f) => (
                   <button key={f} type="button" className={craftFilter === f ? 'active' : ''} onClick={() => setCraftFilter(f)}>
                     {f.charAt(0).toUpperCase() + f.slice(1)}
                   </button>
@@ -3863,7 +4437,7 @@ export function TechOnlineGame() {
               </div>
             </div>
 
-            {craftFilter !== 'senjata' && craftFilter !== 'pakaian' && (
+            {craftFilter !== 'senjata' && craftFilter !== 'pakaian' && craftFilter !== 'asesoris' && (
               <div className="cards-grid three">
                 {filteredRecipes.map((recipe) => {
                   const locked = Boolean(recipe.requiredTech && !profile.unlockedTechs.includes(recipe.requiredTech));
@@ -3952,7 +4526,10 @@ export function TechOnlineGame() {
 
             {(craftFilter === 'semua' || craftFilter === 'pakaian') && (
               <>
-                <h3 className="sub-heading">Pakaian & Pelindung Tubuh ({activeArmor.name} · DEF {activeArmor.defense})</h3>
+                <h3 className="sub-heading">
+                  Pakaian & Pelindung Tubuh ({activeArmor.name} · DEF {activeArmor.defense}
+                  {activeArmor.hpBonus > 0 ? ` · +${activeArmor.hpBonus} HP Maks` : ''})
+                </h3>
                 <div className="cards-grid three">
                   {ARMORS.map((a) => {
                     const owned = a.id === 'kain-lusuh' || (profile.inventory[a.id] || 0) > 0;
@@ -3961,6 +4538,12 @@ export function TechOnlineGame() {
                       <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={a.id}>
                         <div className="card-meta">
                           <span>DEF +{a.defense}</span>
+                          {a.hpBonus > 0 && (
+                            <>
+                              <span>·</span>
+                              <span className="hp-bonus-tag">+{a.hpBonus} HP Maks</span>
+                            </>
+                          )}
                           <span>·</span>
                           <span>{ERA_LABELS[a.era]}</span>
                         </div>
@@ -3983,6 +4566,69 @@ export function TechOnlineGame() {
                           onClick={() => (owned ? equipGear(a.id, 'armor') : craftGear(a, 'armor'))}
                         >
                           {equipped ? 'Sedang Dikenakan' : owned ? 'Kenakan' : 'Jahit / Tempa'}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {(craftFilter === 'semua' || craftFilter === 'asesoris') && (
+              <>
+                <h3 className="sub-heading">
+                  Asesoris Penambah HP &amp; Vitalitas ({activeAccessory.name}
+                  {activeAccessory.hpBonus > 0 ? ` · +${activeAccessory.hpBonus} HP Maks` : ''}
+                  {' · '}Total HP Maks: {effectiveMaxHealth})
+                </h3>
+                <div className="cards-grid three">
+                  {ACCESSORIES.map((acc) => {
+                    const owned = acc.id === 'tanpa-asesoris' || (profile.inventory[acc.id] || 0) > 0;
+                    const equipped = (profile.equippedAccessory || 'tanpa-asesoris') === acc.id;
+                    return (
+                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={acc.id}>
+                        <div className="card-meta">
+                          <span className="hp-bonus-tag">+{acc.hpBonus} HP Maks</span>
+                          {acc.defenseBonus > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>DEF +{acc.defenseBonus}</span>
+                            </>
+                          )}
+                          {acc.attackBonus > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>ATK +{acc.attackBonus}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span>{ERA_LABELS[acc.era]}</span>
+                        </div>
+                        <h3>{acc.name}</h3>
+                        <p>{acc.description}</p>
+                        {Object.keys(acc.requirements).length > 0 && (
+                          <div className="req-list">
+                            {Object.entries(acc.requirements).map(([mat, qty]) => (
+                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                                <span>{itemLabel(mat)}</span>
+                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          disabled={equipped}
+                          onClick={() => (owned ? equipGear(acc.id, 'accessory') : craftGear(acc, 'accessory'))}
+                        >
+                          {equipped
+                            ? 'Sedang Dipakai'
+                            : owned
+                              ? acc.id === 'tanpa-asesoris'
+                                ? 'Lepas Asesoris'
+                                : 'Pakai Asesoris'
+                              : 'Tempa Asesoris'}
                         </button>
                       </article>
                     );
@@ -4220,15 +4866,15 @@ export function TechOnlineGame() {
 
             <article className="surface-card">
               <div className="card-meta">
-                <span>Koordinat ({CAVE_DUNGEON_POS.wx}, {CAVE_DUNGEON_POS.wz})</span>
+                <span>5 Portal Gua</span>
                 <span>·</span>
                 <span>Skill Tambang Lv.{profile.miningLevel || 1}/{MAX_MINING_LEVEL}</span>
               </div>
               <div className="card-icon"><Gem size={22} /></div>
-              <h3>Gua Tambang & Mineral Bertingkat</h3>
+              <h3>5 Gua Nusantara &amp; Tambang Khusus Gua</h3>
               <p>
-                Dekati lengkungan batu Gua Tambang Nusantara lalu klik <strong>Gali (Tombol G)</strong> untuk
-                menambang bertahap: Batu Bara, Bijih Besi (Lv.2), Perak &amp; Kuarsa (Lv.3), Emas (Lv.4), hingga <strong>Berlian (Lv.5)</strong>!
+                Penambangan hanya dapat dilakukan <strong>di dalam gua</strong> melalui 5 Portal Gua (tidak bisa menggali di alam bebas).
+                Mulai dari <strong>Gua Teras (Lv.1–10)</strong> hingga <strong>Gua Atap (Co-op Bos Lv.1–10)</strong>!
               </p>
               <div className="science-note">
                 XP Tambang: {profile.miningXp || 0} / {miningXpForLevel(Math.min(MAX_MINING_LEVEL, (profile.miningLevel || 1) + 1))}
@@ -4239,8 +4885,58 @@ export function TechOnlineGame() {
           <section className="section-block">
             <div className="block-head">
               <div>
+                <h2><DoorOpen size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />5 Jenis Gua Dungeon &amp; Bos Monster</h2>
+                <p>Masuki portal masing-masing gua di dunia 3D untuk menambang mineral bertingkat, melawan hewan buas gua, atau menaklukkan Bos Monster bersama grup.</p>
+              </div>
+            </div>
+            <div className="cards-grid three">
+              {CAVE_DEFINITIONS.map((cave) => {
+                const portal = CAVE_PORTALS.find((p) => p.id === cave.id);
+                const boss = getCaveBossSpec(cave.id, cave.id === 'gua_atap' ? raidLevelInUse : 1);
+                return (
+                  <article key={cave.id} className={`surface-card ${cave.hasBoss ? 'highlight' : ''}`}>
+                    <div className="card-meta">
+                      <span>Gua #{cave.number}</span>
+                      <span>·</span>
+                      <span>{cave.levelRange}</span>
+                      {portal && (
+                        <>
+                          <span>·</span>
+                          <span className="tabular-nums">({portal.wx}, {portal.wz})</span>
+                        </>
+                      )}
+                    </div>
+                    <h3>{cave.name}</h3>
+                    <p>{cave.description}</p>
+                    <div className="science-note">
+                      <strong>Mineral:</strong> {cave.allowedOres.map((o) => itemLabel(o)).join(', ')}
+                    </div>
+                    {boss && (
+                      <div className="tech-benefit-line">
+                        <Skull size={14} /> Bos: {boss.name} (Drop: {boss.drops.map((d) => itemLabel(d.itemId)).join(', ')})
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        setActiveTab('dunia');
+                        window.setTimeout(() => worldRef.current?.navigateToPortal(cave.id), 100);
+                      }}
+                    >
+                      <DoorOpen size={15} /> Jalan ke Portal {cave.name}
+                    </button>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
                 <h2><Gem size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Tingkatan Skill Menambang (Lv.{profile.miningLevel || 1}/{MAX_MINING_LEVEL})</h2>
-                <p>Semakin sering menggali di Gua Tambang ({CAVE_DUNGEON_POS.wx}, {CAVE_DUNGEON_POS.wz}), semakin tinggi level tambang dan semakin berharga mineral yang terbuka.</p>
+                <p>Semakin sering menggali di dalam 5 Gua Nusantara, semakin tinggi level tambang dan semakin berharga mineral yang terbuka.</p>
               </div>
             </div>
             <div className="mining-tier-grid">
@@ -5077,6 +5773,15 @@ export function TechOnlineGame() {
                 formatCoins={formatCoins}
               />
             </section>
+
+            {/* Kelompok Co-op & Bos Gua Atap (Lv.1-10) */}
+            <section id="bursa-coop-party" className="panel-box span-2">
+              <div className="panel-box-head">
+                <h3><Users size={17} /> Kelompok Co-op &amp; Bos Monster Gua Atap (Lv.1–10)</h3>
+                <span>Kerja sama kalahkan Bos &amp; atur pembagian drop Otomatis atau Persetujuan Kelompok</span>
+              </div>
+              {renderPartyCoopPanel(false)}
+            </section>
           </div>
         </main>
       )}
@@ -5233,6 +5938,37 @@ export function TechOnlineGame() {
             </div>
           </section>
         </main>
+      )}
+
+      {/* Co-op Party & Gua Atap Loot Approval Modal inside Dunia Bumi */}
+      {partyModalOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="party-coop-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPartyModalOpen(false);
+          }}
+        >
+          <div className="live-trade-modal">
+            <div className="live-trade-modal-head">
+              <div>
+                <span className="kicker">Co-op Gua Atap · Bos Monster Lv.1–10</span>
+                <h2 id="party-coop-modal-title">Kelompok Pertempuran &amp; Pembagian Drop Bos</h2>
+              </div>
+              <button
+                type="button"
+                className="live-trade-close-btn"
+                onClick={() => setPartyModalOpen(false)}
+                aria-label="Tutup panel kelompok"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {renderPartyCoopPanel(true)}
+          </div>
+        </div>
       )}
 
       {/* Live 2-Screen Trade & Parcel Modal directly inside Dunia Bumi */}

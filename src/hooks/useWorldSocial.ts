@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WorldPlayer } from '../components/WorldScene';
 import { serverApiUrl, serverWsUrl } from '../services/serverApi';
 import { moderateChatMessage, sanitizeDisplayChatText } from '../utils/chatModeration';
-import { computeWorldMetrics, type WorldMetrics } from '../utils/worldMath';
+import { computeWorldMetrics, type CaveId, type WorldMetrics } from '../utils/worldMath';
 
 export type ChatChannel = 'dunia' | 'bursa' | 'area';
 export type ConnectionMode = 'connecting' | 'ws' | 'http' | 'conflict';
@@ -84,13 +84,52 @@ export interface FishAuction {
   createdAt: string;
 }
 
+export interface PendingBossLoot {
+  id: string;
+  bossId: string;
+  bossName: string;
+  bossLevel: number;
+  itemId: string;
+  itemName: string;
+  quantity: number;
+  approvals: string[];
+  createdAt: string;
+}
+
+export interface PartyState {
+  id: string;
+  name: string;
+  leaderId: string;
+  memberIds: string[];
+  members: Array<{ personalId: string; playerName: string }>;
+  lootMode: 'auto' | 'approval';
+  raidLevel: number;
+  pendingLoot: PendingBossLoot[];
+  createdAt: string;
+}
+
+export interface RaidBossState {
+  key: string;
+  caveId: 'gua_pindul' | 'gua_atap';
+  bossId: string;
+  bossName: string;
+  bossLevel: number;
+  hp: number;
+  maxHp: number;
+  defeated: boolean;
+  defeatedAt: number | null;
+  updatedAt: number;
+}
+
 export interface PlayerVisualProfile {
   era: string;
   level: number;
   equippedWeapon: string;
   equippedArmor: string;
+  equippedAccessory?: string;
   equippedTool: string;
   activeVehicle: string | null;
+  activeCaveId?: CaveId | null;
   homeTier: number;
   homePos: { x: number; z: number } | null;
   torchLit: boolean;
@@ -139,6 +178,9 @@ export function useWorldSocial(
   const [fishExhibits, setFishExhibits] = useState<FishExhibit[]>([]);
   const [fishAuctions, setFishAuctions] = useState<FishAuction[]>([]);
   const [parcels, setParcels] = useState<Parcel[]>([]);
+  const [party, setParty] = useState<PartyState | null>(null);
+  const [allParties, setAllParties] = useState<PartyState[]>([]);
+  const [raidBoss, setRaidBoss] = useState<RaidBossState | null>(null);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [notice, setNotice] = useState('');
   const [noticeEvent, setNoticeEvent] = useState<{ id: number; text: string } | null>(null);
@@ -293,6 +335,9 @@ export function useWorldSocial(
           tradeOffers?: TradeOffer[];
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
+          party?: PartyState | null;
+          allParties?: PartyState[];
+          raidBoss?: RaidBossState | null;
           notices?: string[];
           economy?: EconomyUpdate;
           economyProof?: string;
@@ -314,6 +359,9 @@ export function useWorldSocial(
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.fishExhibits)) setFishExhibits(data.fishExhibits);
         if (Array.isArray(data.fishAuctions)) setFishAuctions(data.fishAuctions);
+        if ('party' in data) setParty(data.party ?? null);
+        if (Array.isArray(data.allParties)) setAllParties(data.allParties);
+        if ('raidBoss' in data) setRaidBoss(data.raidBoss ?? null);
         if (Array.isArray(data.tradeOffers)) {
           const nextIds = new Set(data.tradeOffers.map((o) => o.id));
           for (const id of Array.from(knownOfferIdsRef.current)) {
@@ -458,6 +506,15 @@ export function useWorldSocial(
           if (Array.isArray(message.fishAuctions)) {
             setFishAuctions(message.fishAuctions as FishAuction[]);
           }
+          if ('party' in message) {
+            setParty((message.party as PartyState | null) ?? null);
+          }
+          if (Array.isArray(message.allParties)) {
+            setAllParties(message.allParties as PartyState[]);
+          }
+          if ('raidBoss' in message) {
+            setRaidBoss((message.raidBoss as RaidBossState | null) ?? null);
+          }
           if (message.worldMetrics) {
             setWorldMetrics(message.worldMetrics as WorldMetrics);
           }
@@ -467,6 +524,16 @@ export function useWorldSocial(
           }
           if (message.worldMetrics) {
             setWorldMetrics(message.worldMetrics as WorldMetrics);
+          }
+        } else if (message.type === 'party:state') {
+          if ('party' in message) {
+            setParty((message.party as PartyState | null) ?? null);
+          }
+          if (Array.isArray(message.allParties)) {
+            setAllParties(message.allParties as PartyState[]);
+          }
+          if ('raidBoss' in message) {
+            setRaidBoss((message.raidBoss as RaidBossState | null) ?? null);
           }
         } else if (message.type === 'market:state') {
           setMarketListings((message.listings || []) as MarketListing[]);
@@ -702,8 +769,10 @@ export function useWorldSocial(
     visualProfile.level,
     visualProfile.equippedWeapon,
     visualProfile.equippedArmor,
+    visualProfile.equippedAccessory,
     visualProfile.equippedTool,
     visualProfile.activeVehicle,
+    visualProfile.activeCaveId,
     visualProfile.homeTier,
     visualProfile.homePos?.x,
     visualProfile.homePos?.z,
@@ -851,6 +920,9 @@ export function useWorldSocial(
           tradeOffers?: TradeOffer[];
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
+          party?: PartyState | null;
+          allParties?: PartyState[];
+          raidBoss?: RaidBossState | null;
         };
         if (Array.isArray(data.players)) setPlayers(data.players);
         if (data.economy) {
@@ -864,6 +936,9 @@ export function useWorldSocial(
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
         if (Array.isArray(data.fishExhibits)) setFishExhibits(data.fishExhibits);
         if (Array.isArray(data.fishAuctions)) setFishAuctions(data.fishAuctions);
+        if ('party' in data) setParty(data.party ?? null);
+        if (Array.isArray(data.allParties)) setAllParties(data.allParties);
+        if ('raidBoss' in data) setRaidBoss(data.raidBoss ?? null);
         if (Array.isArray(data.tradeOffers)) {
           knownOfferIdsRef.current = new Set(data.tradeOffers.map((o) => o.id));
           setTradeOffers(data.tradeOffers);
@@ -1024,6 +1099,46 @@ export function useWorldSocial(
     [sendEconomyAction],
   );
 
+  const createParty = useCallback(
+    (name: string, lootMode: 'auto' | 'approval', raidLevel = 1) =>
+      sendEconomyAction('party:create', { name, lootMode, raidLevel }),
+    [sendEconomyAction],
+  );
+
+  const joinParty = useCallback(
+    (partyId: string) => sendEconomyAction('party:join', { partyId }),
+    [sendEconomyAction],
+  );
+
+  const leaveParty = useCallback(
+    () => sendEconomyAction('party:leave', {}),
+    [sendEconomyAction],
+  );
+
+  const setPartyLootMode = useCallback(
+    (lootMode: 'auto' | 'approval', raidLevel?: number) =>
+      sendEconomyAction('party:set_loot_mode', { lootMode, ...(raidLevel !== undefined ? { raidLevel } : {}) }),
+    [sendEconomyAction],
+  );
+
+  const damageRaidBoss = useCallback(
+    (caveId: 'gua_pindul' | 'gua_atap', bossLevel: number, damage: number) =>
+      sendEconomyAction('boss:damage', { caveId, bossLevel, damage }),
+    [sendEconomyAction],
+  );
+
+  const defeatDungeonBoss = useCallback(
+    (caveId: 'gua_pindul' | 'gua_atap', bossLevel: number) =>
+      sendEconomyAction('boss:defeat', { caveId, bossLevel }),
+    [sendEconomyAction],
+  );
+
+  const approvePartyLoot = useCallback(
+    (lootId: string, recipientId: string) =>
+      sendEconomyAction('party:approve_loot', { lootId, recipientId }),
+    [sendEconomyAction],
+  );
+
   const refreshNow = useCallback(() => {
     forceSyncRef.current?.(true);
   }, []);
@@ -1039,6 +1154,9 @@ export function useWorldSocial(
     fishExhibits,
     fishAuctions,
     parcels,
+    party,
+    allParties,
+    raidBoss,
     transactions,
     notice,
     noticeEvent,
@@ -1068,6 +1186,13 @@ export function useWorldSocial(
     createFishAuction,
     bidFishAuction,
     settleFishAuction,
+    createParty,
+    joinParty,
+    leaveParty,
+    setPartyLootMode,
+    damageRaidBoss,
+    defeatDungeonBoss,
+    approvePartyLoot,
     refreshNow,
   };
 }

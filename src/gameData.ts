@@ -27,6 +27,7 @@ import {
   Wrench,
   Zap,
 } from 'lucide-react';
+import type { CaveId } from './utils/worldMath';
 
 export type TechEra =
   | 'kegelapan'
@@ -585,6 +586,82 @@ export const ITEMS: Record<string, ItemMeta> = {
     era: 'pertanian',
     scienceNote: 'Pangan hasil panen yang dimasak bersih; memulihkan +60 HP dan +50 Stamina.',
     baseValue: 32,
+  },
+
+  // Drop Bos Monster Gua (berguna untuk bertahan hidup & mempercepat kemajuan teknologi)
+  taring_bos_gua: {
+    id: 'taring_bos_gua',
+    name: 'Taring Raja Gua',
+    category: 'komponen',
+    era: 'logam',
+    scienceNote: 'Drop Bos Gua Pindul/Atap: tulang mineral super padat untuk merakit asesoris HP & sup survival.',
+    baseValue: 145,
+  },
+  inti_kristal_gua: {
+    id: 'inti_kristal_gua',
+    name: 'Inti Kristal Gua',
+    category: 'komponen',
+    era: 'listrik',
+    scienceNote: 'Drop Bos Gua: resonator energi padat yang dapat diolah menjadi baterai, chip, atau asesoris HP.',
+    baseValue: 185,
+  },
+  relik_mesin_kuno: {
+    id: 'relik_mesin_kuno',
+    name: 'Relik Roda Purba',
+    category: 'komponen',
+    era: 'industri',
+    scienceNote: 'Drop Bos Gua: komponen logam kuno siap lebur menjadi baja berkualitas tinggi & mikroprosesor.',
+    baseValue: 160,
+  },
+  sel_surya_purba: {
+    id: 'sel_surya_purba',
+    name: 'Sel Foton Purba',
+    category: 'komponen',
+    era: 'mutakhir',
+    scienceNote: 'Drop Bos Gua Lv. tinggi: kristal fotovoltaik langka untuk merakit Panel Surya & Lencana Inti.',
+    baseValue: 260,
+  },
+
+  // Asesoris Penambah HP & Perlindungan
+  jimat_giok: {
+    id: 'jimat_giok',
+    name: 'Gelang Batu Giok',
+    category: 'pakaian',
+    era: 'batu',
+    scienceNote: 'Asesoris pergelangan penstabil stamina & vitalitas (+35 HP Maks & +2 Pertahanan).',
+    baseValue: 55,
+  },
+  kalung_taring: {
+    id: 'kalung_taring',
+    name: 'Kalung Taring Buas',
+    category: 'pakaian',
+    era: 'pertanian',
+    scienceNote: 'Kalung taring predator penambah daya tahan & semangat tempur (+75 HP Maks, +5 DEF, +4 ATK).',
+    baseValue: 120,
+  },
+  cincin_perak_gua: {
+    id: 'cincin_perak_gua',
+    name: 'Cincin Perak Kuarsa',
+    category: 'pakaian',
+    era: 'logam',
+    scienceNote: 'Asesoris perak murni dari Gua Pintu untuk mempertebal vitalitas penambang (+120 HP Maks, +8 DEF).',
+    baseValue: 190,
+  },
+  sabuk_kristal: {
+    id: 'sabuk_kristal',
+    name: 'Sabuk Relik Bos Gua',
+    category: 'pakaian',
+    era: 'industri',
+    scienceNote: 'Sabuk tempur hasil jarahan Bos Gua yang memperkuat ketahanan fisik (+180 HP Maks, +12 DEF, +8 ATK).',
+    baseValue: 340,
+  },
+  inti_nusantara: {
+    id: 'inti_nusantara',
+    name: 'Lencana Inti Nusantara',
+    category: 'pakaian',
+    era: 'mutakhir',
+    scienceNote: 'Asesoris puncak penjelajah Nusantara berdaya kristal surya (+260 HP Maks, +18 DEF, +14 ATK).',
+    baseValue: 620,
   },
 
   // Tools & Crafted Equipment (including Fishing Rods!)
@@ -1207,6 +1284,67 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     description: 'Alat ekstraksi puncak teknologi ramah lingkungan dengan efisiensi maksimal.',
     scienceFact: 'Kristal kuarsa memfokuskan koherensi cahaya laser berdaya panel surya.',
   },
+  // Olahan Drop Bos Monster Gua -> Teknologi & Survival
+  {
+    id: 'boss-craft-baja',
+    outputId: 'baja',
+    outputName: 'Pelat Baja (Relik Bos)',
+    outputAmount: 3,
+    category: 'olahan',
+    era: 'logam',
+    requirements: { relik_mesin_kuno: 1, batu_bara: 1 },
+    xp: 125,
+    description: 'Melebur Relik Roda Purba dari Bos Gua menjadi 3 Pelat Baja tanpa menunggu mesin uap.',
+    scienceFact: 'Logam paduan purba kaya karbon mempercepat kemajuan metalurgi menuju era industri.',
+  },
+  {
+    id: 'boss-craft-baterai',
+    outputId: 'baterai',
+    outputName: 'Sel Baterai (Inti Kristal)',
+    outputAmount: 2,
+    category: 'komponen',
+    era: 'industri',
+    requirements: { inti_kristal_gua: 1, bijih_tembaga: 2 },
+    xp: 185,
+    description: 'Mengonversi Inti Kristal Bos Gua dan tembaga menjadi 2 Sel Baterai berdaya tinggi.',
+    scienceFact: 'Muatan ion kristal gua berpasangan dengan elektroda tembaga menghasilkan tegangan stabil.',
+  },
+  {
+    id: 'boss-craft-chip',
+    outputId: 'chip',
+    outputName: 'Prosesor Silikon (Relik Bos)',
+    outputAmount: 2,
+    category: 'komponen',
+    era: 'listrik',
+    requirements: { inti_kristal_gua: 1, relik_mesin_kuno: 1, bijih_emas: 1 },
+    xp: 310,
+    description: 'Merangkai Prosesor Silikon dari jarahan Bos Monster gua untuk mempercepat era digital.',
+    scienceFact: 'Substrat kristal murni memandu sinyal konduktor emas dengan efisiensi tinggi.',
+  },
+  {
+    id: 'boss-craft-surya',
+    outputId: 'panel_surya',
+    outputName: 'Panel Surya (Sel Purba)',
+    outputAmount: 2,
+    category: 'komponen',
+    era: 'digital',
+    requirements: { sel_surya_purba: 1, kaca_silikon: 1 },
+    xp: 360,
+    description: 'Memulihkan Sel Foton Purba dari Bos Gua Atap menjadi 2 Panel Surya berdaya besar.',
+    scienceFact: 'Lapisan fotovoltaik kristal menangkap foton matahari dengan efisiensi berlipat.',
+  },
+  {
+    id: 'boss-craft-sup-survival',
+    outputId: 'sup_ikan_herbal',
+    outputName: 'Ramuan Survival Bos Gua',
+    outputAmount: 3,
+    category: 'konsumsi',
+    era: 'batu',
+    requirements: { taring_bos_gua: 1, daging: 2 },
+    xp: 90,
+    description: 'Merebus kaldu bernutrisi tinggi menggunakan Taring Raja Gua menjadi 3 Sup Pemulih +80 HP.',
+    scienceFact: 'Kolagen & mineral pekat mendukung pemulihan jaringan tubuh setelah pertempuran gua.',
+  },
 ];
 
 export interface DiscoveryExperiment {
@@ -1289,6 +1427,18 @@ export interface Armor {
   id: string;
   name: string;
   defense: number;
+  hpBonus: number;
+  era: TechEra;
+  description: string;
+  requirements: Record<string, number>;
+}
+
+export interface Accessory {
+  id: string;
+  name: string;
+  hpBonus: number;
+  defenseBonus: number;
+  attackBonus: number;
   era: TechEra;
   description: string;
   requirements: Record<string, number>;
@@ -1350,6 +1500,7 @@ export const ARMORS: Armor[] = [
     id: 'kain-lusuh',
     name: 'Selimut Serat Awal',
     defense: 1,
+    hpBonus: 0,
     era: 'kegelapan',
     description: 'Pakaian sederhana yang melindungi tubuh dari angin malam.',
     requirements: {},
@@ -1358,43 +1509,131 @@ export const ARMORS: Armor[] = [
     id: 'pakaian-rami',
     name: 'Tenun Rami & Serat',
     defense: 5,
+    hpBonus: 20,
     era: 'batu',
-    description: 'Anyaman serat tumbuhan rapat yang nyaman untuk menjelajah hutan.',
+    description: 'Anyaman serat tumbuhan rapat yang nyaman untuk menjelajah hutan (+20 HP Maks).',
     requirements: { serat: 4, kayu: 1 },
   },
   {
     id: 'jubah-kulit',
     name: 'Mantel Kulit Samak',
     defense: 12,
+    hpBonus: 45,
     era: 'pertanian',
-    description: 'Kulit hewan buruan yang dijahit berlapis guna meredam cakaran hewan liar.',
+    description: 'Kulit hewan buruan berlapis guna meredam cakaran hewan liar (+45 HP Maks).',
     requirements: { kulit: 3, serat: 2 },
   },
   {
     id: 'zirah-baja',
     name: 'Zirah Pelat Baja',
     defense: 26,
+    hpBonus: 85,
     era: 'industri',
-    description: 'Pelindung dada dan bahu dari pelat baja hasil peleburan besi dan karbon.',
+    description: 'Pelindung dada dan bahu dari pelat baja hasil peleburan besi dan karbon (+85 HP Maks).',
     requirements: { baja: 3, kulit: 2 },
   },
   {
     id: 'armor-plasma',
     name: 'Jaket Konduktif Listrik',
     defense: 42,
+    hpBonus: 140,
     era: 'listrik',
-    description: 'Serat sintetis diperkuat lilitan tembaga dan baterai peredam benturan.',
+    description: 'Serat sintetis diperkuat lilitan tembaga dan baterai peredam benturan (+140 HP Maks).',
     requirements: { baterai: 2, tembaga_murni: 2, baja: 1 },
   },
   {
     id: 'exo-armor',
     name: 'Exo-Armor Ekologi',
     defense: 66,
+    hpBonus: 220,
     era: 'mutakhir',
-    description: 'Rangka eksoskeleton ringan bertenaga surya dengan kontrol keseimbangan aktif.',
+    description: 'Rangka eksoskeleton bertenaga surya dengan proteksi energi penuh (+220 HP Maks).',
     requirements: { chip: 2, panel_surya: 1, baterai: 2 },
   },
 ];
+
+export const ACCESSORIES: Accessory[] = [
+  {
+    id: 'tanpa-asesoris',
+    name: 'Tanpa Asesoris',
+    hpBonus: 0,
+    defenseBonus: 0,
+    attackBonus: 0,
+    era: 'kegelapan',
+    description: 'Belum mengenakan asesoris penambah vitalitas.',
+    requirements: {},
+  },
+  {
+    id: 'jimat_giok',
+    name: 'Gelang Batu Giok',
+    hpBonus: 35,
+    defenseBonus: 2,
+    attackBonus: 0,
+    era: 'batu',
+    description: 'Asesoris awal yang menambah +35 HP Maks & +2 Pertahanan saat dipakai.',
+    requirements: { serat: 4, batu: 3, bijih_besi: 1 },
+  },
+  {
+    id: 'kalung_taring',
+    name: 'Kalung Taring Buas',
+    hpBonus: 75,
+    defenseBonus: 5,
+    attackBonus: 4,
+    era: 'pertanian',
+    description: 'Asesoris pemburu gua yang memberi +75 HP Maks, +5 DEF, dan +4 Serangan.',
+    requirements: { taring_buas: 2, kulit: 2, perak: 1 },
+  },
+  {
+    id: 'cincin_perak_gua',
+    name: 'Cincin Perak Kuarsa',
+    hpBonus: 120,
+    defenseBonus: 8,
+    attackBonus: 3,
+    era: 'logam',
+    description: 'Cincin perak Gua Pintu berlapis kuarsa penambah +120 HP Maks & +8 DEF.',
+    requirements: { perak: 2, kuarsa: 2, bijih_tembaga: 2 },
+  },
+  {
+    id: 'sabuk_kristal',
+    name: 'Sabuk Relik Bos Gua',
+    hpBonus: 180,
+    defenseBonus: 12,
+    attackBonus: 8,
+    era: 'industri',
+    description: 'Sabuk tempur dari drop Bos Gua yang memberi +180 HP Maks, +12 DEF, +8 Serangan.',
+    requirements: { taring_bos_gua: 1, inti_kristal_gua: 1, baja: 2 },
+  },
+  {
+    id: 'inti_nusantara',
+    name: 'Lencana Inti Nusantara',
+    hpBonus: 260,
+    defenseBonus: 18,
+    attackBonus: 14,
+    era: 'mutakhir',
+    description: 'Asesoris puncak berinti Sel Foton Purba & Berlian (+260 HP Maks, +18 DEF, +14 ATK).',
+    requirements: { inti_kristal_gua: 2, sel_surya_purba: 1, berlian: 1, chip: 1 },
+  },
+];
+
+export function computeEffectiveMaxHealth(equippedArmor: string, equippedAccessory?: string): number {
+  const armorBonus = ARMORS.find((a) => a.id === equippedArmor)?.hpBonus || 0;
+  const accBonus = ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.hpBonus || 0;
+  return 100 + armorBonus + accBonus;
+}
+
+export function computeTotalDefense(equippedArmor: string, equippedAccessory?: string): number {
+  const armorDef = ARMORS.find((a) => a.id === equippedArmor)?.defense || 1;
+  const accDef = ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.defenseBonus || 0;
+  return armorDef + accDef;
+}
+
+export function computeAccessoryAttackBonus(equippedAccessory?: string): number {
+  return ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.attackBonus || 0;
+}
+
+export function isRangedWeapon(weaponId: string): boolean {
+  return weaponId === 'senapan-uap' || weaponId === 'blaster-plasma' || weaponId === 'senjata-laser';
+}
 
 export interface HomeBlueprint {
   id: string;
@@ -1550,6 +1789,7 @@ export interface PlayerProfile {
   maxStamina: number;
   equippedWeapon: string;
   equippedArmor: string;
+  equippedAccessory?: string;
   equippedTool: string;
   torchLit: boolean;
   farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;
@@ -2167,6 +2407,381 @@ export function rollMiningYield(
     drops,
     gainedMiningXp,
     unlockedPoolNames: eligible.map((e) => e.name),
+  };
+}
+
+// ============================================================
+// 5 GUA DUNGEON NUSANTARA & BOS MONSTER
+// ============================================================
+
+export interface CaveMonsterTemplate {
+  speciesId: WildBeastId;
+  name: string;
+  maxHealth: number;
+  attackDamage: number;
+  moveSpeed: number;
+  aggroRange: number;
+  xp: number;
+  drops: Record<string, number>;
+}
+
+export interface CaveBossDropRule {
+  itemId: string;
+  minQty: number;
+  maxQty: number;
+  chance: number;
+}
+
+export interface CaveBossSpec {
+  id: string;
+  caveId: CaveId;
+  name: string;
+  title: string;
+  level: number;
+  maxHealth: number;
+  attackDamage: number;
+  moveSpeed: number;
+  xp: number;
+  coinsReward: number;
+  accentColor: string;
+  drops: CaveBossDropRule[];
+}
+
+export interface CaveDefinition {
+  id: CaveId;
+  number: number;
+  name: string;
+  levelRange: string;
+  minLevel: number;
+  maxLevel: number;
+  aggressiveMonsters: boolean;
+  hasBoss: boolean;
+  coopBoss: boolean;
+  accentColor: string;
+  ambientGlowHex: number;
+  allowedOres: MiningOreTierSpec['itemId'][];
+  monsters: CaveMonsterTemplate[];
+  description: string;
+}
+
+export const CAVE_DEFINITIONS: CaveDefinition[] = [
+  {
+    id: 'gua_teras',
+    number: 1,
+    name: 'Gua Teras',
+    levelRange: 'Lv. 1–10',
+    minLevel: 1,
+    maxLevel: 10,
+    aggressiveMonsters: false,
+    hasBoss: false,
+    coopBoss: false,
+    accentColor: '#34d399',
+    ambientGlowHex: 0x34d399,
+    allowedOres: ['batu', 'batu_bara', 'bijih_besi'],
+    description:
+      'Gua pemula untuk Level 1–10 berisi hewan biasa yang jinak dan bahan tambang dasar seperti Batu Bara serta Bijih Besi.',
+    monsters: [
+      {
+        speciesId: 'serigala_gunung',
+        name: 'Serigala Muda Teras',
+        maxHealth: 45,
+        attackDamage: 7,
+        moveSpeed: 1.45,
+        aggroRange: 5.5,
+        xp: 35,
+        drops: { daging: 1, kulit: 2 },
+      },
+      {
+        speciesId: 'babi_hutan',
+        name: 'Celeng Kecil Gua',
+        maxHealth: 55,
+        attackDamage: 9,
+        moveSpeed: 1.35,
+        aggroRange: 5.0,
+        xp: 40,
+        drops: { daging: 2, kulit: 2 },
+      },
+    ],
+  },
+  {
+    id: 'gua_pintu',
+    number: 2,
+    name: 'Gua Pintu',
+    levelRange: 'Lv. 11–20',
+    minLevel: 11,
+    maxLevel: 20,
+    aggressiveMonsters: false,
+    hasBoss: false,
+    coopBoss: false,
+    accentColor: '#38bdf8',
+    ambientGlowHex: 0x38bdf8,
+    allowedOres: ['batu_bara', 'bijih_besi', 'bijih_tembaga', 'perak'],
+    description:
+      'Gua tingkat Level 11–20 berisi hewan level bawah–menengah serta urat tambang tambahan berupa Bijih Tembaga dan Perak murni.',
+    monsters: [
+      {
+        speciesId: 'babi_hutan',
+        name: 'Celeng Perak Pintu',
+        maxHealth: 95,
+        attackDamage: 15,
+        moveSpeed: 1.65,
+        aggroRange: 7.5,
+        xp: 64,
+        drops: { kulit: 2, daging: 2, taring_buas: 1 },
+      },
+      {
+        speciesId: 'macan_kabut',
+        name: 'Macan Lorong Pintu',
+        maxHealth: 115,
+        attackDamage: 19,
+        moveSpeed: 1.95,
+        aggroRange: 8.5,
+        xp: 78,
+        drops: { kulit: 3, taring_buas: 1, bijih_tembaga: 1 },
+      },
+    ],
+  },
+  {
+    id: 'gua_pawon',
+    number: 3,
+    name: 'Gua Pawon',
+    levelRange: 'Lv. 21–50',
+    minLevel: 21,
+    maxLevel: 50,
+    aggressiveMonsters: true,
+    hasBoss: false,
+    coopBoss: false,
+    accentColor: '#f59e0b',
+    ambientGlowHex: 0xf59e0b,
+    allowedOres: ['batu_bara', 'bijih_besi', 'bijih_tembaga', 'perak', 'kuarsa', 'bijih_emas', 'berlian'],
+    description:
+      'Gua Level 21–50 berisi hewan buas yang sangat gampang menyerang serta seluruh barang tambang termasuk Emas & Berlian.',
+    monsters: [
+      {
+        speciesId: 'macan_kabut',
+        name: 'Macan Buas Pawon',
+        maxHealth: 155,
+        attackDamage: 26,
+        moveSpeed: 2.35,
+        aggroRange: 14.5,
+        xp: 110,
+        drops: { kulit: 3, daging: 2, taring_buas: 2 },
+      },
+      {
+        speciesId: 'beruang_cadas',
+        name: 'Beruang Bara Pawon',
+        maxHealth: 205,
+        attackDamage: 32,
+        moveSpeed: 1.85,
+        aggroRange: 14.0,
+        xp: 145,
+        drops: { kulit: 4, cakar_gunung: 1, bijih_emas: 1 },
+      },
+    ],
+  },
+  {
+    id: 'gua_pindul',
+    number: 4,
+    name: 'Gua Pindul',
+    levelRange: 'Hewan Buas + Bos',
+    minLevel: 25,
+    maxLevel: 60,
+    aggressiveMonsters: true,
+    hasBoss: true,
+    coopBoss: false,
+    accentColor: '#f43f5e',
+    ambientGlowHex: 0xf43f5e,
+    allowedOres: ['bijih_besi', 'bijih_tembaga', 'perak', 'kuarsa', 'bijih_emas', 'berlian'],
+    description:
+      'Dihuni predator buas serta Bos Monster Penjaga Kristal Pindul dengan beragam drop item menarik untuk survival dan teknologi.',
+    monsters: [
+      {
+        speciesId: 'serigala_gunung',
+        name: 'Serigala Pengawal Pindul',
+        maxHealth: 170,
+        attackDamage: 25,
+        moveSpeed: 2.2,
+        aggroRange: 12.5,
+        xp: 115,
+        drops: { kulit: 3, taring_buas: 2 },
+      },
+      {
+        speciesId: 'beruang_cadas',
+        name: 'Beruang Kristal Pindul',
+        maxHealth: 225,
+        attackDamage: 34,
+        moveSpeed: 1.75,
+        aggroRange: 12.5,
+        xp: 160,
+        drops: { cakar_gunung: 1, kuarsa: 2 },
+      },
+    ],
+  },
+  {
+    id: 'gua_atap',
+    number: 5,
+    name: 'Gua Atap',
+    levelRange: 'Co-op Bos Lv. 1–10',
+    minLevel: 10,
+    maxLevel: 99,
+    aggressiveMonsters: true,
+    hasBoss: true,
+    coopBoss: true,
+    accentColor: '#a855f7',
+    ambientGlowHex: 0xa855f7,
+    allowedOres: ['perak', 'kuarsa', 'bijih_emas', 'berlian'],
+    description:
+      'Arena Bos Monster Lv.1 hingga Lv.10! Pemain dapat bekerja sama dalam grup dan membagi drop bos secara otomatis atau persetujuan kelompok.',
+    monsters: [
+      {
+        speciesId: 'macan_kabut',
+        name: 'Penjaga Bayangan Atap',
+        maxHealth: 190,
+        attackDamage: 28,
+        moveSpeed: 2.25,
+        aggroRange: 11.5,
+        xp: 130,
+        drops: { kulit: 3, taring_buas: 2, perak: 1 },
+      },
+    ],
+  },
+];
+
+export function getCaveDefinition(caveId: CaveId): CaveDefinition {
+  return CAVE_DEFINITIONS.find((c) => c.id === caveId) || CAVE_DEFINITIONS[0];
+}
+
+export function getCaveBossSpec(caveId: CaveId, requestedBossLevel = 1): CaveBossSpec | null {
+  if (caveId === 'gua_pindul') {
+    return {
+      id: 'bos_pindul',
+      caveId: 'gua_pindul',
+      name: 'Raja Kristal Gua Pindul',
+      title: 'Bos Penjaga Gua Pindul',
+      level: 1,
+      maxHealth: 520,
+      attackDamage: 30,
+      moveSpeed: 1.8,
+      xp: 360,
+      coinsReward: 160,
+      accentColor: '#f43f5e',
+      drops: [
+        { itemId: 'inti_kristal_gua', minQty: 1, maxQty: 2, chance: 1.0 },
+        { itemId: 'taring_bos_gua', minQty: 1, maxQty: 2, chance: 1.0 },
+        { itemId: 'relik_mesin_kuno', minQty: 1, maxQty: 1, chance: 0.75 },
+        { itemId: 'bijih_emas', minQty: 2, maxQty: 3, chance: 1.0 },
+        { itemId: 'berlian', minQty: 1, maxQty: 1, chance: 0.55 },
+      ],
+    };
+  }
+  if (caveId === 'gua_atap') {
+    const lvl = Math.max(1, Math.min(10, Math.floor(requestedBossLevel)));
+    const drops: CaveBossDropRule[] = [
+      { itemId: 'inti_kristal_gua', minQty: 1, maxQty: lvl >= 6 ? 3 : 2, chance: 1.0 },
+      { itemId: 'taring_bos_gua', minQty: 1, maxQty: lvl >= 5 ? 3 : 2, chance: 1.0 },
+      { itemId: 'relik_mesin_kuno', minQty: 1, maxQty: lvl >= 7 ? 2 : 1, chance: 0.85 },
+      { itemId: 'bijih_emas', minQty: 1 + Math.floor(lvl / 3), maxQty: 2 + Math.floor(lvl / 2), chance: 1.0 },
+      { itemId: 'berlian', minQty: 1, maxQty: lvl >= 7 ? 2 : 1, chance: 0.45 + lvl * 0.05 },
+    ];
+    if (lvl >= 3) {
+      drops.push({ itemId: 'sel_surya_purba', minQty: 1, maxQty: lvl >= 8 ? 2 : 1, chance: 0.55 + lvl * 0.04 });
+    }
+    if (lvl >= 5) {
+      drops.push({ itemId: 'chip', minQty: 1, maxQty: 1, chance: 0.4 + lvl * 0.04 });
+    }
+    return {
+      id: `bos_atap_lv${lvl}`,
+      caveId: 'gua_atap',
+      name: `Titan Obsidian Atap Lv.${lvl}`,
+      title: `Bos Monster Gua Atap · Tingkat ${lvl}/10`,
+      level: lvl,
+      maxHealth: Math.round(450 + lvl * 280 + lvl * lvl * 12),
+      attackDamage: Math.round(22 + lvl * 5.2),
+      moveSpeed: 1.75 + Math.min(0.65, lvl * 0.06),
+      xp: 280 + lvl * 140,
+      coinsReward: 110 + lvl * 55,
+      accentColor: '#a855f7',
+      drops,
+    };
+  }
+  return null;
+}
+
+export function rollCaveMiningYield(
+  caveId: CaveId,
+  miningLevel: number,
+  equippedTool: string,
+  preferredOreId?: MiningOreTierSpec['itemId'],
+): {
+  drops: Array<{ itemId: MiningOreTierSpec['itemId']; name: string; amount: number; isRare: boolean }>;
+  gainedMiningXp: number;
+  unlockedPoolNames: string[];
+} {
+  const cave = getCaveDefinition(caveId);
+  const level = Math.max(1, Math.floor(miningLevel));
+  const caveTiers = MINING_ORE_TIERS.filter((tier) => cave.allowedOres.includes(tier.itemId));
+  // Each cave unlocks its characteristic minerals immediately inside its portal;
+  // higher player mining skill raises rare mineral drop weight & bonus quantities!
+  const eligible = caveTiers.filter((tier) => {
+    if (caveId === 'gua_teras') return true;
+    if (caveId === 'gua_pintu') return true;
+    if (caveId === 'gua_pawon') {
+      // All ores including Gold always mineable in Gua Pawon; diamond opens naturally or via skill
+      return tier.itemId !== 'berlian' || level >= 3;
+    }
+    return true;
+  });
+
+  const pool = eligible.length > 0 ? eligible : caveTiers;
+  const toolBonus = getToolHarvestBonus(equippedTool);
+  const rollCount = (cave.number >= 3 || level >= 4 ? 2 : 1) + (Math.random() < 0.35 ? 1 : 0);
+
+  const weighted = pool.map((tier) => {
+    const skillBoost = 1 + Math.max(0, level - 1) * (tier.requiredMiningLevel >= 3 ? 0.38 : 0.08);
+    const preferredBoost = preferredOreId && tier.itemId === preferredOreId ? 2.6 : 1;
+    return {
+      tier,
+      effectiveWeight: tier.weight * skillBoost * preferredBoost,
+    };
+  });
+
+  const totalWeight = weighted.reduce((sum, entry) => sum + entry.effectiveWeight, 0);
+  const counts = new Map<MiningOreTierSpec['itemId'], { spec: MiningOreTierSpec; amount: number }>();
+
+  for (let r = 0; r < rollCount; r += 1) {
+    let cursor = Math.random() * totalWeight;
+    let chosen = weighted[0].tier;
+    for (const entry of weighted) {
+      cursor -= entry.effectiveWeight;
+      if (cursor <= 0) {
+        chosen = entry.tier;
+        break;
+      }
+    }
+    const baseQty = chosen.requiredMiningLevel >= 4 ? 1 : toolBonus >= 3 ? 2 : 1;
+    const prev = counts.get(chosen.itemId);
+    counts.set(chosen.itemId, {
+      spec: chosen,
+      amount: (prev?.amount || 0) + baseQty,
+    });
+  }
+
+  let gainedMiningXp = 12 + cave.number * 4;
+  const drops: Array<{ itemId: MiningOreTierSpec['itemId']; name: string; amount: number; isRare: boolean }> = [];
+  for (const { spec, amount } of counts.values()) {
+    gainedMiningXp += spec.xpPerUnit * amount;
+    drops.push({
+      itemId: spec.itemId,
+      name: spec.name,
+      amount,
+      isRare: spec.requiredMiningLevel >= 3,
+    });
+  }
+
+  return {
+    drops,
+    gainedMiningXp,
+    unlockedPoolNames: pool.map((e) => e.name),
   };
 }
 
