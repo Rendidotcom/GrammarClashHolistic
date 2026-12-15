@@ -1594,6 +1594,36 @@ export const ACCESSORIES: Accessory[] = [
     requirements: { perak: 2, kuarsa: 2, bijih_tembaga: 2 },
   },
   {
+    id: 'gelang_vitalitas',
+    name: 'Gelang Vitalitas Zamrud',
+    hpBonus: 95,
+    defenseBonus: 3,
+    attackBonus: 0,
+    era: 'pertanian',
+    description: 'Gelang batu hijau penambah daya tahan hidup (+95 HP Maks, +3 DEF).',
+    requirements: { serat: 5, kuarsa: 1, bijih_besi: 2 },
+  },
+  {
+    id: 'perisai_bros_baja',
+    name: 'Bros Perisai Baja',
+    hpBonus: 45,
+    defenseBonus: 11,
+    attackBonus: 0,
+    era: 'logam',
+    description: 'Bros pelindung berlapis baja tempa (+45 HP Maks, +11 DEF).',
+    requirements: { besi_tempa: 2, baja: 1, batu_bara: 2 },
+  },
+  {
+    id: 'cincin_bara_serang',
+    name: 'Cincin Bara Penyerang',
+    hpBonus: 35,
+    defenseBonus: 2,
+    attackBonus: 10,
+    era: 'logam',
+    description: 'Cincin tembaga-emas pemacu pukulan (+35 HP Maks, +2 DEF, +10 ATK).',
+    requirements: { bijih_tembaga: 3, bijih_emas: 1, batu_bara: 2 },
+  },
+  {
     id: 'sabuk_kristal',
     name: 'Sabuk Relik Bos Gua',
     hpBonus: 180,
@@ -1615,20 +1645,159 @@ export const ACCESSORIES: Accessory[] = [
   },
 ];
 
-export function computeEffectiveMaxHealth(equippedArmor: string, equippedAccessory?: string): number {
+export type AccessoryStatFocus = 'hp' | 'def' | 'atk' | 'hybrid';
+export type AccessoryRollRarity = 'Biasa' | 'Bagus' | 'Langka' | 'Epik';
+
+export interface AccessoryBonusRoll {
+  hpBonus: number;
+  defenseBonus: number;
+  attackBonus: number;
+  focus: AccessoryStatFocus;
+  rarity: AccessoryRollRarity;
+  rolledAt?: string;
+}
+
+export interface RandomAccessoryForge {
+  id: string;
+  name: string;
+  tierLabel: string;
+  description: string;
+  requirements: Record<string, number>;
+  poolIds: string[];
+  hpRange: [number, number];
+  defRange: [number, number];
+  atkRange: [number, number];
+}
+
+export const RANDOM_ACCESSORY_FORGES: RandomAccessoryForge[] = [
+  {
+    id: 'tempa_acak_rimba',
+    name: 'Tempa Asesoris Acak Rimba',
+    tierLabel: 'Tingkat Pemula',
+    description: 'Meracik bahan alam menjadi item asesoris acak dengan bonus HP, DEF, atau ATK teracak.',
+    requirements: { kayu: 3, serat: 4, batu: 3 },
+    poolIds: ['jimat_giok', 'gelang_vitalitas', 'kalung_taring', 'perisai_bros_baja', 'cincin_bara_serang'],
+    hpRange: [20, 65],
+    defRange: [2, 8],
+    atkRange: [2, 8],
+  },
+  {
+    id: 'tempa_acak_tambang',
+    name: 'Tempa Asesoris Acak Tambang',
+    tierLabel: 'Tingkat Menengah',
+    description: 'Melebur bijih gua menjadi item asesoris acak dengan bonus HP, DEF, atau ATK lebih tinggi.',
+    requirements: { bijih_besi: 3, bijih_tembaga: 2, perak: 1 },
+    poolIds: ['gelang_vitalitas', 'kalung_taring', 'cincin_perak_gua', 'perisai_bros_baja', 'cincin_bara_serang'],
+    hpRange: [40, 110],
+    defRange: [4, 14],
+    atkRange: [4, 13],
+  },
+  {
+    id: 'tempa_acak_bos',
+    name: 'Tempa Relik Acak Bos Gua',
+    tierLabel: 'Tingkat Epik',
+    description: 'Menempa taring bos & emas gua menjadi item asesoris langka/epik dengan lonjakan HP, DEF, atau ATK acak!',
+    requirements: { taring_bos_gua: 1, bijih_emas: 2, kuarsa: 2 },
+    poolIds: ['cincin_perak_gua', 'gelang_vitalitas', 'perisai_bros_baja', 'cincin_bara_serang', 'sabuk_kristal', 'inti_nusantara'],
+    hpRange: [75, 175],
+    defRange: [8, 20],
+    atkRange: [7, 19],
+  },
+];
+
+export interface RolledAccessoryResult {
+  accessory: Accessory;
+  roll: AccessoryBonusRoll;
+  totalScore: number;
+}
+
+export function scoreAccessoryRoll(roll?: Partial<AccessoryBonusRoll> | null): number {
+  if (!roll) return 0;
+  return (roll.hpBonus || 0) + (roll.defenseBonus || 0) * 8 + (roll.attackBonus || 0) * 8;
+}
+
+export function rollRandomCraftedAccessory(forgeId: string): RolledAccessoryResult {
+  const forge = RANDOM_ACCESSORY_FORGES.find((f) => f.id === forgeId) || RANDOM_ACCESSORY_FORGES[0];
+  const validPool = ACCESSORIES.filter((a) => a.id !== 'tanpa-asesoris' && forge.poolIds.includes(a.id));
+  const picked = validPool[Math.floor(Math.random() * validPool.length)] || ACCESSORIES[1];
+
+  const focuses: AccessoryStatFocus[] = ['hp', 'def', 'atk', 'hybrid'];
+  const focus = focuses[Math.floor(Math.random() * focuses.length)];
+  const luck = Math.random();
+  const rarity: AccessoryRollRarity =
+    luck > 0.88 ? 'Epik' : luck > 0.62 ? 'Langka' : luck > 0.3 ? 'Bagus' : 'Biasa';
+  const mult = rarity === 'Epik' ? 1.25 : rarity === 'Langka' ? 1.05 : rarity === 'Bagus' ? 0.85 : 0.65;
+
+  const randInt = (min: number, max: number) =>
+    Math.max(1, Math.round((min + Math.random() * Math.max(1, max - min)) * mult));
+
+  let hpBonus = 0;
+  let defenseBonus = 0;
+  let attackBonus = 0;
+
+  if (focus === 'hp') {
+    hpBonus = randInt(forge.hpRange[0], forge.hpRange[1]);
+    if (Math.random() > 0.5) defenseBonus = Math.max(1, Math.round(randInt(forge.defRange[0], forge.defRange[1]) * 0.45));
+  } else if (focus === 'def') {
+    defenseBonus = randInt(forge.defRange[0], forge.defRange[1]);
+    if (Math.random() > 0.45) hpBonus = Math.round(randInt(forge.hpRange[0], forge.hpRange[1]) * 0.5);
+  } else if (focus === 'atk') {
+    attackBonus = randInt(forge.atkRange[0], forge.atkRange[1]);
+    if (Math.random() > 0.45) hpBonus = Math.round(randInt(forge.hpRange[0], forge.hpRange[1]) * 0.45);
+  } else {
+    hpBonus = Math.round(randInt(forge.hpRange[0], forge.hpRange[1]) * 0.68);
+    defenseBonus = Math.max(1, Math.round(randInt(forge.defRange[0], forge.defRange[1]) * 0.65));
+    attackBonus = Math.max(1, Math.round(randInt(forge.atkRange[0], forge.atkRange[1]) * 0.65));
+  }
+
+  const roll: AccessoryBonusRoll = {
+    hpBonus,
+    defenseBonus,
+    attackBonus,
+    focus,
+    rarity,
+    rolledAt: new Date().toISOString(),
+  };
+
+  return {
+    accessory: picked,
+    roll,
+    totalScore: scoreAccessoryRoll(roll),
+  };
+}
+
+export function computeEffectiveMaxHealth(
+  equippedArmor: string,
+  equippedAccessory?: string,
+  accessoryRolls?: Record<string, AccessoryBonusRoll>,
+): number {
+  const accId = equippedAccessory || 'tanpa-asesoris';
   const armorBonus = ARMORS.find((a) => a.id === equippedArmor)?.hpBonus || 0;
-  const accBonus = ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.hpBonus || 0;
-  return 100 + armorBonus + accBonus;
+  const accBonus = ACCESSORIES.find((a) => a.id === accId)?.hpBonus || 0;
+  const rollBonus = accId !== 'tanpa-asesoris' ? accessoryRolls?.[accId]?.hpBonus || 0 : 0;
+  return 100 + armorBonus + accBonus + rollBonus;
 }
 
-export function computeTotalDefense(equippedArmor: string, equippedAccessory?: string): number {
+export function computeTotalDefense(
+  equippedArmor: string,
+  equippedAccessory?: string,
+  accessoryRolls?: Record<string, AccessoryBonusRoll>,
+): number {
+  const accId = equippedAccessory || 'tanpa-asesoris';
   const armorDef = ARMORS.find((a) => a.id === equippedArmor)?.defense || 1;
-  const accDef = ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.defenseBonus || 0;
-  return armorDef + accDef;
+  const accDef = ACCESSORIES.find((a) => a.id === accId)?.defenseBonus || 0;
+  const rollDef = accId !== 'tanpa-asesoris' ? accessoryRolls?.[accId]?.defenseBonus || 0 : 0;
+  return armorDef + accDef + rollDef;
 }
 
-export function computeAccessoryAttackBonus(equippedAccessory?: string): number {
-  return ACCESSORIES.find((a) => a.id === (equippedAccessory || 'tanpa-asesoris'))?.attackBonus || 0;
+export function computeAccessoryAttackBonus(
+  equippedAccessory?: string,
+  accessoryRolls?: Record<string, AccessoryBonusRoll>,
+): number {
+  const accId = equippedAccessory || 'tanpa-asesoris';
+  const baseAtk = ACCESSORIES.find((a) => a.id === accId)?.attackBonus || 0;
+  const rollAtk = accId !== 'tanpa-asesoris' ? accessoryRolls?.[accId]?.attackBonus || 0 : 0;
+  return baseAtk + rollAtk;
 }
 
 export function isRangedWeapon(weaponId: string): boolean {
@@ -1790,6 +1959,7 @@ export interface PlayerProfile {
   equippedWeapon: string;
   equippedArmor: string;
   equippedAccessory?: string;
+  accessoryRolls?: Record<string, AccessoryBonusRoll>;
   equippedTool: string;
   torchLit: boolean;
   farmPlots: Array<{ id: string; stage: 'empty' | 'planted' | 'watered' | 'ready'; readyAt?: string }>;

@@ -1127,7 +1127,13 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
           ? 0xf43f5e
           : appearance.equippedAccessory === 'cincin_perak_gua'
             ? 0x38bdf8
-            : 0xfacc15;
+            : appearance.equippedAccessory === 'gelang_vitalitas'
+              ? 0x10b981
+              : appearance.equippedAccessory === 'perisai_bros_baja'
+                ? 0x94a3b8
+                : appearance.equippedAccessory === 'cincin_bara_serang'
+                  ? 0xf97316
+                  : 0xfacc15;
     const charm = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.11, 0),
       new THREE.MeshStandardMaterial({

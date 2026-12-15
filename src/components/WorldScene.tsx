@@ -61,6 +61,7 @@ import {
   pondWaterSurfaceY,
   riverCenterZ,
   selectNextAutoTarget,
+  selectNextCaveAutoTarget,
   WORLD_BASE_SIZE,
   wrapCoord,
   wrapDelta,
@@ -2228,8 +2229,36 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
       if (inCave) {
         // ============================================================
-        // CAVE DUNGEON MOVEMENT, MINING & MONSTER / BOSS COMBAT
+        // CAVE DUNGEON MOVEMENT, AUTO-MODE, MINING & MONSTER / BOSS COMBAT
         // ============================================================
+        if (curAutoMode !== prevAutoMode) {
+          lastAutoSearchAt = -10;
+          if (curAutoMode === 'manual') {
+            pendingCaveOre = null;
+            pendingAnimal = null;
+            pendingCaveBossTarget = false;
+            pendingExitCave = false;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'mine') {
+            pendingAnimal = null;
+            pendingCaveBossTarget = false;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'hunt') {
+            pendingCaveOre = null;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'gather') {
+            pendingCaveOre = null;
+            pendingAnimal = null;
+            pendingCaveBossTarget = false;
+            isClickMoving = false;
+            moveRing.visible = false;
+          }
+          prevAutoMode = curAutoMode;
+        }
+
         if (pendingCaveOre && pendingCaveOre.collected) {
           pendingCaveOre = null;
           isClickMoving = false;
@@ -2244,6 +2273,79 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingCaveBossTarget = false;
           isClickMoving = false;
           moveRing.visible = false;
+        }
+
+        if (!hasManualAxis && curAutoMode !== 'manual' && curAutoMode !== 'gather' && !pendingExitCave) {
+          // Saat mode Auto Semua dan sedang menambang, langsung bela diri bila monster gua aggro mendekat
+          if (curAutoMode === 'all' && pendingCaveOre) {
+            let closeCaveMob: WildAnimal | null = null;
+            let closeCaveDist = 4.8;
+            for (const mob of dungeonBeasts) {
+              if (mob.health <= 0 || !mob.isAggro) continue;
+              const d = Math.hypot(mob.wx - caveLocalX, mob.wz - caveLocalZ);
+              if (d < closeCaveDist) {
+                closeCaveDist = d;
+                closeCaveMob = mob;
+              }
+            }
+            if (closeCaveMob) {
+              pendingCaveOre = null;
+              pendingCaveBossTarget = false;
+              pendingAnimal = closeCaveMob;
+              moveTargetWX = closeCaveMob.wx;
+              moveTargetWZ = closeCaveMob.wz;
+              isClickMoving = true;
+              moveRing.visible = true;
+            }
+          }
+
+          if (
+            !pendingCaveOre &&
+            !pendingAnimal &&
+            !pendingCaveBossTarget &&
+            (!isClickMoving || elapsed - lastAutoSearchAt >= 0.25)
+          ) {
+            lastAutoSearchAt = elapsed;
+            const nextCave = selectNextCaveAutoTarget(
+              curAutoMode,
+              caveLocalX,
+              caveLocalZ,
+              dungeonOreNodes,
+              dungeonBeasts,
+              dungeonBoss,
+            );
+            if (nextCave?.kind === 'ore') {
+              const matchedOre = dungeonOreNodes.find((o) => o.id === nextCave.id && !o.collected);
+              if (matchedOre) {
+                pendingCaveOre = matchedOre;
+                pendingAnimal = null;
+                pendingCaveBossTarget = false;
+                moveTargetWX = matchedOre.wx;
+                moveTargetWZ = matchedOre.wz;
+                isClickMoving = true;
+                moveRing.visible = true;
+              }
+            } else if (nextCave?.kind === 'beast') {
+              const matchedBeast = dungeonBeasts.find((m) => m.id === nextCave.id && m.health > 0);
+              if (matchedBeast) {
+                pendingAnimal = matchedBeast;
+                pendingCaveOre = null;
+                pendingCaveBossTarget = false;
+                moveTargetWX = matchedBeast.wx;
+                moveTargetWZ = matchedBeast.wz;
+                isClickMoving = true;
+                moveRing.visible = true;
+              }
+            } else if (nextCave?.kind === 'boss' && dungeonBoss && dungeonBoss.health > 0) {
+              pendingCaveBossTarget = true;
+              pendingCaveOre = null;
+              pendingAnimal = null;
+              moveTargetWX = dungeonBoss.wx;
+              moveTargetWZ = dungeonBoss.wz;
+              isClickMoving = true;
+              moveRing.visible = true;
+            }
+          }
         }
 
         if (hasManualAxis) {
@@ -2306,8 +2408,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
               onMineActionRef.current?.(true, pendingCaveOre.type);
               pendingCaveOre = null;
             } else if (pendingCaveBossTarget && dungeonBoss && dungeonBoss.health > 0) {
+              const isAutoCaveCombat = curAutoMode === 'hunt' || curAutoMode === 'all';
               playerGroup.rotation.y = Math.atan2(dx, dz);
-              if (elapsed - lastMeleeSwingAt >= 0.62) {
+              if (elapsed - lastMeleeSwingAt >= (isAutoCaveCombat ? 0.56 : 0.62)) {
                 lastMeleeSwingAt = elapsed;
                 swingTimer = 0.35;
                 const baseDmg = weaponDamageRef.current;
@@ -2330,8 +2433,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
                 keepFighting = true;
               }
             } else if (pendingAnimal && pendingAnimal.health > 0) {
+              const isAutoCaveCombat = curAutoMode === 'hunt' || curAutoMode === 'all';
               playerGroup.rotation.y = Math.atan2(dx, dz);
-              if (elapsed - lastMeleeSwingAt >= 0.58) {
+              if (elapsed - lastMeleeSwingAt >= (isAutoCaveCombat ? 0.52 : 0.58)) {
                 lastMeleeSwingAt = elapsed;
                 swingTimer = 0.35;
                 const baseDmg = weaponDamageRef.current;
@@ -2367,8 +2471,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
         }
 
-        // Auto-Exit if walking directly into Return Portal ring after initial grace period
-        if (Math.hypot(caveLocalX, caveLocalZ - 14.0) < 1.65 && elapsed - caveEnteredAt > 1.8) {
+        // Auto-Exit hanya saat Mode Manual agar Mode Auto tidak tidak sengaja keluar saat bertarung
+        if (curAutoMode === 'manual' && Math.hypot(caveLocalX, caveLocalZ - 14.0) < 1.65 && elapsed - caveEnteredAt > 1.8) {
           onExitCaveRef.current?.();
         }
 
@@ -2837,14 +2941,23 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           isClickMoving = false;
           moveRing.visible = false;
         } else {
-          if (curAutoMode === 'gather' && pendingAnimal) {
+          if (curAutoMode === 'gather') {
+            pendingAnimal = null;
+            pendingEnterCaveId = null;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'hunt') {
+            pendingNode = null;
+            pendingEnterCaveId = null;
+            isClickMoving = false;
+            moveRing.visible = false;
+          } else if (curAutoMode === 'mine') {
+            pendingNode = null;
             pendingAnimal = null;
             isClickMoving = false;
             moveRing.visible = false;
-          } else if (curAutoMode === 'hunt' && pendingNode) {
-            pendingNode = null;
-            isClickMoving = false;
-            moveRing.visible = false;
+          } else if (curAutoMode === 'all') {
+            pendingEnterCaveId = null;
           }
         }
         prevAutoMode = curAutoMode;
@@ -2862,49 +2975,62 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       }
 
       if (!hasManualAxis && curAutoMode !== 'manual' && !pendingPlotId && !pendingPond && !pendingEnterCaveId) {
-        if (curAutoMode === 'both' && pendingNode) {
-          let closeAggro: WildAnimal | null = null;
-          let closeAggroDist = 4.5;
-          for (const animal of animals) {
-            if (animal.health <= 0 || !animal.isAggro) continue;
-            const d = wrappedDistance(animal.wx, animal.wz, playerWX, playerWZ, wSize);
-            if (d < closeAggroDist) {
-              closeAggroDist = d;
-              closeAggro = animal;
-            }
-          }
-          if (closeAggro) {
+        if (curAutoMode === 'mine') {
+          const nearestPortal = findNearestCavePortal(playerWX, playerWZ, wSize);
+          if (nearestPortal) {
+            pendingEnterCaveId = nearestPortal.portal.id;
             pendingNode = null;
-            pendingAnimal = closeAggro;
-            moveTargetWX = closeAggro.wx;
-            moveTargetWZ = closeAggro.wz;
+            pendingAnimal = null;
+            moveTargetWX = nearestPortal.portal.wx;
+            moveTargetWZ = nearestPortal.portal.wz;
             isClickMoving = true;
             moveRing.visible = true;
           }
-        }
-
-        if (!pendingNode && !pendingAnimal && (!isClickMoving || elapsed - lastAutoSearchAt >= 0.25)) {
-          lastAutoSearchAt = elapsed;
-          const nextAuto = selectNextAutoTarget(curAutoMode, playerWX, playerWZ, wSize, resourceNodes, animals);
-          if (nextAuto?.kind === 'node') {
-            const matchedNode = resourceNodes.find((n) => n.id === nextAuto.id && !n.collected);
-            if (matchedNode) {
-              pendingNode = matchedNode;
-              pendingAnimal = null;
-              moveTargetWX = matchedNode.wx;
-              moveTargetWZ = matchedNode.wz;
+        } else {
+          if (curAutoMode === 'all' && pendingNode) {
+            let closeAggro: WildAnimal | null = null;
+            let closeAggroDist = 4.5;
+            for (const animal of animals) {
+              if (animal.health <= 0 || !animal.isAggro) continue;
+              const d = wrappedDistance(animal.wx, animal.wz, playerWX, playerWZ, wSize);
+              if (d < closeAggroDist) {
+                closeAggroDist = d;
+                closeAggro = animal;
+              }
+            }
+            if (closeAggro) {
+              pendingNode = null;
+              pendingAnimal = closeAggro;
+              moveTargetWX = closeAggro.wx;
+              moveTargetWZ = closeAggro.wz;
               isClickMoving = true;
               moveRing.visible = true;
             }
-          } else if (nextAuto?.kind === 'animal') {
-            const matchedAnimal = animals.find((a) => a.id === nextAuto.id && a.health > 0);
-            if (matchedAnimal) {
-              pendingAnimal = matchedAnimal;
-              pendingNode = null;
-              moveTargetWX = matchedAnimal.wx;
-              moveTargetWZ = matchedAnimal.wz;
-              isClickMoving = true;
-              moveRing.visible = true;
+          }
+
+          if (!pendingNode && !pendingAnimal && (!isClickMoving || elapsed - lastAutoSearchAt >= 0.25)) {
+            lastAutoSearchAt = elapsed;
+            const nextAuto = selectNextAutoTarget(curAutoMode, playerWX, playerWZ, wSize, resourceNodes, animals);
+            if (nextAuto?.kind === 'node') {
+              const matchedNode = resourceNodes.find((n) => n.id === nextAuto.id && !n.collected);
+              if (matchedNode) {
+                pendingNode = matchedNode;
+                pendingAnimal = null;
+                moveTargetWX = matchedNode.wx;
+                moveTargetWZ = matchedNode.wz;
+                isClickMoving = true;
+                moveRing.visible = true;
+              }
+            } else if (nextAuto?.kind === 'animal') {
+              const matchedAnimal = animals.find((a) => a.id === nextAuto.id && a.health > 0);
+              if (matchedAnimal) {
+                pendingAnimal = matchedAnimal;
+                pendingNode = null;
+                moveTargetWX = matchedAnimal.wx;
+                moveTargetWZ = matchedAnimal.wz;
+                isClickMoving = true;
+                moveRing.visible = true;
+              }
             }
           }
         }
@@ -3003,7 +3129,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             }
           }
           if (pendingAnimal && pendingAnimal.health > 0) {
-            const isAutoHunting = curAutoMode === 'hunt' || curAutoMode === 'both';
+            const isAutoHunting = curAutoMode === 'hunt' || curAutoMode === 'all';
             const swingCooldown = isAutoHunting ? 0.55 : 0.35;
             playerGroup.rotation.y = Math.atan2(dx, dz);
 

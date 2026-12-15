@@ -91,17 +91,22 @@ import {
   computeAccessoryAttackBonus,
   computeEffectiveMaxHealth,
   computeTotalDefense,
+  RANDOM_ACCESSORY_FORGES,
   rollCaveMiningYield,
+  rollRandomCraftedAccessory,
+  scoreAccessoryRoll,
   STORY_CHAPTERS,
   TECHNOLOGIES,
   TOOL_ORDER,
   VEHICLE_BLUEPRINTS,
   WEAPONS,
   WILD_BEAST_SPECIES,
+  type AccessoryBonusRoll,
   type CoinExchangeOffer,
   type CraftingRecipe,
   type ElementalSkillId,
   type PlayerProfile,
+  type RolledAccessoryResult,
   type StoryChapter,
   type StoryChoice,
   type StrangeFishId,
@@ -137,6 +142,19 @@ const STORAGE_KEY = 'techonline_earth_profiles_v2';
 const ACTIVE_KEY = 'techonline_earth_active_v2';
 const ACTIVE_TOKEN_KEY = 'techonline_earth_token_v2';
 const DOCK_OFFSET_KEY = 'techonline_dock_offset_v1';
+const HUD_OFFSETS_KEY = 'techonline_hud_offsets_v1';
+
+type HudPanelId = 'topLeft' | 'topRight' | 'bottomLeft' | 'dock' | 'tradeAlert' | 'inspect';
+type HudOffsets = Record<HudPanelId, { x: number; y: number }>;
+
+const DEFAULT_HUD_OFFSETS: HudOffsets = {
+  topLeft: { x: 0, y: 0 },
+  topRight: { x: 0, y: 0 },
+  bottomLeft: { x: 0, y: 0 },
+  dock: { x: 0, y: 0 },
+  tradeAlert: { x: 0, y: 0 },
+  inspect: { x: 0, y: 0 },
+};
 
 type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'alam' | 'bursa' | 'rumah';
 type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian' | 'asesoris';
@@ -189,6 +207,7 @@ function createProfile(id: string, name: string): PlayerProfile {
     equippedWeapon: 'tangan-kosong',
     equippedArmor: 'kain-lusuh',
     equippedAccessory: 'tanpa-asesoris',
+    accessoryRolls: {},
     equippedTool: 'tangan',
     torchLit: false,
     farmPlots: createFarmPlots(),
@@ -280,8 +299,13 @@ function loadProfiles(): Record<string, PlayerProfile> {
         completedStories: saved.completedStories || [],
         ownedVehicles: saved.ownedVehicles || [],
         equippedAccessory: saved.equippedAccessory || 'tanpa-asesoris',
+        accessoryRolls: saved.accessoryRolls || {},
       };
-      candidate.maxHealth = computeEffectiveMaxHealth(candidate.equippedArmor, candidate.equippedAccessory);
+      candidate.maxHealth = computeEffectiveMaxHealth(
+        candidate.equippedArmor,
+        candidate.equippedAccessory,
+        candidate.accessoryRolls,
+      );
       candidate.health = Math.min(candidate.maxHealth, Math.max(1, candidate.health || candidate.maxHealth));
       const existing = normalized[cleanId];
       if (
@@ -297,17 +321,39 @@ function loadProfiles(): Record<string, PlayerProfile> {
   }
 }
 
-function loadSavedDockOffset(): { x: number; y: number } {
+function loadSavedHudOffsets(): HudOffsets {
+  const next: HudOffsets = {
+    ...DEFAULT_HUD_OFFSETS,
+  };
   try {
-    const raw = safeGetStorage(DOCK_OFFSET_KEY);
-    if (!raw) return { x: 0, y: 0 };
-    const parsed = JSON.parse(raw) as { x?: number; y?: number };
-    const x = typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? Math.max(-240, Math.min(240, parsed.x)) : 0;
-    const y = typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? Math.max(-420, Math.min(24, parsed.y)) : 0;
-    return { x, y };
+    const raw = safeGetStorage(HUD_OFFSETS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<HudPanelId, { x?: number; y?: number }>>;
+      (Object.keys(next) as HudPanelId[]).forEach((panelId) => {
+        const entry = parsed[panelId];
+        if (entry && typeof entry.x === 'number' && Number.isFinite(entry.x) && typeof entry.y === 'number' && Number.isFinite(entry.y)) {
+          next[panelId] = {
+            x: Math.max(-1400, Math.min(1400, Math.round(entry.x))),
+            y: Math.max(-900, Math.min(900, Math.round(entry.y))),
+          };
+        }
+      });
+      return next;
+    }
+    const legacyDock = safeGetStorage(DOCK_OFFSET_KEY);
+    if (legacyDock) {
+      const parsed = JSON.parse(legacyDock) as { x?: number; y?: number };
+      if (typeof parsed.x === 'number' && Number.isFinite(parsed.x) && typeof parsed.y === 'number' && Number.isFinite(parsed.y)) {
+        next.dock = {
+          x: Math.max(-240, Math.min(240, Math.round(parsed.x))),
+          y: Math.max(-420, Math.min(24, Math.round(parsed.y))),
+        };
+      }
+    }
   } catch {
-    return { x: 0, y: 0 };
+    // Ignore storage read errors
   }
+  return next;
 }
 
 function levelFromXp(xp: number): number {
@@ -932,13 +978,18 @@ export function TechOnlineGame() {
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [autoMode, setAutoMode] = useState<AutoActionMode>('manual');
-  const [dockOffset, setDockOffset] = useState<{ x: number; y: number }>(() => loadSavedDockOffset());
-  const [dockDragging, setDockDragging] = useState(false);
-  const dockDragRef = useRef<{
+  const [hudOffsets, setHudOffsets] = useState<HudOffsets>(() => loadSavedHudOffsets());
+  const [draggingHud, setDraggingHud] = useState<HudPanelId | null>(null);
+  const hudDragRef = useRef<{
+    panelId: HudPanelId;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
+    minDx: number;
+    maxDx: number;
+    minDy: number;
+    maxDy: number;
   } | null>(null);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [combatState, setCombatState] = useState<{ active: boolean; boss: boolean }>({
@@ -978,6 +1029,7 @@ export function TechOnlineGame() {
 
   // Crafting & Discovery Lab state
   const [craftFilter, setCraftFilter] = useState<CraftFilter>('semua');
+  const [lastRandomAccessoryRoll, setLastRandomAccessoryRoll] = useState<RolledAccessoryResult | null>(null);
   const [labSlots, setLabSlots] = useState<[string, string, string]>(['', '', '']);
   const [vaultAmount, setVaultAmount] = useState(1);
 
@@ -1042,6 +1094,7 @@ export function TechOnlineGame() {
             equippedWeapon: profile.equippedWeapon,
             equippedArmor: profile.equippedArmor,
             equippedAccessory: profile.equippedAccessory || 'tanpa-asesoris',
+            accessoryRolls: profile.accessoryRolls || {},
             equippedTool: profile.equippedTool,
             activeVehicle: profile.activeVehicle,
             homeTier: profile.homeTier,
@@ -1436,12 +1489,25 @@ export function TechOnlineGame() {
         equippedWeapon: snap.equippedWeapon || baseProfile.equippedWeapon,
         equippedArmor: snap.equippedArmor || baseProfile.equippedArmor,
         equippedAccessory: snap.equippedAccessory || baseProfile.equippedAccessory || 'tanpa-asesoris',
+        accessoryRolls: (() => {
+          const merged: Record<string, AccessoryBonusRoll> = { ...(baseProfile.accessoryRolls || {}) };
+          if (snap.accessoryRolls && typeof snap.accessoryRolls === 'object') {
+            for (const [accId, roll] of Object.entries(snap.accessoryRolls)) {
+              if (!roll || typeof roll !== 'object') continue;
+              if (!merged[accId] || scoreAccessoryRoll(roll) >= scoreAccessoryRoll(merged[accId])) {
+                merged[accId] = roll;
+              }
+            }
+          }
+          return merged;
+        })(),
         equippedTool: snap.equippedTool || baseProfile.equippedTool,
         activeVehicle: snap.activeVehicle !== undefined ? snap.activeVehicle : baseProfile.activeVehicle,
       };
       mergedProfile.maxHealth = computeEffectiveMaxHealth(
         mergedProfile.equippedArmor,
         mergedProfile.equippedAccessory,
+        mergedProfile.accessoryRolls,
       );
       mergedProfile.health = Math.min(mergedProfile.maxHealth, Math.max(1, mergedProfile.health));
 
@@ -1558,24 +1624,40 @@ export function TechOnlineGame() {
     () => ACCESSORIES.find((a) => a.id === (profile?.equippedAccessory || 'tanpa-asesoris')) || ACCESSORIES[0],
     [profile?.equippedAccessory],
   );
+  const activeAccessoryRoll = useMemo(() => {
+    const accId = profile?.equippedAccessory || 'tanpa-asesoris';
+    return accId !== 'tanpa-asesoris' ? profile?.accessoryRolls?.[accId] : undefined;
+  }, [profile?.equippedAccessory, profile?.accessoryRolls]);
   const effectiveMaxHealth = useMemo(
-    () => (profile ? computeEffectiveMaxHealth(profile.equippedArmor, profile.equippedAccessory) : 100),
-    [profile?.equippedArmor, profile?.equippedAccessory],
+    () =>
+      profile
+        ? computeEffectiveMaxHealth(profile.equippedArmor, profile.equippedAccessory, profile.accessoryRolls)
+        : 100,
+    [profile?.equippedArmor, profile?.equippedAccessory, profile?.accessoryRolls],
   );
   const totalDefense = useMemo(
-    () => (profile ? computeTotalDefense(profile.equippedArmor, profile.equippedAccessory) : 1),
-    [profile?.equippedArmor, profile?.equippedAccessory],
+    () =>
+      profile
+        ? computeTotalDefense(profile.equippedArmor, profile.equippedAccessory, profile.accessoryRolls)
+        : 1,
+    [profile?.equippedArmor, profile?.equippedAccessory, profile?.accessoryRolls],
   );
   const totalAttack = useMemo(
-    () => activeWeapon.damage + (profile ? computeAccessoryAttackBonus(profile.equippedAccessory) : 0),
-    [activeWeapon.damage, profile?.equippedAccessory],
+    () =>
+      activeWeapon.damage +
+      (profile ? computeAccessoryAttackBonus(profile.equippedAccessory, profile.accessoryRolls) : 0),
+    [activeWeapon.damage, profile?.equippedAccessory, profile?.accessoryRolls],
   );
 
   useEffect(() => {
     if (!profile) return;
     if (profile.maxHealth !== effectiveMaxHealth || profile.health > effectiveMaxHealth) {
       updateProfile((current) => {
-        const nextMax = computeEffectiveMaxHealth(current.equippedArmor, current.equippedAccessory);
+        const nextMax = computeEffectiveMaxHealth(
+          current.equippedArmor,
+          current.equippedAccessory,
+          current.accessoryRolls,
+        );
         const delta = nextMax - current.maxHealth;
         const boostedHealth = delta > 0 ? Math.min(nextMax, current.health + delta) : Math.min(nextMax, current.health);
         return {
@@ -1585,7 +1667,7 @@ export function TechOnlineGame() {
         };
       });
     }
-  }, [profile?.equippedArmor, profile?.equippedAccessory, effectiveMaxHealth]);
+  }, [profile?.equippedArmor, profile?.equippedAccessory, profile?.accessoryRolls, effectiveMaxHealth]);
 
   useEffect(() => {
     if (social.party?.raidLevel) {
@@ -1989,7 +2071,7 @@ export function TechOnlineGame() {
       const nextXp = current.xp + 75;
       const nextArmor = kind === 'armor' ? item.id : current.equippedArmor;
       const nextAccessory = kind === 'accessory' ? item.id : current.equippedAccessory;
-      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory);
+      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory, current.accessoryRolls);
       const hpDelta = Math.max(0, nextMaxHp - current.maxHealth);
       return {
         ...current,
@@ -2007,6 +2089,60 @@ export function TechOnlineGame() {
     setToast(`${item.name} berhasil ditempa dan langsung dikenakan!`);
   };
 
+  const craftRandomAccessory = (forgeId: string) => {
+    if (!profile) return;
+    const forge = RANDOM_ACCESSORY_FORGES.find((f) => f.id === forgeId);
+    if (!forge) return;
+    const missing = Object.entries(forge.requirements).find(([mat, qty]) => (profile.inventory[mat] || 0) < qty);
+    if (missing) {
+      setToast(`Bahan belum cukup: ${itemLabel(missing[0])} (${missing[1]}).`);
+      return;
+    }
+    const rolled = rollRandomCraftedAccessory(forge.id);
+    let keptHigherRoll = false;
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      for (const [mat, qty] of Object.entries(forge.requirements)) {
+        inv[mat] = (inv[mat] || 0) - qty;
+        if (inv[mat] <= 0) delete inv[mat];
+      }
+      inv[rolled.accessory.id] = (inv[rolled.accessory.id] || 0) + 1;
+
+      const prevRolls = { ...(current.accessoryRolls || {}) };
+      const existingRoll = prevRolls[rolled.accessory.id];
+      if (!existingRoll || rolled.totalScore >= scoreAccessoryRoll(existingRoll)) {
+        prevRolls[rolled.accessory.id] = rolled.roll;
+      } else {
+        keptHigherRoll = true;
+      }
+
+      const nextXp = current.xp + 95;
+      const nextAccessory = rolled.accessory.id;
+      const nextMaxHp = computeEffectiveMaxHealth(current.equippedArmor, nextAccessory, prevRolls);
+      const hpDelta = Math.max(0, nextMaxHp - current.maxHealth);
+      return {
+        ...current,
+        inventory: inv,
+        xp: nextXp,
+        level: levelFromXp(nextXp),
+        equippedAccessory: nextAccessory,
+        accessoryRolls: prevRolls,
+        maxHealth: nextMaxHp,
+        health: Math.min(nextMaxHp, current.health + hpDelta),
+      };
+    });
+    audio.playSfx('craft');
+    setLastRandomAccessoryRoll(rolled);
+    const statParts = [
+      rolled.roll.hpBonus > 0 ? `+${rolled.roll.hpBonus} HP` : null,
+      rolled.roll.defenseBonus > 0 ? `+${rolled.roll.defenseBonus} DEF` : null,
+      rolled.roll.attackBonus > 0 ? `+${rolled.roll.attackBonus} ATK` : null,
+    ].filter(Boolean);
+    setToast(
+      `[${rolled.roll.rarity}] Mendapat ${rolled.accessory.name} (${statParts.join(', ')})!${keptHigherRoll ? ' Stat sebelumnya lebih tinggi dipertahankan.' : ' Langsung terpasang!'}`,
+    );
+  };
+
   const equipGear = (id: string, kind: 'weapon' | 'armor' | 'accessory' | 'tool') => {
     if (!profile) return;
     if (
@@ -2022,7 +2158,7 @@ export function TechOnlineGame() {
     updateProfile((current) => {
       const nextArmor = kind === 'armor' ? id : current.equippedArmor;
       const nextAccessory = kind === 'accessory' ? id : current.equippedAccessory;
-      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory);
+      const nextMaxHp = computeEffectiveMaxHealth(nextArmor, nextAccessory, current.accessoryRolls);
       const hpDelta = nextMaxHp - current.maxHealth;
       const nextHp = hpDelta > 0 ? Math.min(nextMaxHp, current.health + hpDelta) : Math.min(nextMaxHp, current.health);
       return {
@@ -2489,13 +2625,25 @@ export function TechOnlineGame() {
         setToast('Mode otomatis dihentikan (kembali ke Manual).');
         return 'manual';
       }
-      const label =
-        mode === 'gather'
-          ? 'Auto Kumpul aktif — mengumpulkan sumber daya terus-menerus sampai dihentikan.'
-          : mode === 'hunt'
-            ? 'Auto Berburu aktif — memburu hewan buas terus-menerus sampai dihentikan.'
-            : 'Auto Kumpul & Berburu aktif — mengumpulkan & berburu otomatis sampai dihentikan.';
-      setToast(label);
+      if (mode === 'gather' && activeCaveIdRef.current) {
+        setToast('Di dalam gua tidak ada tumbuhan liar—aktifkan Auto Gali, Auto Berburu, atau Auto Semua!');
+      } else {
+        const label =
+          mode === 'gather'
+            ? 'Auto Kumpul aktif — mengumpulkan sumber daya alam terus-menerus sampai dihentikan.'
+            : mode === 'mine'
+              ? activeCaveIdRef.current
+                ? 'Auto Gali aktif — menambang mineral di dalam gua terus-menerus sampai dihentikan.'
+                : 'Auto Gali aktif — menuju Portal Gua terdekat lalu otomatis menambang mineral!'
+              : mode === 'hunt'
+                ? activeCaveIdRef.current
+                  ? 'Auto Berburu aktif — memburu monster gua & bos terus-menerus sampai dihentikan.'
+                  : 'Auto Berburu aktif — memburu hewan buas terus-menerus sampai dihentikan.'
+                : activeCaveIdRef.current
+                  ? 'Auto Semua aktif — menambang mineral & bertarung di dalam gua secara otomatis!'
+                  : 'Auto Semua aktif — kumpul sumber daya, gali gua, dan berburu otomatis sampai dihentikan.';
+        setToast(label);
+      }
       return mode;
     });
   };
@@ -2613,23 +2761,21 @@ export function TechOnlineGame() {
 
   // Draggable bottom dock pointer handlers
   useEffect(() => {
-    if (!dockDragging) return;
+    if (!draggingHud) return;
     const onMove = (e: PointerEvent) => {
-      const drag = dockDragRef.current;
+      const drag = hudDragRef.current;
       if (!drag) return;
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      const maxX = Math.max(80, Math.round(window.innerWidth * 0.36));
-      const minY = -Math.max(180, Math.round(window.innerHeight * 0.62));
-      const next = {
-        x: Math.max(-maxX, Math.min(maxX, Math.round(drag.originX + dx))),
-        y: Math.max(minY, Math.min(18, Math.round(drag.originY + dy))),
+      const dx = Math.max(drag.minDx, Math.min(drag.maxDx, e.clientX - drag.startX));
+      const dy = Math.max(drag.minDy, Math.min(drag.maxDy, e.clientY - drag.startY));
+      const nextPoint = {
+        x: Math.round(drag.originX + dx),
+        y: Math.round(drag.originY + dy),
       };
-      setDockOffset(next);
+      setHudOffsets((prev) => ({ ...prev, [drag.panelId]: nextPoint }));
     };
     const onUp = () => {
-      setDockDragging(false);
-      dockDragRef.current = null;
+      setDraggingHud(null);
+      hudDragRef.current = null;
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -2639,22 +2785,63 @@ export function TechOnlineGame() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [dockDragging]);
+  }, [draggingHud]);
 
   useEffect(() => {
-    safeSetStorage(DOCK_OFFSET_KEY, JSON.stringify(dockOffset));
-  }, [dockOffset]);
+    safeSetStorage(HUD_OFFSETS_KEY, JSON.stringify(hudOffsets));
+  }, [hudOffsets]);
 
-  const startDockDrag = (e: React.PointerEvent<HTMLElement>) => {
+  const startHudDrag = (
+    panelId: HudPanelId,
+    e: React.PointerEvent<HTMLElement>,
+    panelEl?: HTMLElement | null,
+    ignoreInteractiveChildren = false,
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (ignoreInteractiveChildren) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button:not(.hud-drag-grip), input, textarea, select, a')) {
+        return;
+      }
+    }
     e.preventDefault();
-    dockDragRef.current = {
+    e.stopPropagation();
+    const targetPanel = panelEl || e.currentTarget;
+    const rect = targetPanel.getBoundingClientRect();
+    const stageRect = shellRef.current?.querySelector('.world-stage')?.getBoundingClientRect();
+    const minLeft = stageRect ? stageRect.left + 4 : 4;
+    const maxRight = stageRect ? stageRect.right - 4 : window.innerWidth - 4;
+    const minTop = stageRect ? stageRect.top + 4 : 4;
+    const maxBottom = stageRect ? stageRect.bottom - 4 : window.innerHeight - 4;
+    const origin = hudOffsets[panelId] || { x: 0, y: 0 };
+    hudDragRef.current = {
+      panelId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: dockOffset.x,
-      originY: dockOffset.y,
+      originX: origin.x,
+      originY: origin.y,
+      minDx: Math.min(0, minLeft - rect.left),
+      maxDx: Math.max(0, maxRight - rect.right),
+      minDy: Math.min(0, minTop - rect.top),
+      maxDy: Math.max(0, maxBottom - rect.bottom),
     };
-    setDockDragging(true);
+    setDraggingHud(panelId);
   };
+
+  const hasAnyHudMoved = useMemo(
+    () => (Object.values(hudOffsets) as Array<{ x: number; y: number }>).some((pt) => pt.x !== 0 || pt.y !== 0),
+    [hudOffsets],
+  );
+
+  const resetAllHudOffsets = () => {
+    setHudOffsets({ ...DEFAULT_HUD_OFFSETS });
+    setToast('Posisi seluruh panel HUD dikembalikan ke tata letak awal.');
+  };
+
+  const hudTransformStyle = (panelId: HudPanelId) => ({
+    ['--hud-x' as string]: `${hudOffsets[panelId].x}px`,
+    ['--hud-y' as string]: `${hudOffsets[panelId].y}px`,
+  });
 
   useEffect(() => {
     if (!profile || activeTab !== 'dunia' || activeQuizTech || activeStory) return;
@@ -2678,8 +2865,12 @@ export function TechOnlineGame() {
         worldRef.current?.mineNearest();
       } else if (e.key === '8') {
         toggleAutoMode('gather');
+      } else if (e.key === 'm' || e.key === 'M') {
+        toggleAutoMode('mine');
       } else if (e.key === '9') {
         toggleAutoMode('hunt');
+      } else if (e.key === 'n' || e.key === 'N') {
+        toggleAutoMode('all');
       } else if (e.key === '0') {
         selectManualMode();
       } else if (e.key === 'z' || e.key === 'Z') {
@@ -3287,10 +3478,9 @@ export function TechOnlineGame() {
             }
             onEnterCave={(cid) => {
               setActiveCaveId(cid);
-              setAutoMode('manual');
               const spec = getCaveDefinition(cid);
               setToast(
-                `Memasuki ${spec.name} (${spec.levelRange})! Gali mineral dengan tombol G / Gali, atau dekati Portal Keluar untuk kembali.`,
+                `Memasuki ${spec.name} (${spec.levelRange})! Gali mineral dengan tombol G / Gali, atau aktifkan Auto Gali / Auto Semua.`,
               );
             }}
             onExitCave={() => {
@@ -3320,11 +3510,24 @@ export function TechOnlineGame() {
             onHudUpdate={setWorldHud}
           />
 
-          {/* Top-Left Biome & Zone Safety Strip */}
+          {/* Top-Left Biome & Zone Safety Strip (Draggable) */}
           {!hudHidden && (
-            <div className="hud-top-left">
+            <div
+              className={`hud-top-left hud-movable${draggingHud === 'topLeft' ? ' dragging' : ''}`}
+              style={hudTransformStyle('topLeft')}
+              onPointerDown={(e) => startHudDrag('topLeft', e, e.currentTarget, true)}
+            >
               {infoMinimized ? (
                 <div className="hud-card hud-compact-bar">
+                  <button
+                    type="button"
+                    className="hud-mini-btn hud-drag-grip"
+                    onPointerDown={(e) => startHudDrag('topLeft', e, e.currentTarget.closest('.hud-top-left'))}
+                    aria-label="Geser panel info wilayah"
+                    title="Tahan & geser panel info wilayah"
+                  >
+                    <Move size={12} />
+                  </button>
                   <div className="hud-compact-info">
                     <span className={`zone-badge ${worldHud.zoneSafety}`}>
                       {worldHud.zoneSafety === 'safe' ? (
@@ -3390,15 +3593,26 @@ export function TechOnlineGame() {
                       <span>·</span>
                       <span style={{ color: ERA_COLORS[currentEra] }}>{ERA_LABELS[currentEra]}</span>
                     </div>
-                    <button
-                      type="button"
-                      className="hud-mini-btn"
-                      onClick={() => setInfoMinimized(true)}
-                      aria-label="Minimalkan info wilayah"
-                      title="Minimalkan info wilayah"
-                    >
-                      <Minimize2 size={13} />
-                    </button>
+                    <div className="hud-card-head-tools">
+                      <button
+                        type="button"
+                        className="hud-mini-btn hud-drag-grip"
+                        onPointerDown={(e) => startHudDrag('topLeft', e, e.currentTarget.closest('.hud-top-left'))}
+                        aria-label="Geser panel info wilayah"
+                        title="Tahan & geser panel info wilayah"
+                      >
+                        <Move size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="hud-mini-btn"
+                        onClick={() => setInfoMinimized(true)}
+                        aria-label="Minimalkan info wilayah"
+                        title="Minimalkan info wilayah"
+                      >
+                        <Minimize2 size={13} />
+                      </button>
+                    </div>
                   </div>
                   <div className="hud-sub-row">
                     <span
@@ -3573,10 +3787,23 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Floating Window Bar when HUD hidden & Stage expanded */}
+          {/* Floating Window Bar when HUD hidden & Stage expanded (Draggable) */}
           {hudHidden && (
-            <div className="hud-top-right">
+            <div
+              className={`hud-top-right hud-movable${draggingHud === 'topRight' ? ' dragging' : ''}`}
+              style={hudTransformStyle('topRight')}
+              onPointerDown={(e) => startHudDrag('topRight', e, e.currentTarget, true)}
+            >
               <div className="world-screen-bar" role="group" aria-label="Kontrol Layar">
+                <button
+                  type="button"
+                  className="hud-drag-grip"
+                  onPointerDown={(e) => startHudDrag('topRight', e, e.currentTarget.closest('.hud-top-right'))}
+                  aria-label="Geser panel layar"
+                  title="Tahan & geser panel ini"
+                >
+                  <Move size={12} />
+                </button>
                 <button
                   type="button"
                   className={isFullModeActive ? 'active' : ''}
@@ -3598,10 +3825,23 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Top-Right Radar Minimap & Atmosphere Switch */}
+          {/* Top-Right Radar Minimap & Atmosphere Switch (Draggable) */}
           {!hudHidden && (
-            <div className="hud-top-right">
+            <div
+              className={`hud-top-right hud-movable${draggingHud === 'topRight' ? ' dragging' : ''}`}
+              style={hudTransformStyle('topRight')}
+              onPointerDown={(e) => startHudDrag('topRight', e, e.currentTarget, true)}
+            >
               <div className="world-screen-bar" role="group" aria-label="Kontrol Layar">
+                <button
+                  type="button"
+                  className="hud-drag-grip"
+                  onPointerDown={(e) => startHudDrag('topRight', e, e.currentTarget.closest('.hud-top-right'))}
+                  aria-label="Geser panel peta & waktu"
+                  title="Tahan & geser panel peta & waktu"
+                >
+                  <Move size={12} />
+                </button>
                 <button
                   type="button"
                   className={isFullModeActive ? 'active' : ''}
@@ -3744,15 +3984,32 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Floating Interactive Trade & Parcel Notification Card (visible even in Full Screen) */}
+          {/* Floating Interactive Trade & Parcel Notification Card (Draggable, visible even in Full Screen) */}
           {(social.tradeOffers.length > 0 || social.parcels.length > 0 || social.outgoingTradeOffers.length > 0) && (
-            <div className="world-trade-alert" role="region" aria-label="Notifikasi Transaksi Pemain">
+            <div
+              className={`world-trade-alert hud-movable${draggingHud === 'tradeAlert' ? ' dragging' : ''}`}
+              style={hudTransformStyle('tradeAlert')}
+              onPointerDown={(e) => startHudDrag('tradeAlert', e, e.currentTarget, true)}
+              role="region"
+              aria-label="Notifikasi Transaksi Pemain"
+            >
               <div className="world-trade-alert-head">
-                <strong>
-                  {social.tradeOffers.length + social.parcels.length > 0
-                    ? `Transaksi Masuk (${social.tradeOffers.length + social.parcels.length})`
-                    : `Menunggu Balasan (${social.outgoingTradeOffers.length})`}
-                </strong>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    className="hud-mini-btn hud-drag-grip"
+                    onPointerDown={(e) => startHudDrag('tradeAlert', e, e.currentTarget.closest('.world-trade-alert'))}
+                    aria-label="Geser panel notifikasi transaksi"
+                    title="Tahan & geser panel ini"
+                  >
+                    <Move size={11} />
+                  </button>
+                  <strong>
+                    {social.tradeOffers.length + social.parcels.length > 0
+                      ? `Transaksi Masuk (${social.tradeOffers.length + social.parcels.length})`
+                      : `Menunggu Balasan (${social.outgoingTradeOffers.length})`}
+                  </strong>
+                </div>
                 <div className="world-trade-alert-btns">
                   {social.tradeOffers.some((offer) => offer.price > profile.coins) && (
                     <button type="button" onClick={openCoinHub} title="Cari koin dari beasiswa & tukar hasil survival">
@@ -3873,9 +4130,13 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Selected Remote Player Inspector */}
+          {/* Selected Remote Player Inspector (Draggable) */}
           {liveSelectedRemote && !hudHidden && (
-            <div className="inspect-card">
+            <div
+              className={`inspect-card hud-movable${draggingHud === 'inspect' ? ' dragging' : ''}`}
+              style={hudTransformStyle('inspect')}
+              onPointerDown={(e) => startHudDrag('inspect', e, e.currentTarget, true)}
+            >
               <div className="inspect-head">
                 <div>
                   <strong>{liveSelectedRemote.playerName}</strong>
@@ -3889,9 +4150,20 @@ export function TechOnlineGame() {
                     <span>{formatCoins(liveSelectedRemote.coins ?? 0)} Koin</span>
                   </div>
                 </div>
-                <button type="button" onClick={() => setSelectedRemote(null)} aria-label="Tutup">
-                  <X size={14} />
-                </button>
+                <div className="hud-card-head-tools">
+                  <button
+                    type="button"
+                    className="hud-drag-grip"
+                    onPointerDown={(e) => startHudDrag('inspect', e, e.currentTarget.closest('.inspect-card'))}
+                    aria-label="Geser kartu profil pemain"
+                    title="Tahan & geser panel ini"
+                  >
+                    <Move size={12} />
+                  </button>
+                  <button type="button" onClick={() => setSelectedRemote(null)} aria-label="Tutup">
+                    <X size={14} />
+                  </button>
+                </div>
               </div>
               <div className="inspect-gear">
                 <span>Senjata: {itemLabel(liveSelectedRemote.equippedWeapon || 'tangan-kosong')}</span>
@@ -3936,9 +4208,13 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Bottom-Left: Ragnarok Vitals + Live Chat Box */}
+          {/* Bottom-Left: Ragnarok Vitals + Live Chat Box (Draggable) */}
           {!hudHidden && (
-            <div className="hud-bottom-left">
+            <div
+              className={`hud-bottom-left hud-movable${draggingHud === 'bottomLeft' ? ' dragging' : ''}`}
+              style={hudTransformStyle('bottomLeft')}
+              onPointerDown={(e) => startHudDrag('bottomLeft', e, e.currentTarget, true)}
+            >
               {chatOpen && (
                 <div className="world-chat-box">
                   <div className="world-chat-tabs">
@@ -3952,6 +4228,15 @@ export function TechOnlineGame() {
                         {ch === 'dunia' ? 'Dunia' : ch === 'bursa' ? 'Bursa' : 'Area'}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className="hud-mini-btn hud-drag-grip ml-auto"
+                      onPointerDown={(e) => startHudDrag('bottomLeft', e, e.currentTarget.closest('.hud-bottom-left'))}
+                      aria-label="Geser panel status & chat"
+                      title="Tahan & geser panel status & chat"
+                    >
+                      <Move size={11} />
+                    </button>
                     <button type="button" className="chat-collapse" onClick={() => setChatOpen(false)} title="Tutup chat">
                       <ChevronDown size={14} />
                     </button>
@@ -4006,6 +4291,15 @@ export function TechOnlineGame() {
                   <div className="vitals-head-actions">
                     <button
                       type="button"
+                      className="hud-mini-btn hud-drag-grip"
+                      onPointerDown={(e) => startHudDrag('bottomLeft', e, e.currentTarget.closest('.hud-bottom-left'))}
+                      aria-label="Geser panel status & chat"
+                      title="Tahan & geser panel status & chat"
+                    >
+                      <Move size={12} />
+                    </button>
+                    <button
+                      type="button"
                       className="chat-reopen-btn"
                       onClick={() => setChatOpen((o) => !o)}
                       title={chatOpen ? 'Tutup chat' : 'Buka chat'}
@@ -4031,6 +4325,15 @@ export function TechOnlineGame() {
                       <span className="vitals-sub">{ERA_TITLES[currentEra]} · Lv.{profile.level}</span>
                     </div>
                     <div className="vitals-head-actions">
+                      <button
+                        type="button"
+                        className="hud-mini-btn hud-drag-grip"
+                        onPointerDown={(e) => startHudDrag('bottomLeft', e, e.currentTarget.closest('.hud-bottom-left'))}
+                        aria-label="Geser panel status & chat"
+                        title="Tahan & geser panel status & chat"
+                      >
+                        <Move size={12} />
+                      </button>
                       {!chatOpen && (
                         <button type="button" className="chat-reopen-btn" onClick={() => setChatOpen(true)}>
                           <MessageSquare size={14} /> Chat
@@ -4080,30 +4383,28 @@ export function TechOnlineGame() {
 
           {/* Bottom-Center Draggable & Collapsible Action Hotbar */}
           <div
-            className={`hud-bottom-dock${dockDragging ? ' dragging' : ''}`}
-            style={{
-              ['--dock-x' as string]: `${dockOffset.x}px`,
-              ['--dock-y' as string]: `${dockOffset.y}px`,
-            }}
+            className={`hud-bottom-dock hud-movable${draggingHud === 'dock' ? ' dragging' : ''}`}
+            style={hudTransformStyle('dock')}
+            onPointerDown={(e) => startHudDrag('dock', e, e.currentTarget, true)}
           >
             <div className="hud-dock-controls">
               <button
                 type="button"
-                className="hud-toggle-btn dock-drag-handle"
-                onPointerDown={startDockDrag}
+                className="hud-toggle-btn dock-drag-handle hud-drag-grip"
+                onPointerDown={(e) => startHudDrag('dock', e, e.currentTarget.closest('.hud-bottom-dock'))}
                 title="Tahan & geser panel tombol ini ke posisi yang tidak menghalangi layar"
               >
                 <Move size={13} />
                 <span>Geser</span>
               </button>
-              {(dockOffset.x !== 0 || dockOffset.y !== 0) && (
+              {hasAnyHudMoved && (
                 <button
                   type="button"
                   className="hud-toggle-btn"
-                  onClick={() => setDockOffset({ x: 0, y: 0 })}
-                  title="Kembalikan panel ke posisi tengah bawah"
+                  onClick={resetAllHudOffsets}
+                  title="Kembalikan posisi semua panel HUD ke posisi awal"
                 >
-                  <span>Reset</span>
+                  <span>Reset HUD</span>
                 </button>
               )}
               {!hudHidden && (
@@ -4172,7 +4473,7 @@ export function TechOnlineGame() {
 
             {!hudHidden && (
               <>
-                <div className="auto-action-bar" role="group" aria-label="Pilih Mode Kumpul dan Berburu">
+                <div className="auto-action-bar" role="group" aria-label="Pilih Mode Kumpul, Gali, Berburu, dan Semuanya">
                   <button
                     type="button"
                     className={autoMode === 'manual' ? 'active' : ''}
@@ -4188,30 +4489,40 @@ export function TechOnlineGame() {
                     className={autoMode === 'gather' ? 'active' : ''}
                     aria-pressed={autoMode === 'gather'}
                     onClick={() => toggleAutoMode('gather')}
-                    title="Sekali klik: otomatis mengumpulkan sumber daya sampai dihentikan (Tombol 8)"
+                    title="Auto Kumpul: otomatis mengumpulkan sumber daya alam di luar gua (Tombol 8)"
                   >
                     <Pickaxe size={13} />
                     <span>Auto Kumpul</span>
                   </button>
                   <button
                     type="button"
+                    className={autoMode === 'mine' ? 'active' : ''}
+                    aria-pressed={autoMode === 'mine'}
+                    onClick={() => toggleAutoMode('mine')}
+                    title="Auto Gali: otomatis masuk portal & menggali mineral tambang di dalam gua (Tombol M)"
+                  >
+                    <Gem size={13} />
+                    <span>Auto Gali</span>
+                  </button>
+                  <button
+                    type="button"
                     className={autoMode === 'hunt' ? 'active' : ''}
                     aria-pressed={autoMode === 'hunt'}
                     onClick={() => toggleAutoMode('hunt')}
-                    title="Sekali klik: otomatis berburu hewan buas sampai dihentikan (Tombol 9)"
+                    title="Auto Berburu: otomatis memburu hewan buas, monster gua, & bos (Tombol 9)"
                   >
                     <Swords size={13} />
                     <span>Auto Berburu</span>
                   </button>
                   <button
                     type="button"
-                    className={autoMode === 'both' ? 'active' : ''}
-                    aria-pressed={autoMode === 'both'}
-                    onClick={() => toggleAutoMode('both')}
-                    title="Sekali klik: otomatis mengumpulkan & berburu bergantian sampai dihentikan"
+                    className={autoMode === 'all' ? 'active' : ''}
+                    aria-pressed={autoMode === 'all'}
+                    onClick={() => toggleAutoMode('all')}
+                    title="Auto Semua: kumpul, gali gua, & berburu otomatis sesuai lokasi (Tombol N)"
                   >
                     <Repeat size={13} />
-                    <span>Auto Kumpul &amp; Berburu</span>
+                    <span>Auto Semua</span>
                   </button>
                   {autoMode !== 'manual' && (
                     <button
@@ -4263,7 +4574,7 @@ export function TechOnlineGame() {
                 <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
                 <button
                   type="button"
-                  className={autoMode === 'gather' || autoMode === 'both' ? 'active' : ''}
+                  className={autoMode === 'gather' || autoMode === 'all' ? 'active' : ''}
                   onClick={() => worldRef.current?.gatherNearest()}
                   title="Kumpulkan sumber daya terdekat sekali (1 / Spasi)"
                 >
@@ -4273,7 +4584,7 @@ export function TechOnlineGame() {
                 </button>
                 <button
                   type="button"
-                  className={activeCaveId || worldHud.nearPortalId ? 'active cave-dig-ready' : ''}
+                  className={activeCaveId || worldHud.nearPortalId || autoMode === 'mine' || autoMode === 'all' ? 'active cave-dig-ready' : ''}
                   onClick={() => {
                     if (!activeCaveId && worldHud.nearPortalId) {
                       worldRef.current?.enterNearestPortal();
@@ -4308,7 +4619,7 @@ export function TechOnlineGame() {
                 )}
                 <button
                   type="button"
-                  className={autoMode === 'hunt' || autoMode === 'both' ? 'active' : ''}
+                  className={autoMode === 'hunt' || autoMode === 'all' ? 'active' : ''}
                   onClick={() => worldRef.current?.attackNearest()}
                   title="Serang hewan liar terdekat sekali (2)"
                 >
@@ -4577,28 +4888,99 @@ export function TechOnlineGame() {
             {(craftFilter === 'semua' || craftFilter === 'asesoris') && (
               <>
                 <h3 className="sub-heading">
-                  Asesoris Penambah HP &amp; Vitalitas ({activeAccessory.name}
-                  {activeAccessory.hpBonus > 0 ? ` · +${activeAccessory.hpBonus} HP Maks` : ''}
+                  Tempa Asesoris Acak (Item &amp; Bonus HP / DEF / ATK Teracak)
+                </h3>
+                {lastRandomAccessoryRoll && (
+                  <div className="random-roll-banner">
+                    <div>
+                      <strong>
+                        Hasil Tempa [{lastRandomAccessoryRoll.roll.rarity}]: {lastRandomAccessoryRoll.accessory.name}
+                      </strong>
+                      <span>
+                        Bonus acak:{' '}
+                        {[
+                          lastRandomAccessoryRoll.roll.hpBonus > 0 ? `+${lastRandomAccessoryRoll.roll.hpBonus} HP Maks` : null,
+                          lastRandomAccessoryRoll.roll.defenseBonus > 0 ? `+${lastRandomAccessoryRoll.roll.defenseBonus} DEF` : null,
+                          lastRandomAccessoryRoll.roll.attackBonus > 0 ? `+${lastRandomAccessoryRoll.roll.attackBonus} ATK` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="hud-mini-btn"
+                      onClick={() => setLastRandomAccessoryRoll(null)}
+                      aria-label="Tutup hasil tempa acak"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
+                <div className="cards-grid three">
+                  {RANDOM_ACCESSORY_FORGES.map((forge) => (
+                    <article className="surface-card random-forge-card" key={forge.id}>
+                      <div className="card-meta">
+                        <span className="hp-bonus-tag">{forge.tierLabel}</span>
+                        <span>·</span>
+                        <span>Item &amp; Stat Acak</span>
+                      </div>
+                      <h3>{forge.name}</h3>
+                      <p>{forge.description}</p>
+                      <div className="random-forge-range">
+                        <span>Peluang Bonus:</span>
+                        <span className="tabular-nums">
+                          HP +{forge.hpRange[0]}–{forge.hpRange[1]} · DEF +{forge.defRange[0]}–{forge.defRange[1]} · ATK +{forge.atkRange[0]}–{forge.atkRange[1]}
+                        </span>
+                      </div>
+                      <div className="req-list">
+                        {Object.entries(forge.requirements).map(([mat, qty]) => (
+                          <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
+                            <span>{itemLabel(mat)}</span>
+                            <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => craftRandomAccessory(forge.id)}
+                      >
+                        <Sparkles size={14} /> Tempa Item Acak
+                      </button>
+                    </article>
+                  ))}
+                </div>
+
+                <h3 className="sub-heading">
+                  Asesoris Penambah HP, DEF &amp; ATK ({activeAccessory.name}
+                  {activeAccessory.hpBonus + (activeAccessoryRoll?.hpBonus || 0) > 0
+                    ? ` · +${activeAccessory.hpBonus + (activeAccessoryRoll?.hpBonus || 0)} HP Maks`
+                    : ''}
                   {' · '}Total HP Maks: {effectiveMaxHealth})
                 </h3>
                 <div className="cards-grid three">
                   {ACCESSORIES.map((acc) => {
                     const owned = acc.id === 'tanpa-asesoris' || (profile.inventory[acc.id] || 0) > 0;
                     const equipped = (profile.equippedAccessory || 'tanpa-asesoris') === acc.id;
+                    const roll = acc.id !== 'tanpa-asesoris' ? profile.accessoryRolls?.[acc.id] : undefined;
+                    const totalHp = acc.hpBonus + (roll?.hpBonus || 0);
+                    const totalDef = acc.defenseBonus + (roll?.defenseBonus || 0);
+                    const totalAtk = acc.attackBonus + (roll?.attackBonus || 0);
                     return (
                       <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={acc.id}>
                         <div className="card-meta">
-                          <span className="hp-bonus-tag">+{acc.hpBonus} HP Maks</span>
-                          {acc.defenseBonus > 0 && (
+                          <span className="hp-bonus-tag">+{totalHp} HP Maks</span>
+                          {totalDef > 0 && (
                             <>
                               <span>·</span>
-                              <span>DEF +{acc.defenseBonus}</span>
+                              <span>DEF +{totalDef}</span>
                             </>
                           )}
-                          {acc.attackBonus > 0 && (
+                          {totalAtk > 0 && (
                             <>
                               <span>·</span>
-                              <span>ATK +{acc.attackBonus}</span>
+                              <span>ATK +{totalAtk}</span>
                             </>
                           )}
                           <span>·</span>
@@ -4606,6 +4988,18 @@ export function TechOnlineGame() {
                         </div>
                         <h3>{acc.name}</h3>
                         <p>{acc.description}</p>
+                        {roll && (
+                          <div className="accessory-roll-badge">
+                            Tempa Acak ({roll.rarity}):{' '}
+                            {[
+                              roll.hpBonus > 0 ? `+${roll.hpBonus} HP` : null,
+                              roll.defenseBonus > 0 ? `+${roll.defenseBonus} DEF` : null,
+                              roll.attackBonus > 0 ? `+${roll.attackBonus} ATK` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </div>
+                        )}
                         {Object.keys(acc.requirements).length > 0 && (
                           <div className="req-list">
                             {Object.entries(acc.requirements).map(([mat, qty]) => (

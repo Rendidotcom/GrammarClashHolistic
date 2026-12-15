@@ -411,7 +411,7 @@ export function resolveRespawnSavePoint(
   };
 }
 
-export type AutoActionMode = 'manual' | 'gather' | 'hunt' | 'both';
+export type AutoActionMode = 'manual' | 'gather' | 'mine' | 'hunt' | 'all';
 
 export interface AutoTargetNodeInput {
   id: string;
@@ -432,8 +432,26 @@ export type AutoTargetSelection =
   | { kind: 'node'; id: string; dist: number }
   | { kind: 'animal'; id: string; dist: number };
 
+export interface CaveAutoOreInput {
+  id: string;
+  wx: number;
+  wz: number;
+  collected: boolean;
+}
+
+export interface CaveAutoBossInput {
+  wx: number;
+  wz: number;
+  health: number;
+}
+
+export type CaveAutoTargetSelection =
+  | { kind: 'ore'; id: string; dist: number }
+  | { kind: 'beast'; id: string; dist: number }
+  | { kind: 'boss'; dist: number };
+
 /**
- * Memilih target otomatis terdekat (sumber daya alam atau hewan buas)
+ * Memilih target otomatis terdekat di Alam Bebas (sumber daya alam atau hewan buas)
  * berdasarkan mode yang dipilih pemain.
  */
 export function selectNextAutoTarget(
@@ -444,10 +462,10 @@ export function selectNextAutoTarget(
   nodes: readonly AutoTargetNodeInput[],
   animals: readonly AutoTargetAnimalInput[],
 ): AutoTargetSelection | null {
-  if (mode === 'manual') return null;
+  if (mode === 'manual' || mode === 'mine') return null;
 
   let bestNode: { id: string; dist: number } | null = null;
-  if (mode === 'gather' || mode === 'both') {
+  if (mode === 'gather' || mode === 'all') {
     for (const node of nodes) {
       if (node.collected) continue;
       const dist = wrappedDistance(node.wx, node.wz, playerX, playerZ, worldSize);
@@ -459,7 +477,7 @@ export function selectNextAutoTarget(
 
   let bestAnimal: { id: string; dist: number } | null = null;
   let bestAggroAnimal: { id: string; dist: number } | null = null;
-  if (mode === 'hunt' || mode === 'both') {
+  if (mode === 'hunt' || mode === 'all') {
     for (const animal of animals) {
       if (animal.health <= 0) continue;
       const dist = wrappedDistance(animal.wx, animal.wz, playerX, playerZ, worldSize);
@@ -481,7 +499,7 @@ export function selectNextAutoTarget(
     return chosen ? { kind: 'animal', id: chosen.id, dist: chosen.dist } : null;
   }
 
-  // Mode 'both': utamakan hewan buas yang sedang mengejar di jarak dekat (<= 12m),
+  // Mode 'all': utamakan hewan buas yang sedang mengejar di jarak dekat (<= 12m),
   // selain itu pilih target terdekat (hewan atau sumber daya).
   if (bestAggroAnimal && bestAggroAnimal.dist <= 12) {
     return { kind: 'animal', id: bestAggroAnimal.id, dist: bestAggroAnimal.dist };
@@ -494,4 +512,88 @@ export function selectNextAutoTarget(
   if (bestNode) return { kind: 'node', id: bestNode.id, dist: bestNode.dist };
   if (bestAnimal) return { kind: 'animal', id: bestAnimal.id, dist: bestAnimal.dist };
   return null;
+}
+
+/**
+ * Memilih target otomatis di dalam Gua Dungeon (urat tambang mineral, monster gua, atau Bos Gua).
+ */
+export function selectNextCaveAutoTarget(
+  mode: AutoActionMode,
+  playerX: number,
+  playerZ: number,
+  ores: readonly CaveAutoOreInput[],
+  beasts: readonly AutoTargetAnimalInput[],
+  boss?: CaveAutoBossInput | null,
+): CaveAutoTargetSelection | null {
+  if (mode === 'manual' || mode === 'gather') return null;
+
+  let bestOre: { id: string; dist: number } | null = null;
+  if (mode === 'mine' || mode === 'all') {
+    for (const ore of ores) {
+      if (ore.collected) continue;
+      const dist = Math.hypot(ore.wx - playerX, ore.wz - playerZ);
+      if (!bestOre || dist < bestOre.dist) {
+        bestOre = { id: ore.id, dist };
+      }
+    }
+  }
+
+  let bestBeast: { id: string; dist: number } | null = null;
+  let bestAggroBeast: { id: string; dist: number } | null = null;
+  let bossDist: number | null = null;
+  if (mode === 'hunt' || mode === 'all') {
+    for (const beast of beasts) {
+      if (beast.health <= 0) continue;
+      const dist = Math.hypot(beast.wx - playerX, beast.wz - playerZ);
+      if (!bestBeast || dist < bestBeast.dist) {
+        bestBeast = { id: beast.id, dist };
+      }
+      if (beast.isAggro && dist <= 12 && (!bestAggroBeast || dist < bestAggroBeast.dist)) {
+        bestAggroBeast = { id: beast.id, dist };
+      }
+    }
+    if (boss && boss.health > 0) {
+      bossDist = Math.hypot(boss.wx - playerX, boss.wz - playerZ);
+    }
+  }
+
+  if (mode === 'mine') {
+    return bestOre ? { kind: 'ore', id: bestOre.id, dist: bestOre.dist } : null;
+  }
+
+  if (mode === 'hunt') {
+    if (bestAggroBeast) {
+      return { kind: 'beast', id: bestAggroBeast.id, dist: bestAggroBeast.dist };
+    }
+    if (bestBeast && bossDist !== null) {
+      return bossDist < bestBeast.dist - 1.5
+        ? { kind: 'boss', dist: bossDist }
+        : { kind: 'beast', id: bestBeast.id, dist: bestBeast.dist };
+    }
+    if (bestBeast) return { kind: 'beast', id: bestBeast.id, dist: bestBeast.dist };
+    if (bossDist !== null) return { kind: 'boss', dist: bossDist };
+    return null;
+  }
+
+  // Mode 'all' di dalam gua: hadapi monster aggro jarak dekat terlebih dulu,
+  // lalu pilih urat mineral atau monster/bos terdekat secara bergantian.
+  if (bestAggroBeast && bestAggroBeast.dist <= 9.5) {
+    return { kind: 'beast', id: bestAggroBeast.id, dist: bestAggroBeast.dist };
+  }
+  const bestEnemy: CaveAutoTargetSelection | null =
+    bestBeast && bossDist !== null
+      ? bossDist < bestBeast.dist - 1.5
+        ? { kind: 'boss', dist: bossDist }
+        : { kind: 'beast', id: bestBeast.id, dist: bestBeast.dist }
+      : bestBeast
+        ? { kind: 'beast', id: bestBeast.id, dist: bestBeast.dist }
+        : bossDist !== null
+          ? { kind: 'boss', dist: bossDist }
+          : null;
+
+  if (bestOre && bestEnemy) {
+    return bestEnemy.dist <= bestOre.dist + 1.0 ? bestEnemy : { kind: 'ore', id: bestOre.id, dist: bestOre.dist };
+  }
+  if (bestOre) return { kind: 'ore', id: bestOre.id, dist: bestOre.dist };
+  return bestEnemy;
 }

@@ -23,6 +23,7 @@ import {
   isPeacefulVillageZone,
   resolveRespawnSavePoint,
   selectNextAutoTarget,
+  selectNextCaveAutoTarget,
 } from '../src/utils/worldMath.ts';
 import {
   ACCESSORIES,
@@ -38,8 +39,10 @@ import {
   MAX_MINING_LEVEL,
   MINING_ORE_TIERS,
   miningLevelFromXp,
+  RANDOM_ACCESSORY_FORGES,
   rollCaveMiningYield,
   rollMiningYield,
+  rollRandomCraftedAccessory,
   STORY_CHAPTERS,
   WILD_BEAST_SPECIES,
 } from '../src/gameData.ts';
@@ -1193,7 +1196,7 @@ async function runFoundationChecks() {
   const homeSave = resolveRespawnSavePoint(2, { x: 24, z: -18 });
   assert.deepEqual({ x: homeSave.x, z: homeSave.z, isHome: homeSave.isHome }, { x: 24, z: -18, isHome: true });
 
-  // 7. Kontrak Auto Kumpul & Auto Berburu (Manual vs Gather vs Hunt vs Both)
+  // 7. Kontrak Auto Kumpul, Auto Gali, Auto Berburu & Auto Semua (Alam Bebas + Dalam Gua)
   const sampleNodes = [
     { id: 'n-collected', wx: 1, wz: 1, collected: true },
     { id: 'n-near', wx: 6, wz: 0, collected: false },
@@ -1207,16 +1210,40 @@ async function runFoundationChecks() {
   assert.equal(selectNextAutoTarget('manual', 0, 0, 160, sampleNodes, sampleAnimals), null);
   assert.equal(selectNextAutoTarget('gather', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'n-near');
   assert.equal(selectNextAutoTarget('hunt', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'a-aggro');
-  // Saat mode 'both' dan ada hewan aggro dalam <=12m, dahulukan hewan aggro
-  assert.equal(selectNextAutoTarget('both', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'a-aggro');
-  // Saat hewan tidak aggro & jauh, mode 'both' memilih sumber daya terdekat
+  assert.equal(selectNextAutoTarget('mine', 0, 0, 160, sampleNodes, sampleAnimals), null);
+  // Saat mode 'all' dan ada hewan aggro dalam <=12m, dahulukan hewan aggro
+  assert.equal(selectNextAutoTarget('all', 0, 0, 160, sampleNodes, sampleAnimals)?.id, 'a-aggro');
+  // Saat hewan tidak aggro & jauh, mode 'all' memilih sumber daya terdekat
   const calmAnimals = [{ id: 'a-calm', wx: 20, wz: 0, health: 40, isAggro: false }];
-  assert.equal(selectNextAutoTarget('both', 0, 0, 160, sampleNodes, calmAnimals)?.id, 'n-near');
+  assert.equal(selectNextAutoTarget('all', 0, 0, 160, sampleNodes, calmAnimals)?.id, 'n-near');
   // Saat semua sumber daya sudah dikumpulkan, mode 'gather' mengembalikan null tanpa crash
   assert.equal(
     selectNextAutoTarget('gather', 0, 0, 160, [{ id: 'n1', wx: 2, wz: 2, collected: true }], calmAnimals),
     null,
   );
+
+  // Dalam Gua Dungeon: Auto Gali, Auto Berburu (monster & bos), serta Auto Semua
+  const caveOres = [
+    { id: 'ore-used', wx: 1, wz: 1, collected: true },
+    { id: 'ore-near', wx: 4, wz: 0, collected: false },
+  ];
+  const caveBeasts = [
+    { id: 'mob-dead', wx: 2, wz: 0, health: 0, isAggro: true },
+    { id: 'mob-aggro', wx: 6, wz: 0, health: 40, isAggro: true },
+  ];
+  const caveBoss = { wx: 0, wz: -6.5, health: 400 };
+  assert.equal(selectNextCaveAutoTarget('manual', 0, 0, caveOres, caveBeasts, caveBoss), null);
+  assert.equal(selectNextCaveAutoTarget('gather', 0, 0, caveOres, caveBeasts, caveBoss), null);
+  const caveMine = selectNextCaveAutoTarget('mine', 0, 0, caveOres, caveBeasts, caveBoss);
+  assert.equal(caveMine?.kind === 'ore' ? caveMine.id : null, 'ore-near');
+  const caveHunt = selectNextCaveAutoTarget('hunt', 0, 0, caveOres, caveBeasts, caveBoss);
+  assert.equal(caveHunt?.kind === 'beast' ? caveHunt.id : null, 'mob-aggro');
+  const caveHuntBossOnly = selectNextCaveAutoTarget('hunt', 0, 0, caveOres, [], caveBoss);
+  assert.equal(caveHuntBossOnly?.kind, 'boss');
+  const caveAllAggro = selectNextCaveAutoTarget('all', 0, 0, caveOres, caveBeasts, caveBoss);
+  assert.equal(caveAllAggro?.kind, 'beast');
+  const caveAllOreOnly = selectNextCaveAutoTarget('all', 0, 0, caveOres, [], null);
+  assert.equal(caveAllOreOnly?.kind === 'ore' ? caveAllOreOnly.id : null, 'ore-near');
 
   // 8. Kontrak Gua Tambang, Skill Menambang Bertingkat, 5 Tingkatan Rumah & Alur Cerita Kejutan
   assert.equal(isNearCaveDungeon(CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, 160), true);
@@ -1273,10 +1300,35 @@ async function runFoundationChecks() {
     assert.ok(pRoll.drops.every((d) => pintu.allowedOres.includes(d.itemId)));
   }
 
-  // Asesoris & pakaian menambah HP Maks, DEF, ATK, serta deteksi senjata jarak jauh
-  assert.ok(ACCESSORIES.length >= 6);
+  // Asesoris & pakaian menambah HP Maks, DEF, ATK, serta Tempa Asesoris Acak
+  assert.ok(ACCESSORIES.length >= 9);
+  assert.ok(RANDOM_ACCESSORY_FORGES.length >= 3);
+  const rolledSample = rollRandomCraftedAccessory('tempa_acak_rimba');
+  assert.ok(rolledSample.accessory.id !== 'tanpa-asesoris');
+  assert.ok(rolledSample.roll.hpBonus > 0 || rolledSample.roll.defenseBonus > 0 || rolledSample.roll.attackBonus > 0);
+  const customRolls = {
+    [rolledSample.accessory.id]: {
+      hpBonus: 55,
+      defenseBonus: 7,
+      attackBonus: 9,
+      focus: 'hybrid' as const,
+      rarity: 'Langka' as const,
+    },
+  };
   assert.equal(computeEffectiveMaxHealth('kain-lusuh', 'tanpa-asesoris'), 100);
   assert.ok(computeEffectiveMaxHealth('pakaian-rami', 'jimat_giok') > 150);
+  assert.ok(
+    computeEffectiveMaxHealth('kain-lusuh', rolledSample.accessory.id, customRolls) >=
+      computeEffectiveMaxHealth('kain-lusuh', rolledSample.accessory.id) + 55,
+  );
+  assert.ok(
+    computeTotalDefense('kain-lusuh', rolledSample.accessory.id, customRolls) >=
+      computeTotalDefense('kain-lusuh', rolledSample.accessory.id) + 7,
+  );
+  assert.ok(
+    computeAccessoryAttackBonus(rolledSample.accessory.id, customRolls) >=
+      computeAccessoryAttackBonus(rolledSample.accessory.id) + 9,
+  );
   assert.ok(computeTotalDefense('zirah-baja', 'sabuk_kristal') > 30);
   assert.ok(computeAccessoryAttackBonus('inti_nusantara') > 0);
   assert.equal(isRangedWeapon('senapan-uap'), true);

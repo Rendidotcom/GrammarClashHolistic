@@ -1070,12 +1070,12 @@ button:disabled {
   color: var(--muted);
 }
 
-/* Bottom-Center Ragnarok Hotbar Dock (Draggable via --dock-x/--dock-y) */
+/* Bottom-Center Ragnarok Hotbar Dock (Draggable via --hud-x/--hud-y) */
 .hud-bottom-dock {
   position: absolute;
   bottom: 14px;
   left: 50%;
-  transform: translate(calc(-50% + var(--dock-x, 0px)), var(--dock-y, 0px));
+  transform: translate(calc(-50% + var(--hud-x, 0px)), var(--hud-y, 0px));
   z-index: 13;
   display: flex;
   flex-direction: column;
@@ -1086,7 +1086,7 @@ button:disabled {
 }
 
 .hud-bottom-dock.dragging {
-  z-index: 25;
+  z-index: 28;
 }
 
 .dock-drag-handle {
@@ -4149,6 +4149,125 @@ button.dual-inv-tile.selected {
   .party-settings-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* Semua HUD Dapat Digeser Bebas Tanpa Menghalangi Layar */
+.hud-movable:not(.hud-bottom-dock):not(.world-trade-alert) {
+  transform: translate(var(--hud-x, 0px), var(--hud-y, 0px));
+}
+
+.world-trade-alert.hud-movable {
+  transform: translate(calc(-50% + var(--hud-x, 0px)), var(--hud-y, 0px));
+}
+
+.hud-movable.dragging {
+  z-index: 30;
+  cursor: grabbing;
+}
+
+.hud-movable.dragging > *,
+.world-trade-alert.hud-movable.dragging,
+.inspect-card.hud-movable.dragging {
+  outline: 1px dashed rgba(39, 211, 151, 0.65);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.62);
+}
+
+.hud-drag-grip {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  color: var(--accent) !important;
+  border-color: rgba(39, 211, 151, 0.35) !important;
+}
+
+.hud-drag-grip:hover {
+  background: rgba(39, 211, 151, 0.14);
+}
+
+.hud-movable.dragging .hud-drag-grip {
+  cursor: grabbing;
+  background: rgba(39, 211, 151, 0.24);
+}
+
+.hud-card-head-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.world-screen-bar button.hud-drag-grip {
+  padding: 0 7px;
+}
+
+.inspect-head .hud-card-head-tools button {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+
+/* Tempa Asesoris Acak (HP / DEF / ATK Random Roll) */
+.random-roll-banner {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.random-roll-banner strong {
+  display: block;
+  font-size: 13.5px;
+  color: #6ee7b7;
+}
+
+.random-roll-banner span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.random-forge-card {
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.random-forge-range {
+  margin: 8px 0 4px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.random-forge-range .tabular-nums {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.accessory-roll-badge {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

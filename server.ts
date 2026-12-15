@@ -562,6 +562,27 @@ function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
   if (Number.isFinite(Number(obj.completedDiscoveries))) {
     out.completedDiscoveries = Math.max(0, Math.min(100000, Math.floor(Number(obj.completedDiscoveries))));
   }
+  if (obj.accessoryRolls && typeof obj.accessoryRolls === 'object' && !Array.isArray(obj.accessoryRolls)) {
+    const cleanRolls: Record<string, { hpBonus: number; defenseBonus: number; attackBonus: number; focus: string; rarity: string }> = {};
+    for (const [accId, rawRoll] of Object.entries(obj.accessoryRolls as Record<string, unknown>)) {
+      if (!VALID_ACCESSORY_SET.has(accId) || accId === 'tanpa-asesoris') continue;
+      if (!rawRoll || typeof rawRoll !== 'object' || Array.isArray(rawRoll)) continue;
+      const r = rawRoll as Record<string, unknown>;
+      const hpBonus = Math.max(0, Math.min(400, Math.floor(Number(r.hpBonus) || 0)));
+      const defenseBonus = Math.max(0, Math.min(80, Math.floor(Number(r.defenseBonus) || 0)));
+      const attackBonus = Math.max(0, Math.min(80, Math.floor(Number(r.attackBonus) || 0)));
+      const focus =
+        r.focus === 'hp' || r.focus === 'def' || r.focus === 'atk' || r.focus === 'hybrid'
+          ? r.focus
+          : 'hybrid';
+      const rarity =
+        r.rarity === 'Epik' || r.rarity === 'Langka' || r.rarity === 'Bagus' || r.rarity === 'Biasa'
+          ? r.rarity
+          : 'Biasa';
+      cleanRolls[accId] = { hpBonus, defenseBonus, attackBonus, focus, rarity };
+    }
+    out.accessoryRolls = cleanRolls;
+  }
   return out;
 }
 
