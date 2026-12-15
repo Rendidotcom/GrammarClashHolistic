@@ -56,6 +56,7 @@ export type ProceduralSfxKind =
   | 'fish_cast'
   | 'fish_catch'
   | 'craft'
+  | 'mine'
   | 'level_up'
   | 'ui_click';
 
@@ -520,33 +521,41 @@ export class ProceduralBgmEngine {
     this.ambientGain.connect(this.masterGain);
     this.masterGain.connect(compressor);
 
-    // Dual-tap stereo echo / reverb ringan untuk kesan aula orkestra & alam luas
+    // Multi-tap stereo reverb lembut dengan warm lowpass agar musik terasa halus & luas tanpa gaung tajam
     this.reverbInput = ctx.createGain();
     this.reverbMixGain = ctx.createGain();
-    this.reverbMixGain.gain.setValueAtTime(0.4, ctx.currentTime);
+    this.reverbMixGain.gain.setValueAtTime(0.42, ctx.currentTime);
 
     const delayL = ctx.createDelay(1.0);
     const delayR = ctx.createDelay(1.0);
-    delayL.delayTime.setValueAtTime(0.23, ctx.currentTime);
+    const delayMid = ctx.createDelay(1.0);
+    delayL.delayTime.setValueAtTime(0.21, ctx.currentTime);
     delayR.delayTime.setValueAtTime(0.31, ctx.currentTime);
+    delayMid.delayTime.setValueAtTime(0.43, ctx.currentTime);
 
     const fbL = ctx.createGain();
     const fbR = ctx.createGain();
-    fbL.gain.setValueAtTime(0.36, ctx.currentTime);
-    fbR.gain.setValueAtTime(0.34, ctx.currentTime);
+    const fbMid = ctx.createGain();
+    fbL.gain.setValueAtTime(0.34, ctx.currentTime);
+    fbR.gain.setValueAtTime(0.32, ctx.currentTime);
+    fbMid.gain.setValueAtTime(0.22, ctx.currentTime);
 
     const wetFilter = ctx.createBiquadFilter();
     wetFilter.type = 'lowpass';
-    wetFilter.frequency.setValueAtTime(2800, ctx.currentTime);
+    wetFilter.frequency.setValueAtTime(2200, ctx.currentTime);
 
     this.reverbInput.connect(delayL);
     this.reverbInput.connect(delayR);
+    this.reverbInput.connect(delayMid);
     delayL.connect(fbL);
     fbL.connect(delayR);
     delayR.connect(fbR);
     fbR.connect(delayL);
+    delayMid.connect(fbMid);
+    fbMid.connect(delayL);
     delayL.connect(wetFilter);
     delayR.connect(wetFilter);
+    delayMid.connect(wetFilter);
     wetFilter.connect(this.reverbMixGain);
     this.reverbMixGain.connect(this.bgmGain);
 
@@ -645,15 +654,45 @@ export class ProceduralBgmEngine {
     this.fireGain.connect(this.ambientGain);
     fireSrc.start();
 
-    // 4. Kicau burung periodik pagi/siang hari (ringan via timer 3.5 detik)
+    // 4. Kicau burung + percik gemericik air alami (tetes sungai & telaga lembut)
     this.birdTimer = window.setInterval(() => {
       if (!this.isPlaying || !this.ctx || !this.ambientGain || this.volumes.muted) return;
-      if (this.ambientMix.birds < 0.08) return;
-      if (Math.random() > this.ambientMix.birds * 0.72) return;
-      this.triggerBirdChirp(this.ctx, this.ambientMix.birds);
-    }, 3400);
+      if (this.ambientMix.birds >= 0.08 && Math.random() <= this.ambientMix.birds * 0.72) {
+        this.triggerBirdChirp(this.ctx, this.ambientMix.birds);
+      }
+      if (this.ambientMix.water >= 0.14 && Math.random() <= this.ambientMix.water * 0.85) {
+        this.triggerWaterBrookDrops(this.ctx, this.ambientMix.water);
+      }
+    }, 2600);
 
     this.applyAmbientMix();
+  }
+
+  private triggerWaterBrookDrops(ctx: AudioContext, level: number): void {
+    if (!this.ambientGain) return;
+    const now = ctx.currentTime + 0.04;
+    const drops = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < drops; i += 1) {
+      const start = now + i * (0.14 + Math.random() * 0.18);
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+      const baseFreq = 680 + Math.random() * 720;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(baseFreq * 0.85, start);
+      osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.48, start + 0.065);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2100, start);
+      const amp = 0.014 * level;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(amp, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.075);
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(this.ambientGain);
+      osc.start(start);
+      osc.stop(start + 0.085);
+    }
   }
 
   private triggerBirdChirp(ctx: AudioContext, level: number): void {
@@ -963,7 +1002,7 @@ export class ProceduralBgmEngine {
     if (!ctx) return;
 
     if (kind === 'harpa') {
-      // Harpa petik: triangle hangat + overtone cepat + filter melandai
+      // Harpa petik halus: attack lembut tanpa klik + resonansi hangat
       const osc = ctx.createOscillator();
       const harmonic = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
@@ -973,13 +1012,13 @@ export class ProceduralBgmEngine {
       osc.frequency.setValueAtTime(freq, when);
       harmonic.frequency.setValueAtTime(freq * 2, when);
       filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(Math.min(5400, freq * 6), when);
-      filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.6), when + duration * 0.8);
+      filter.frequency.setValueAtTime(Math.min(4200, freq * 4.8), when);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(380, freq * 1.45), when + Math.max(0.32, duration * 0.9));
       env.gain.setValueAtTime(0.0001, when);
-      env.gain.linearRampToValueAtTime(velocity, when + 0.009);
-      env.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.28, duration));
+      env.gain.linearRampToValueAtTime(velocity, when + 0.016);
+      env.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.34, duration + 0.08));
       const harmGain = ctx.createGain();
-      harmGain.gain.setValueAtTime(0.32, when);
+      harmGain.gain.setValueAtTime(0.24, when);
       osc.connect(filter);
       harmonic.connect(harmGain);
       harmGain.connect(filter);
@@ -988,64 +1027,82 @@ export class ProceduralBgmEngine {
       if (sendToReverb && this.reverbInput) env.connect(this.reverbInput);
       osc.start(when);
       harmonic.start(when);
-      const stopAt = when + Math.max(0.3, duration + 0.04);
+      const stopAt = when + Math.max(0.36, duration + 0.1);
       osc.stop(stopAt);
       harmonic.stop(stopAt);
       return;
     }
 
     if (kind === 'seruling') {
-      // Seruling bambu/kayu: sine lembut + vibrato LFO + sentuhan napas udara halus
+      // Seruling bambu/kayu sangat halus: vibrato masuk bertahap (delayed vibrato), harmoni hangat, release sutra
       const osc = ctx.createOscillator();
+      const subOsc = ctx.createOscillator();
+      const subGain = ctx.createGain();
+      const warmthFilter = ctx.createBiquadFilter();
       const vib = ctx.createOscillator();
       const vibGain = ctx.createGain();
       const env = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq * 0.985, when);
-      osc.frequency.exponentialRampToValueAtTime(freq, when + 0.045);
 
-      vib.frequency.setValueAtTime(5.2, when);
-      vibGain.gain.setValueAtTime(freq * 0.011, when);
+      osc.type = 'sine';
+      subOsc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * 0.992, when);
+      osc.frequency.exponentialRampToValueAtTime(freq, when + 0.055);
+      subOsc.frequency.setValueAtTime(freq * 2, when);
+      subGain.gain.setValueAtTime(0.08, when);
+
+      // Vibrato pelan yang tumbuh halus setelah awal nada
+      vib.frequency.setValueAtTime(4.7, when);
+      vibGain.gain.setValueAtTime(freq * 0.002, when);
+      vibGain.gain.linearRampToValueAtTime(freq * 0.0085, when + Math.min(0.26, duration * 0.5));
       vib.connect(vibGain);
       vibGain.connect(osc.frequency);
 
-      env.gain.setValueAtTime(0.0001, when);
-      env.gain.linearRampToValueAtTime(velocity, when + 0.075);
-      env.gain.setValueAtTime(velocity * 0.86, when + Math.max(0.1, duration * 0.72));
-      env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+      warmthFilter.type = 'lowpass';
+      warmthFilter.frequency.setValueAtTime(Math.min(3400, freq * 4.2), when);
 
-      osc.connect(env);
+      const safeDur = Math.max(0.18, duration);
+      env.gain.setValueAtTime(0.0001, when);
+      env.gain.linearRampToValueAtTime(velocity, when + 0.095);
+      env.gain.setValueAtTime(velocity * 0.88, when + Math.max(0.11, safeDur * 0.72));
+      env.gain.exponentialRampToValueAtTime(0.0001, when + safeDur + 0.05);
+
+      osc.connect(warmthFilter);
+      subOsc.connect(subGain);
+      subGain.connect(warmthFilter);
+      warmthFilter.connect(env);
       env.connect(dest);
       if (sendToReverb && this.reverbInput) env.connect(this.reverbInput);
 
-      // Napas seruling lembut dari buffer pink noise
+      // Napas seruling ekstra halus agar terasa bernyawa tanpa mendesis
       if (this.noiseBuffer) {
         const breath = ctx.createBufferSource();
         breath.buffer = this.noiseBuffer;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(freq * 2, when);
-        bp.Q.setValueAtTime(4.5, when);
+        bp.frequency.setValueAtTime(freq * 1.85, when);
+        bp.Q.setValueAtTime(5.2, when);
         const bg = ctx.createGain();
         bg.gain.setValueAtTime(0.0001, when);
-        bg.gain.linearRampToValueAtTime(velocity * 0.12, when + 0.04);
-        bg.gain.exponentialRampToValueAtTime(0.0001, when + Math.min(0.22, duration));
+        bg.gain.linearRampToValueAtTime(velocity * 0.075, when + 0.055);
+        bg.gain.exponentialRampToValueAtTime(0.0001, when + Math.min(0.22, safeDur));
         breath.connect(bp);
         bp.connect(bg);
         bg.connect(dest);
         breath.start(when);
-        breath.stop(when + Math.min(0.25, duration + 0.02));
+        breath.stop(when + Math.min(0.25, safeDur + 0.02));
       }
 
       osc.start(when);
+      subOsc.start(when);
       vib.start(when);
-      osc.stop(when + duration + 0.04);
-      vib.stop(when + duration + 0.04);
+      osc.stop(when + safeDur + 0.07);
+      subOsc.stop(when + safeDur + 0.07);
+      vib.stop(when + safeDur + 0.07);
       return;
     }
 
     if (kind === 'piano') {
-      // Piano akustik lembut: fundamental + overtone ke-2 & ke-3 dengan decay percussive
+      // Piano akustik hangat: transient bulat + resonansi lembut
       const o1 = ctx.createOscillator();
       const o2 = ctx.createOscillator();
       const g2 = ctx.createGain();
@@ -1055,13 +1112,13 @@ export class ProceduralBgmEngine {
       o2.type = 'sine';
       o1.frequency.setValueAtTime(freq, when);
       o2.frequency.setValueAtTime(freq * 2, when);
-      g2.gain.setValueAtTime(0.28, when);
+      g2.gain.setValueAtTime(0.22, when);
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(Math.min(4800, freq * 5.2), when);
-      lp.frequency.exponentialRampToValueAtTime(Math.max(400, freq * 1.4), when + duration);
+      lp.frequency.setValueAtTime(Math.min(3900, freq * 4.5), when);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(360, freq * 1.35), when + duration);
       env.gain.setValueAtTime(0.0001, when);
-      env.gain.linearRampToValueAtTime(velocity, when + 0.008);
-      env.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.38, duration));
+      env.gain.linearRampToValueAtTime(velocity, when + 0.014);
+      env.gain.exponentialRampToValueAtTime(0.0001, when + Math.max(0.42, duration + 0.06));
       o1.connect(lp);
       o2.connect(g2);
       g2.connect(lp);
@@ -1070,28 +1127,28 @@ export class ProceduralBgmEngine {
       if (sendToReverb && this.reverbInput) env.connect(this.reverbInput);
       o1.start(when);
       o2.start(when);
-      o1.stop(when + Math.max(0.4, duration + 0.04));
-      o2.stop(when + Math.max(0.4, duration + 0.04));
+      o1.stop(when + Math.max(0.46, duration + 0.08));
+      o2.stop(when + Math.max(0.46, duration + 0.08));
       return;
     }
 
     if (kind === 'string') {
-      // String orkestra hangat: sawtooth lembut dengan cutoff lowpass 1120Hz agar tenang di telinga
+      // String orkestra beludru: triangle + sine choral detune dengan lowpass lembut 960Hz
       const o1 = ctx.createOscillator();
       const o2 = ctx.createOscillator();
       const lp = ctx.createBiquadFilter();
       const env = ctx.createGain();
-      o1.type = 'sawtooth';
-      o2.type = 'triangle';
+      o1.type = 'triangle';
+      o2.type = 'sine';
       o1.frequency.setValueAtTime(freq, when);
-      o2.frequency.setValueAtTime(freq * 1.0035, when);
+      o2.frequency.setValueAtTime(freq * 1.003, when);
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1120, when);
-      const attack = Math.min(0.18, duration * 0.28);
+      lp.frequency.setValueAtTime(960, when);
+      const attack = Math.min(0.22, duration * 0.3);
       env.gain.setValueAtTime(0.0001, when);
-      env.gain.linearRampToValueAtTime(velocity * 0.62, when + attack);
-      env.gain.setValueAtTime(velocity * 0.56, when + Math.max(attack + 0.02, duration * 0.78));
-      env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+      env.gain.linearRampToValueAtTime(velocity * 0.68, when + attack);
+      env.gain.setValueAtTime(velocity * 0.6, when + Math.max(attack + 0.03, duration * 0.78));
+      env.gain.exponentialRampToValueAtTime(0.0001, when + duration + 0.06);
       o1.connect(lp);
       o2.connect(lp);
       lp.connect(env);
@@ -1099,13 +1156,13 @@ export class ProceduralBgmEngine {
       if (sendToReverb && this.reverbInput) env.connect(this.reverbInput);
       o1.start(when);
       o2.start(when);
-      o1.stop(when + duration + 0.05);
-      o2.stop(when + duration + 0.05);
+      o1.stop(when + duration + 0.08);
+      o2.stop(when + duration + 0.08);
       return;
     }
 
     if (kind === 'pad_ambient') {
-      // Pad ambient lembut: sine + triangle halus dengan swell panjang
+      // Pad ambient lembut: dua sine/triangle seimbang dengan swell halus dan ekor panjang
       const o1 = ctx.createOscillator();
       const o2 = ctx.createOscillator();
       const lp = ctx.createBiquadFilter();
@@ -1113,13 +1170,13 @@ export class ProceduralBgmEngine {
       o1.type = 'sine';
       o2.type = 'triangle';
       o1.frequency.setValueAtTime(freq, when);
-      o2.frequency.setValueAtTime(freq * 0.997, when);
+      o2.frequency.setValueAtTime(freq * 0.9975, when);
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(980, when);
-      const attack = Math.min(0.65, duration * 0.35);
+      lp.frequency.setValueAtTime(860, when);
+      const attack = Math.min(0.75, duration * 0.36);
       env.gain.setValueAtTime(0.0001, when);
-      env.gain.linearRampToValueAtTime(velocity * 0.6, when + attack);
-      env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+      env.gain.linearRampToValueAtTime(velocity * 0.58, when + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, when + duration + 0.08);
       o1.connect(lp);
       o2.connect(lp);
       lp.connect(env);
@@ -1127,8 +1184,8 @@ export class ProceduralBgmEngine {
       if (sendToReverb && this.reverbInput) env.connect(this.reverbInput);
       o1.start(when);
       o2.start(when);
-      o1.stop(when + duration + 0.06);
-      o2.stop(when + duration + 0.06);
+      o1.stop(when + duration + 0.1);
+      o2.stop(when + duration + 0.1);
       return;
     }
 
@@ -1136,18 +1193,18 @@ export class ProceduralBgmEngine {
     const osc = ctx.createOscillator();
     const lp = ctx.createBiquadFilter();
     const env = ctx.createGain();
-    osc.type = 'triangle';
+    osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, when);
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(340, when);
+    lp.frequency.setValueAtTime(300, when);
     env.gain.setValueAtTime(0.0001, when);
-    env.gain.linearRampToValueAtTime(velocity, when + 0.015);
-    env.gain.exponentialRampToValueAtTime(0.0001, when + duration);
+    env.gain.linearRampToValueAtTime(velocity * 0.95, when + 0.022);
+    env.gain.exponentialRampToValueAtTime(0.0001, when + duration + 0.04);
     osc.connect(lp);
     lp.connect(env);
     env.connect(dest);
     osc.start(when);
-    osc.stop(when + duration + 0.04);
+    osc.stop(when + duration + 0.06);
   }
 
   private playPercussionHit(
@@ -1220,6 +1277,22 @@ export class ProceduralBgmEngine {
       this.playInstrument('harpa', 523.25, now, 0.18, 0.15, dest, false);
       this.playInstrument('harpa', 659.25, now + 0.07, 0.22, 0.16, dest, false);
       this.playInstrument('harpa', 783.99, now + 0.14, 0.28, 0.18, dest, false);
+      return;
+    }
+    if (kind === 'mine') {
+      // Bunyi beliung menghantam batu + kilau kristal gua
+      const clang = ctx.createOscillator();
+      const clangGain = ctx.createGain();
+      clang.type = 'triangle';
+      clang.frequency.setValueAtTime(980, now);
+      clang.frequency.exponentialRampToValueAtTime(410, now + 0.11);
+      clangGain.gain.setValueAtTime(0.18, now);
+      clangGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      clang.connect(clangGain);
+      clangGain.connect(dest);
+      clang.start(now);
+      clang.stop(now + 0.14);
+      this.playInstrument('harpa', 1174.66, now + 0.05, 0.22, 0.11, dest, false);
       return;
     }
     if (kind === 'heal') {

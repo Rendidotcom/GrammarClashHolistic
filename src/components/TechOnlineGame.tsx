@@ -13,6 +13,8 @@ import {
   EyeOff,
   Fish,
   Flame,
+  Gavel,
+  Gem,
   Hammer,
   Hand,
   Heart,
@@ -28,10 +30,12 @@ import {
   Minimize,
   Minimize2,
   Moon,
+  Move,
   Package,
   Pickaxe,
   Repeat,
   Rocket,
+  ScrollText,
   Send,
   ShieldCheck,
   SlidersHorizontal,
@@ -42,6 +46,7 @@ import {
   Sun,
   Sunset,
   Swords,
+  ThumbsUp,
   Trash2,
   Trophy,
   Users,
@@ -72,6 +77,12 @@ import {
   getToolHarvestBonus,
   HOME_BLUEPRINTS,
   ITEMS,
+  MAX_MINING_LEVEL,
+  MINING_ORE_TIERS,
+  miningLevelFromXp,
+  miningXpForLevel,
+  rollMiningYield,
+  STORY_CHAPTERS,
   TECHNOLOGIES,
   TOOL_ORDER,
   VEHICLE_BLUEPRINTS,
@@ -81,6 +92,8 @@ import {
   type CraftingRecipe,
   type ElementalSkillId,
   type PlayerProfile,
+  type StoryChapter,
+  type StoryChoice,
   type StrangeFishId,
   type Technology,
   type WildBeastId,
@@ -100,6 +113,7 @@ import { useGameAudio } from '../hooks/useGameAudio';
 import { serverApiUrl } from '../services/serverApi';
 import { RESOURCE_NAMES } from './worldModels';
 import {
+  CAVE_DUNGEON_POS,
   isInRiver,
   resolveRespawnSavePoint,
   riverCenterZ,
@@ -111,6 +125,7 @@ import {
 const STORAGE_KEY = 'techonline_earth_profiles_v2';
 const ACTIVE_KEY = 'techonline_earth_active_v2';
 const ACTIVE_TOKEN_KEY = 'techonline_earth_token_v2';
+const DOCK_OFFSET_KEY = 'techonline_dock_offset_v1';
 
 type TabKey = 'dunia' | 'tempa' | 'peradaban' | 'alam' | 'bursa' | 'rumah';
 type CraftFilter = 'semua' | 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian';
@@ -147,6 +162,10 @@ function createProfile(id: string, name: string): PlayerProfile {
     discoveredExperiments: [],
     discoveredFish: [],
     discoveredBeasts: [],
+    miningLevel: 1,
+    miningXp: 0,
+    discoveredOres: [],
+    completedStories: [],
     homeTier: 0,
     homePos: null,
     ownedVehicles: [],
@@ -243,6 +262,10 @@ function loadProfiles(): Record<string, PlayerProfile> {
         discoveredExperiments: saved.discoveredExperiments || [],
         discoveredFish: saved.discoveredFish || [],
         discoveredBeasts: saved.discoveredBeasts || [],
+        miningLevel: typeof saved.miningLevel === 'number' ? Math.max(1, saved.miningLevel) : 1,
+        miningXp: typeof saved.miningXp === 'number' ? Math.max(0, saved.miningXp) : 0,
+        discoveredOres: saved.discoveredOres || [],
+        completedStories: saved.completedStories || [],
         ownedVehicles: saved.ownedVehicles || [],
       };
       const existing = normalized[cleanId];
@@ -256,6 +279,19 @@ function loadProfiles(): Record<string, PlayerProfile> {
     return normalized;
   } catch {
     return {};
+  }
+}
+
+function loadSavedDockOffset(): { x: number; y: number } {
+  try {
+    const raw = safeGetStorage(DOCK_OFFSET_KEY);
+    if (!raw) return { x: 0, y: 0 };
+    const parsed = JSON.parse(raw) as { x?: number; y?: number };
+    const x = typeof parsed.x === 'number' && Number.isFinite(parsed.x) ? Math.max(-240, Math.min(240, parsed.x)) : 0;
+    const y = typeof parsed.y === 'number' && Number.isFinite(parsed.y) ? Math.max(-420, Math.min(24, parsed.y)) : 0;
+    return { x, y };
+  } catch {
+    return { x: 0, y: 0 };
   }
 }
 
@@ -279,6 +315,34 @@ function computeResourceScore(profile: PlayerProfile): number {
   const sumBucket = (bucket: Record<string, number>) =>
     Object.entries(bucket).reduce((acc, [id, qty]) => acc + (ITEMS[id]?.baseValue || 15) * qty, 0);
   return sumBucket(profile.inventory) + sumBucket(profile.vault) + profile.coins + profile.homeTier * 400 + profile.unlockedTechs.length * 180;
+}
+
+function FishSvgPreview({ fishId }: { fishId: string }) {
+  const spec = FISH_SPECIES.find((f) => f.id === fishId) || FISH_SPECIES[0];
+  const bodyFill = `#${spec.colorHex.toString(16).padStart(6, '0')}`;
+  const finFill = `#${spec.accentHex.toString(16).padStart(6, '0')}`;
+  return (
+    <svg viewBox="0 0 120 64" className="fish-aquarium-svg" aria-hidden="true">
+      <rect x="2" y="2" width="116" height="60" rx="9" fill="#071a1c" stroke="rgba(125,211,252,0.28)" />
+      <circle cx="20" cy="18" r="2.2" fill="rgba(186,230,253,0.45)" />
+      <circle cx="27" cy="13" r="1.4" fill="rgba(186,230,253,0.35)" />
+      <circle cx="96" cy="20" r="2" fill="rgba(186,230,253,0.4)" />
+      <path d="M16 58 Q26 42 32 58 M92 58 Q99 44 106 58" stroke="#1d6f5c" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+      <polygon points="34,33 20,23 24,33 20,43" fill={finFill} />
+      <ellipse cx="60" cy="33" rx="25" ry="13" fill={bodyFill} />
+      <path d="M48 21 L60 12 L68 21 Z" fill={finFill} />
+      <path d="M44 33 Q58 28 73 33" stroke="rgba(255,255,255,0.45)" strokeWidth="2" fill="none" />
+      <circle cx="75" cy="30" r="3" fill="#041012" />
+      <circle cx="76" cy="29" r="1.1" fill="#ffffff" />
+    </svg>
+  );
+}
+
+function formatCountdownMs(msLeft: number): string {
+  const totalSec = Math.max(0, Math.floor(msLeft / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
 function AppLogo() {
@@ -833,12 +897,13 @@ export function TechOnlineGame() {
   const shellRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<WorldSceneHandle>(null);
   const isCompactScreen = typeof window !== 'undefined' && window.innerWidth <= 820;
+  const isSmallPhone = typeof window !== 'undefined' && window.innerWidth <= 640;
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [isStageExpanded, setIsStageExpanded] = useState(false);
   const [hudHidden, setHudHidden] = useState(false);
   const [infoMinimized, setInfoMinimized] = useState(isCompactScreen);
-  const [radarMinimized, setRadarMinimized] = useState(false);
-  const [vitalsMinimized, setVitalsMinimized] = useState(false);
+  const [radarMinimized, setRadarMinimized] = useState(isSmallPhone);
+  const [vitalsMinimized, setVitalsMinimized] = useState(isSmallPhone);
   const [chatOpen, setChatOpen] = useState(!isCompactScreen);
   const [chatChannel, setChatChannel] = useState<ChatChannel>('dunia');
   const [chatInput, setChatInput] = useState('');
@@ -846,6 +911,14 @@ export function TechOnlineGame() {
   const [weatherMode, setWeatherMode] = useState<WeatherMode>('auto');
   const [bloomEnabled, setBloomEnabled] = useState(true);
   const [autoMode, setAutoMode] = useState<AutoActionMode>('manual');
+  const [dockOffset, setDockOffset] = useState<{ x: number; y: number }>(() => loadSavedDockOffset());
+  const [dockDragging, setDockDragging] = useState(false);
+  const dockDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
   const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [combatState, setCombatState] = useState<{ active: boolean; boss: boolean }>({
     active: false,
@@ -862,6 +935,8 @@ export function TechOnlineGame() {
     nearestLabel: null,
     nearestPondName: 'Telaga Teratai Desa Damai',
     nearestPondDist: 15,
+    nearCave: false,
+    caveDist: 46,
     nearbyNodes: [],
     pondCoords: [],
   });
@@ -876,7 +951,12 @@ export function TechOnlineGame() {
   const [quizChoice, setQuizChoice] = useState<number | null>(null);
   const [quizFeedback, setQuizFeedback] = useState<string>('');
 
-  // Marketplace & Trade state
+  // Storyline Surprise Modal
+  const [activeStory, setActiveStory] = useState<StoryChapter | null>(null);
+  const [storyOutcome, setStoryOutcome] = useState<{ choiceLabel: string; twistText: string } | null>(null);
+  const dismissedStoriesRef = useRef<Set<string>>(new Set());
+
+  // Marketplace, Fish Gallery & Live Auction state
   const [marketSellItem, setMarketSellItem] = useState('kayu');
   const [marketSellQty, setMarketSellQty] = useState(1);
   const [marketSellPrice, setMarketSellPrice] = useState(15);
@@ -891,6 +971,14 @@ export function TechOnlineGame() {
   const [liveTradeModalOpen, setLiveTradeModalOpen] = useState(false);
   const [tradeDeskMode, setTradeDeskMode] = useState<'trade' | 'parcel'>('trade');
   const [coinCategory, setCoinCategory] = useState<'semua' | CoinExchangeOffer['category']>('semua');
+  const [galleryFishId, setGalleryFishId] = useState<string>('');
+  const [galleryCaption, setGalleryCaption] = useState('');
+  const [donateCustomMap, setDonateCustomMap] = useState<Record<string, number>>({});
+  const [auctionFishId, setAuctionFishId] = useState<string>('');
+  const [auctionStartPrice, setAuctionStartPrice] = useState(25);
+  const [auctionDurationMin, setAuctionDurationMin] = useState(2);
+  const [auctionBidInputs, setAuctionBidInputs] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const currentEra = useMemo(
     () => (profile ? getPlayerEra(profile.unlockedTechs) : 'kegelapan'),
@@ -925,6 +1013,10 @@ export function TechOnlineGame() {
             discoveredExperiments: profile.discoveredExperiments,
             discoveredFish: profile.discoveredFish || [],
             discoveredBeasts: profile.discoveredBeasts || [],
+            miningLevel: profile.miningLevel || 1,
+            miningXp: profile.miningXp || 0,
+            discoveredOres: profile.discoveredOres || [],
+            completedStories: profile.completedStories || [],
             ownedVehicles: profile.ownedVehicles,
             completedDiscoveries: profile.completedDiscoveries,
           }
@@ -968,7 +1060,10 @@ export function TechOnlineGame() {
         : timeMode;
     const distToVillageFire = Math.hypot(worldHud.playerX - 0, worldHud.playerZ - -4.4);
     const nearMine =
+      worldHud.nearCave ||
       worldHud.nearestLabel?.toLowerCase().includes('emas') ||
+      worldHud.nearestLabel?.toLowerCase().includes('perak') ||
+      worldHud.nearestLabel?.toLowerCase().includes('berlian') ||
       worldHud.nearestLabel?.toLowerCase().includes('batu bara') ||
       worldHud.nearestLabel?.toLowerCase().includes('kuarsa');
 
@@ -996,6 +1091,7 @@ export function TechOnlineGame() {
     worldHud.playerX,
     worldHud.playerZ,
     worldHud.nearestPondDist,
+    worldHud.nearCave,
     worldHud.nearestLabel,
     audio.updateWorldContext,
   ]);
@@ -1194,6 +1290,10 @@ export function TechOnlineGame() {
                 discoveredExperiments: localSaved.discoveredExperiments,
                 discoveredFish: localSaved.discoveredFish || [],
                 discoveredBeasts: localSaved.discoveredBeasts || [],
+                miningLevel: localSaved.miningLevel || 1,
+                miningXp: localSaved.miningXp || 0,
+                discoveredOres: localSaved.discoveredOres || [],
+                completedStories: localSaved.completedStories || [],
                 ownedVehicles: localSaved.ownedVehicles,
                 completedDiscoveries: localSaved.completedDiscoveries,
               }
@@ -1243,6 +1343,16 @@ export function TechOnlineGame() {
       const mergedBeasts = Array.from(
         new Set([...(baseProfile.discoveredBeasts || []), ...(Array.isArray(snap.discoveredBeasts) ? snap.discoveredBeasts : [])]),
       ) as WildBeastId[];
+      const mergedOres = Array.from(
+        new Set([...(baseProfile.discoveredOres || []), ...(Array.isArray(snap.discoveredOres) ? snap.discoveredOres : [])]),
+      );
+      const mergedStories = Array.from(
+        new Set([...(baseProfile.completedStories || []), ...(Array.isArray(snap.completedStories) ? snap.completedStories : [])]),
+      );
+      const mergedMiningXp = Math.max(
+        baseProfile.miningXp || 0,
+        typeof snap.miningXp === 'number' ? snap.miningXp : 0,
+      );
       const mergedProfile: PlayerProfile = {
         ...baseProfile,
         id: cleanId,
@@ -1270,6 +1380,14 @@ export function TechOnlineGame() {
             : baseProfile.discoveredExperiments,
         discoveredFish: mergedFish,
         discoveredBeasts: mergedBeasts,
+        miningXp: mergedMiningXp,
+        miningLevel: Math.max(
+          baseProfile.miningLevel || 1,
+          typeof snap.miningLevel === 'number' ? snap.miningLevel : 1,
+          miningLevelFromXp(mergedMiningXp),
+        ),
+        discoveredOres: mergedOres,
+        completedStories: mergedStories,
         ownedVehicles:
           Array.isArray(snap.ownedVehicles) && snap.ownedVehicles.length > baseProfile.ownedVehicles.length
             ? snap.ownedVehicles
@@ -1419,21 +1537,102 @@ export function TechOnlineGame() {
     if (!profile) return;
     const bonus = getToolHarvestBonus(profile.equippedTool);
     const amount = bonus;
+    const isOre =
+      type === 'batu' ||
+      type === 'batu_bara' ||
+      type === 'bijih_besi' ||
+      type === 'bijih_tembaga' ||
+      type === 'perak' ||
+      type === 'kuarsa' ||
+      type === 'bijih_emas' ||
+      type === 'berlian';
     const xpGain =
-      (type === 'kuarsa' || type === 'bijih_emas' ? 32 : type === 'bijih_besi' || type === 'bijih_tembaga' || type === 'batu_bara' ? 20 : 12) +
+      (type === 'berlian'
+        ? 55
+        : type === 'perak' || type === 'kuarsa' || type === 'bijih_emas'
+          ? 32
+          : type === 'bijih_besi' || type === 'bijih_tembaga' || type === 'batu_bara'
+            ? 20
+            : 12) +
       (bonus - 1) * 4;
+    const miningGain = isOre ? 10 + amount * 3 : 0;
 
     updateProfile((current) => {
       const nextXp = current.xp + xpGain;
+      const nextMiningXp = (current.miningXp || 0) + miningGain;
+      const nextMiningLevel = Math.max(current.miningLevel || 1, miningLevelFromXp(nextMiningXp));
+      const nextOres = isOre
+        ? Array.from(new Set([...(current.discoveredOres || []), type]))
+        : current.discoveredOres || [];
       return {
         ...current,
         inventory: { ...current.inventory, [type]: (current.inventory[type] || 0) + amount },
         xp: nextXp,
         level: levelFromXp(nextXp),
+        miningXp: nextMiningXp,
+        miningLevel: nextMiningLevel,
+        discoveredOres: nextOres,
         stamina: Math.max(5, current.stamina - 2),
       };
     });
     setToast(`+${amount} ${RESOURCE_NAMES[type]} (+${xpGain} XP)`);
+  };
+
+  const handleCaveMine = (nearCave: boolean, nodeType?: ResourceType) => {
+    if (!profile) return;
+    if (!nearCave && !nodeType) {
+      setToast(
+        `Menuju Gua Tambang di (${CAVE_DUNGEON_POS.wx}, ${CAVE_DUNGEON_POS.wz}) — berjarak ${worldHud.caveDist}m dari posisimu untuk menggali mineral!`,
+      );
+      return;
+    }
+    const prevMiningLevel = Math.max(1, profile.miningLevel || 1);
+    const preferredOre = (
+      nodeType && MINING_ORE_TIERS.some((t) => t.itemId === nodeType) ? nodeType : undefined
+    ) as (typeof MINING_ORE_TIERS)[number]['itemId'] | undefined;
+    const roll = rollMiningYield(prevMiningLevel, profile.equippedTool, nearCave, preferredOre);
+
+    audio.playSfx('mine');
+    let leveledMiningTo = prevMiningLevel;
+    updateProfile((current) => {
+      const inv = { ...current.inventory };
+      const oreSet = new Set(current.discoveredOres || []);
+      for (const drop of roll.drops) {
+        inv[drop.itemId] = (inv[drop.itemId] || 0) + drop.amount;
+        oreSet.add(drop.itemId);
+      }
+      const nextMiningXp = (current.miningXp || 0) + roll.gainedMiningXp;
+      const nextMiningLevel = Math.max(prevMiningLevel, miningLevelFromXp(nextMiningXp));
+      leveledMiningTo = nextMiningLevel;
+      const xpGain = Math.round(roll.gainedMiningXp * 0.85);
+      const nextXp = current.xp + xpGain;
+      const nextLevel = levelFromXp(nextXp);
+      if (nextMiningLevel > prevMiningLevel || nextLevel > current.level) {
+        audio.playSfx('level_up');
+      }
+      return {
+        ...current,
+        inventory: inv,
+        miningXp: nextMiningXp,
+        miningLevel: nextMiningLevel,
+        discoveredOres: Array.from(oreSet),
+        xp: nextXp,
+        level: nextLevel,
+        stamina: Math.max(5, current.stamina - 3),
+      };
+    });
+
+    const summary = roll.drops.map((d) => `+${d.amount} ${d.name}`).join(', ');
+    if (leveledMiningTo > prevMiningLevel) {
+      const newlyUnlocked = MINING_ORE_TIERS.filter((t) => t.requiredMiningLevel === leveledMiningTo)
+        .map((t) => t.name)
+        .join(' & ');
+      setToast(
+        `⛏️ Gali Gua: ${summary}! SKILL TAMBANG NAIK ke Lv.${leveledMiningTo}${newlyUnlocked ? ` (Terbuka: ${newlyUnlocked}!)` : ''}`,
+      );
+    } else {
+      setToast(`⛏️ Hasil Gali Gua: ${summary} (+${roll.gainedMiningXp} XP Tambang · Lv.${prevMiningLevel})`);
+    }
   };
 
   const interactWithFarmPlot = (plotId: string) => {
@@ -2175,8 +2374,149 @@ export function TechOnlineGame() {
     if (!inventoryKeys.includes(postItem)) setPostItem(inventoryKeys[0]);
   }, [profile, inventoryKeys.join(','), marketSellItem, tradeItem, postItem]);
 
+  const ownedFishIds = useMemo(
+    () =>
+      profile
+        ? FISH_SPECIES.map((f) => f.id).filter((id) => (profile.inventory[id] || 0) > 0)
+        : [],
+    [profile],
+  );
+
   useEffect(() => {
-    if (!profile || activeTab !== 'dunia' || activeQuizTech) return;
+    if (!profile) return;
+    if (ownedFishIds.length === 0) {
+      if (galleryFishId !== '') setGalleryFishId('');
+      if (auctionFishId !== '') setAuctionFishId('');
+      return;
+    }
+    if (!ownedFishIds.includes(galleryFishId as StrangeFishId)) setGalleryFishId(ownedFishIds[0]);
+    if (!ownedFishIds.includes(auctionFishId as StrangeFishId)) setAuctionFishId(ownedFishIds[0]);
+  }, [profile, ownedFishIds.join(','), galleryFishId, auctionFishId]);
+
+  useEffect(() => {
+    if (activeTab !== 'bursa') return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTab]);
+
+  // Storyline Surprise Trigger Effect
+  useEffect(() => {
+    if (!profile || activeStory || activeQuizTech || liveTradeModalOpen) return;
+    const done = new Set(profile.completedStories || []);
+    const inv = profile.inventory || {};
+    const ores = profile.discoveredOres || [];
+    const checks: Array<{ id: string; ready: boolean }> = [
+      { id: 'story_lentera_desa', ready: worldHud.nearestPondDist < 14 || profile.xp >= 24 },
+      { id: 'story_gua_bergema', ready: worldHud.nearCave || (profile.miningXp || 0) >= 10 },
+      { id: 'story_ikan_bercahaya', ready: (profile.discoveredFish || []).length >= 1 },
+      { id: 'story_niaga_nusantara', ready: profile.homeTier >= 1 },
+      {
+        id: 'story_harta_berlian',
+        ready:
+          ores.includes('perak') ||
+          ores.includes('berlian') ||
+          (inv.perak || 0) > 0 ||
+          (inv.berlian || 0) > 0,
+      },
+      {
+        id: 'story_era_digital_toko',
+        ready: profile.homeTier >= 4 || currentEra === 'digital' || currentEra === 'mutakhir',
+      },
+    ];
+    const match = checks.find((c) => c.ready && !done.has(c.id) && !dismissedStoriesRef.current.has(c.id));
+    if (!match) return;
+    const chapter = STORY_CHAPTERS.find((ch) => ch.id === match.id);
+    if (chapter) {
+      setStoryOutcome(null);
+      setActiveStory(chapter);
+      audio.playSfx('level_up');
+    }
+  }, [
+    profile,
+    activeStory,
+    activeQuizTech,
+    liveTradeModalOpen,
+    worldHud.nearestPondDist,
+    worldHud.nearCave,
+    currentEra,
+  ]);
+
+  const handleStoryChoice = (chapter: StoryChapter, choice: StoryChoice) => {
+    if (!profile) return;
+    const alreadyDone = (profile.completedStories || []).includes(chapter.id);
+    if (!alreadyDone) {
+      updateProfile((current) => {
+        const inv = { ...current.inventory };
+        if (choice.rewardItems) {
+          for (const [mat, qty] of Object.entries(choice.rewardItems)) {
+            inv[mat] = (inv[mat] || 0) + qty;
+          }
+        }
+        const nextXp = current.xp + (choice.rewardXp || 0);
+        const nextMiningXp = (current.miningXp || 0) + (choice.rewardMiningXp || 0);
+        const nextMiningLevel = Math.max(current.miningLevel || 1, miningLevelFromXp(nextMiningXp));
+        return {
+          ...current,
+          inventory: inv,
+          xp: nextXp,
+          level: levelFromXp(nextXp),
+          miningXp: nextMiningXp,
+          miningLevel: nextMiningLevel,
+          completedStories: Array.from(new Set([...(current.completedStories || []), chapter.id])),
+        };
+      });
+      audio.playSfx('craft');
+    }
+    setStoryOutcome({ choiceLabel: choice.label, twistText: choice.twistText });
+  };
+
+  // Draggable bottom dock pointer handlers
+  useEffect(() => {
+    if (!dockDragging) return;
+    const onMove = (e: PointerEvent) => {
+      const drag = dockDragRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      const maxX = Math.max(80, Math.round(window.innerWidth * 0.36));
+      const minY = -Math.max(180, Math.round(window.innerHeight * 0.62));
+      const next = {
+        x: Math.max(-maxX, Math.min(maxX, Math.round(drag.originX + dx))),
+        y: Math.max(minY, Math.min(18, Math.round(drag.originY + dy))),
+      };
+      setDockOffset(next);
+    };
+    const onUp = () => {
+      setDockDragging(false);
+      dockDragRef.current = null;
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [dockDragging]);
+
+  useEffect(() => {
+    safeSetStorage(DOCK_OFFSET_KEY, JSON.stringify(dockOffset));
+  }, [dockOffset]);
+
+  const startDockDrag = (e: React.PointerEvent<HTMLElement>) => {
+    e.preventDefault();
+    dockDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: dockOffset.x,
+      originY: dockOffset.y,
+    };
+    setDockDragging(true);
+  };
+
+  useEffect(() => {
+    if (!profile || activeTab !== 'dunia' || activeQuizTech || activeStory) return;
     const onHotkey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -2193,6 +2533,8 @@ export function TechOnlineGame() {
         }
       } else if (e.key === '7') {
         worldRef.current?.castFishingNearest();
+      } else if (e.key === 'g' || e.key === 'G') {
+        worldRef.current?.mineNearest();
       } else if (e.key === '8') {
         toggleAutoMode('gather');
       } else if (e.key === '9') {
@@ -2219,7 +2561,7 @@ export function TechOnlineGame() {
     };
     window.addEventListener('keydown', onHotkey);
     return () => window.removeEventListener('keydown', onHotkey);
-  }, [profile, activeTab, activeQuizTech, worldHud.zoneSafety, isBrowserFullscreen, isStageExpanded]);
+  }, [profile, activeTab, activeQuizTech, activeStory, worldHud.zoneSafety, isBrowserFullscreen, isStageExpanded]);
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -2524,8 +2866,9 @@ export function TechOnlineGame() {
             timeMode={timeMode}
             weatherMode={weatherMode}
             bloomEnabled={bloomEnabled}
-            autoMode={activeQuizTech ? 'manual' : autoMode}
+            autoMode={activeQuizTech || activeStory ? 'manual' : autoMode}
             onCollect={collectResource}
+            onMineAction={handleCaveMine}
             onMove={social.sendMove}
             onFarmPlot={interactWithFarmPlot}
             onDamage={takeDamage}
@@ -2626,26 +2969,31 @@ export function TechOnlineGame() {
                       }
                     >
                       {social.connectionMode === 'conflict'
-                        ? 'Konflik ID Perintis — ganti ID berbeda'
+                        ? 'Konflik ID'
                         : social.connectionMode === 'connecting'
-                          ? 'Menghubungkan ke server...'
-                          : social.connectionMode === 'http'
-                            ? `Sinkron HTTP · ${social.players.length} Pemain`
-                            : `Online · ${social.players.length} Pemain`}
+                          ? 'Menghubungkan...'
+                          : `${social.players.length} Pemain`}
                     </span>
                     <span>·</span>
                     <span className="tabular-nums">
-                      Bumi {social.worldMetrics.worldSize}×{social.worldMetrics.worldSize}m (Skala {social.worldMetrics.worldTier})
+                      Tambang Lv.{profile.miningLevel || 1}
                     </span>
                     <span>·</span>
                     <span>
-                      {worldHud.nearestLabel
-                        ? `Dekat: ${worldHud.nearestLabel} (Spasi / 1)`
-                        : worldHud.nearestPondName
-                          ? `${worldHud.nearestPondName} (${worldHud.nearestPondDist}m)`
-                          : 'Klik/WASD jelajahi dunia'}
+                      {worldHud.nearCave
+                        ? 'Di Gua Tambang! Klik Gali (G)'
+                        : worldHud.nearestLabel
+                          ? `Dekat: ${worldHud.nearestLabel} (Spasi / 1)`
+                          : worldHud.nearestPondName
+                            ? `${worldHud.nearestPondName} (${worldHud.nearestPondDist}m)`
+                            : `Gua Tambang (${CAVE_DUNGEON_POS.wx},${CAVE_DUNGEON_POS.wz}) · ${worldHud.caveDist}m`}
                     </span>
                   </div>
+                  {worldHud.nearCave && (
+                    <div className="cave-hint">
+                      Gua Tambang Mineral! Tekan <strong>Gali (G)</strong> untuk menambang sesuai Skill Tambang Lv.{profile.miningLevel || 1}.
+                    </div>
+                  )}
                   {social.connectionMode === 'conflict' && (
                     <div className="darkness-hint flex flex-wrap items-center justify-between gap-2">
                       <span>Sesi akun ini konflik atau sedang dipakai di tempat lain.</span>
@@ -3168,7 +3516,7 @@ export function TechOnlineGame() {
                     <span>·</span>
                     <span>DEF {activeArmor.defense}</span>
                     <span>·</span>
-                    <span>Panen x{getToolHarvestBonus(profile.equippedTool)}</span>
+                    <span>Tambang Lv.{profile.miningLevel || 1}</span>
                     <span>·</span>
                     <span>Tas {Object.values(profile.inventory).reduce((a, b) => a + b, 0)}</span>
                   </div>
@@ -3177,9 +3525,34 @@ export function TechOnlineGame() {
             </div>
           )}
 
-          {/* Bottom-Center Collapsible Action Hotbar */}
-          <div className="hud-bottom-dock">
+          {/* Bottom-Center Draggable & Collapsible Action Hotbar */}
+          <div
+            className={`hud-bottom-dock${dockDragging ? ' dragging' : ''}`}
+            style={{
+              ['--dock-x' as string]: `${dockOffset.x}px`,
+              ['--dock-y' as string]: `${dockOffset.y}px`,
+            }}
+          >
             <div className="hud-dock-controls">
+              <button
+                type="button"
+                className="hud-toggle-btn dock-drag-handle"
+                onPointerDown={startDockDrag}
+                title="Tahan & geser panel tombol ini ke posisi yang tidak menghalangi layar"
+              >
+                <Move size={13} />
+                <span>Geser</span>
+              </button>
+              {(dockOffset.x !== 0 || dockOffset.y !== 0) && (
+                <button
+                  type="button"
+                  className="hud-toggle-btn"
+                  onClick={() => setDockOffset({ x: 0, y: 0 })}
+                  title="Kembalikan panel ke posisi tengah bawah"
+                >
+                  <span>Reset</span>
+                </button>
+              )}
               {!hudHidden && (
                 <button
                   type="button"
@@ -3204,7 +3577,7 @@ export function TechOnlineGame() {
                     <Minimize2 size={13} />
                   )}
                   <span>
-                    {infoMinimized && radarMinimized && vitalsMinimized && !chatOpen ? 'Buka Info' : 'Ringkas Info'}
+                    {infoMinimized && radarMinimized && vitalsMinimized && !chatOpen ? 'Buka Info' : 'Ringkas'}
                   </span>
                 </button>
               )}
@@ -3229,7 +3602,7 @@ export function TechOnlineGame() {
                 title={isFullModeActive ? 'Minimize / Kembalikan Ukuran Normal' : 'Full Screen (F)'}
               >
                 {isFullModeActive ? <Minimize size={13} /> : <Maximize size={13} />}
-                <span>{isFullModeActive ? 'Minimize' : 'Full Screen'}</span>
+                <span>{isFullModeActive ? 'Minimize' : 'Full'}</span>
               </button>
               {hudHidden && autoMode !== 'manual' && (
                 <button
@@ -3239,7 +3612,7 @@ export function TechOnlineGame() {
                   title="Hentikan mode otomatis dan kembali ke Manual (0)"
                 >
                   <Square size={12} />
-                  <span>Hentikan Auto</span>
+                  <span>Stop Auto</span>
                 </button>
               )}
             </div>
@@ -3344,6 +3717,20 @@ export function TechOnlineGame() {
                   <Pickaxe size={17} />
                   <span>Kumpul</span>
                   <kbd>1</kbd>
+                </button>
+                <button
+                  type="button"
+                  className={worldHud.nearCave ? 'active cave-dig-ready' : ''}
+                  onClick={() => worldRef.current?.mineNearest()}
+                  title={
+                    worldHud.nearCave
+                      ? `Gali mineral Gua Tambang sekarang (Skill Lv.${profile.miningLevel || 1}) · Tombol G`
+                      : `Gali tambang terdekat atau menuju Gua (${CAVE_DUNGEON_POS.wx}, ${CAVE_DUNGEON_POS.wz}) · Tombol G`
+                  }
+                >
+                  <Gem size={17} />
+                  <span>{worldHud.nearCave ? 'Gali Gua' : 'Gali'}</span>
+                  <kbd>G</kbd>
                 </button>
                 <button
                   type="button"
@@ -3833,18 +4220,18 @@ export function TechOnlineGame() {
 
             <article className="surface-card">
               <div className="card-meta">
-                <span>Radius &gt; 44m</span>
+                <span>Koordinat ({CAVE_DUNGEON_POS.wx}, {CAVE_DUNGEON_POS.wz})</span>
                 <span>·</span>
-                <span>Zona Berbahaya</span>
+                <span>Skill Tambang Lv.{profile.miningLevel || 1}/{MAX_MINING_LEVEL}</span>
               </div>
-              <div className="card-icon"><AlertTriangle size={22} /></div>
-              <h3>Pegunungan Berbahaya</h3>
+              <div className="card-icon"><Gem size={22} /></div>
+              <h3>Gua Tambang & Mineral Bertingkat</h3>
               <p>
-                Dataran tinggi terjal kaya Bijih Besi, Batu Bara, Kuarsa, dan Emas—namun dijaga oleh
-                hewan buas pegunungan. Siapkan senjata dan pakaian pelindung sebelum mendaki.
+                Dekati lengkungan batu Gua Tambang Nusantara lalu klik <strong>Gali (Tombol G)</strong> untuk
+                menambang bertahap: Batu Bara, Bijih Besi (Lv.2), Perak &amp; Kuarsa (Lv.3), Emas (Lv.4), hingga <strong>Berlian (Lv.5)</strong>!
               </p>
               <div className="science-note">
-                Jika HP menipis saat mendaki, lari kembali menuju Desa Damai (0, 0) untuk berlindung.
+                XP Tambang: {profile.miningXp || 0} / {miningXpForLevel(Math.min(MAX_MINING_LEVEL, (profile.miningLevel || 1) + 1))}
               </div>
             </article>
           </section>
@@ -3852,14 +4239,48 @@ export function TechOnlineGame() {
           <section className="section-block">
             <div className="block-head">
               <div>
+                <h2><Gem size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Tingkatan Skill Menambang (Lv.{profile.miningLevel || 1}/{MAX_MINING_LEVEL})</h2>
+                <p>Semakin sering menggali di Gua Tambang ({CAVE_DUNGEON_POS.wx}, {CAVE_DUNGEON_POS.wz}), semakin tinggi level tambang dan semakin berharga mineral yang terbuka.</p>
+              </div>
+            </div>
+            <div className="mining-tier-grid">
+              {MINING_ORE_TIERS.map((tier) => {
+                const unlocked = (profile.miningLevel || 1) >= tier.requiredMiningLevel;
+                const stock = (profile.inventory[tier.itemId] || 0) + (profile.vault[tier.itemId] || 0);
+                return (
+                  <article key={tier.itemId} className={`surface-card ${unlocked ? 'highlight' : 'muted'}`}>
+                    <div className="card-meta">
+                      <span>Syarat Lv.{tier.requiredMiningLevel}</span>
+                      <span>·</span>
+                      <span>{unlocked ? 'Terbuka' : 'Terkunci'}</span>
+                    </div>
+                    <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="ore-swatch" style={{ background: tier.colorHex }} />
+                      {tier.name}
+                    </h3>
+                    <p>{tier.lore}</p>
+                    <div className="species-status-row">
+                      <span>+{tier.xpPerUnit} XP Tambang/unit</span>
+                      <span className="tabular-nums">Dimiliki: {stock}x</span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
                 <h2><Fish size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Katalog Ikan Aneh Kolam ({(profile.discoveredFish || []).length}/{FISH_SPECIES.length})</h2>
-                <p>Beragam spesies ikan air tawar bioluminesensi, transparan, hingga penghasil tegangan listrik.</p>
+                <p>Tangkap ikan unik lalu pajang di Galeri Ikan Bursa untuk menerima suka, donasi, atau lelang terbuka!</p>
               </div>
             </div>
             <div className="cards-grid three">
               {FISH_SPECIES.map((fish) => {
                 const discovered = (profile.discoveredFish || []).includes(fish.id);
                 const stock = (profile.inventory[fish.id] || 0) + (profile.vault[fish.id] || 0);
+                const bagQty = profile.inventory[fish.id] || 0;
                 return (
                   <article className={`surface-card ${discovered ? 'highlight' : ''}`} key={fish.id}>
                     <div className="card-meta">
@@ -3878,6 +4299,22 @@ export function TechOnlineGame() {
                       <span>{discovered ? 'Sudah Terpancing' : 'Belum Terpancing'}</span>
                       <span className="tabular-nums">Dimiliki: {stock}x</span>
                     </div>
+                    {bagQty > 0 && (
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => {
+                          setGalleryFishId(fish.id);
+                          setAuctionFishId(fish.id);
+                          setActiveTab('bursa');
+                          window.setTimeout(() => {
+                            document.getElementById('bursa-fish-gallery')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }, 80);
+                        }}
+                      >
+                        Pajang / Lelang di Galeri ({bagQty} di Tas)
+                      </button>
+                    )}
                   </article>
                 );
               })}
@@ -3888,7 +4325,7 @@ export function TechOnlineGame() {
             <div className="block-head">
               <div>
                 <h2><AlertTriangle size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Satwa Buas Pegunungan ({(profile.discoveredBeasts || []).length}/{WILD_BEAST_SPECIES.length})</h2>
-                <p>Hanya menetap di lereng & puncak Pegunungan Berbahaya (jauh di luar Desa Damai).</p>
+                <p>Hanya menetap di lereng &amp; puncak Pegunungan Berbahaya (jauh di luar Desa Damai).</p>
               </div>
             </div>
             <div className="cards-grid two">
@@ -3916,6 +4353,41 @@ export function TechOnlineGame() {
                       </span>
                       <span>{discovered ? 'Pernah Dihadapi' : 'Belum Dihadapi'}</span>
                     </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="section-block">
+            <div className="block-head">
+              <div>
+                <h2><ScrollText size={20} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 8 }} />Jurnal Kejutan &amp; Alur Cerita Nusantara ({(profile.completedStories || []).length}/{STORY_CHAPTERS.length})</h2>
+                <p>Setiap penemuan, gua, ikan unik, lapak usaha, hingga toko online membuka bab cerita kejutan berhadiah mineral langka.</p>
+              </div>
+            </div>
+            <div className="cards-grid three">
+              {STORY_CHAPTERS.map((ch) => {
+                const completed = (profile.completedStories || []).includes(ch.id);
+                return (
+                  <article key={ch.id} className={`surface-card ${completed ? 'highlight' : ''}`}>
+                    <div className="card-meta">
+                      <span>{ch.twistTag}</span>
+                      <span>·</span>
+                      <span>{completed ? 'Tuntas' : ch.triggerLabel}</span>
+                    </div>
+                    <h3>{ch.title}</h3>
+                    <p>{ch.narrative}</p>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() => {
+                        setStoryOutcome(null);
+                        setActiveStory(ch);
+                      }}
+                    >
+                      {completed ? 'Baca Ulang Bab' : 'Buka Kejutan Cerita'}
+                    </button>
                   </article>
                 );
               })}
@@ -4226,6 +4698,336 @@ export function TechOnlineGame() {
               </div>
             </section>
 
+            {/* Galeri Ikan Buruan & Balai Lelang Ikan Unik */}
+            <section id="bursa-fish-gallery" className="panel-box span-2 gallery-auction-panel">
+              <div className="panel-box-head">
+                <h3><Fish size={17} /> Galeri Akuarium Ikan Buruan &amp; Balai Lelang Unik</h3>
+                <span>Pajang ikan langka, terima suka &amp; donasi pemain, jual ke kurator, atau buka lelang terbuka</span>
+              </div>
+
+              <div className="gallery-forms-grid">
+                <div className="gallery-action-box">
+                  <h4>Pajang Ikan ke Galeri Publik</h4>
+                  <div className="gallery-form-row">
+                    <select value={galleryFishId} onChange={(e) => setGalleryFishId(e.target.value)}>
+                      <option value="">Pilih ikan dari tas...</option>
+                      {ownedFishIds.map((fid) => (
+                        <option key={fid} value={fid}>
+                          {itemLabel(fid)} (Stok: {profile.inventory[fid]})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      maxLength={64}
+                      value={galleryCaption}
+                      onChange={(e) => setGalleryCaption(e.target.value)}
+                      placeholder="Judul/cerita tangkapan (opsional)"
+                    />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={!galleryFishId}
+                      onClick={async () => {
+                        if (!galleryFishId) return;
+                        const res = await social.exhibitFish(galleryFishId, galleryCaption);
+                        if (res.ok) {
+                          setGalleryCaption('');
+                        } else if (res.error) {
+                          setToast(res.error);
+                        }
+                      }}
+                    >
+                      Pajang Ikan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="gallery-action-box">
+                  <h4>Buka Lelang Ikan Unik (Escrow Koin)</h4>
+                  <div className="gallery-form-row">
+                    <select value={auctionFishId} onChange={(e) => setAuctionFishId(e.target.value)}>
+                      <option value="">Pilih ikan untuk dilelang...</option>
+                      {ownedFishIds.map((fid) => (
+                        <option key={fid} value={fid}>
+                          {itemLabel(fid)} (Stok: {profile.inventory[fid]})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      min={5}
+                      max={100000}
+                      value={auctionStartPrice}
+                      onChange={(e) => setAuctionStartPrice(Math.max(5, Number(e.target.value) || 5))}
+                      aria-label="Harga pembuka lelang"
+                      placeholder="Harga awal (min. 5)"
+                    />
+                    <select
+                      value={auctionDurationMin}
+                      onChange={(e) => setAuctionDurationMin(Number(e.target.value) || 2)}
+                      aria-label="Durasi lelang"
+                    >
+                      <option value={1}>1 Menit</option>
+                      <option value={2}>2 Menit</option>
+                      <option value={5}>5 Menit</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-accept"
+                      disabled={!auctionFishId}
+                      onClick={async () => {
+                        if (!auctionFishId) return;
+                        const res = await social.createFishAuction(
+                          auctionFishId,
+                          auctionStartPrice,
+                          auctionDurationMin,
+                        );
+                        if (!res.ok && res.error) setToast(res.error);
+                      }}
+                    >
+                      <Gavel size={14} /> Buka Lelang
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="gallery-sub-head">
+                <h4>Pameran Akuarium ({social.fishExhibits.length} Ikan Dipajang)</h4>
+                <span>Setiap suka menambah +4 koin nilai jual kurator (maks. +35) · Pemain lain bisa berdonasi langsung</span>
+              </div>
+              <div className="gallery-grid">
+                {social.fishExhibits.map((ex) => {
+                  const isOwner = ex.ownerId === profile.id;
+                  const liked = ex.likes.includes(profile.id);
+                  const fishMeta = FISH_SPECIES.find((f) => f.id === ex.fishId);
+                  const customDonate = donateCustomMap[ex.id] ?? 15;
+                  const estCuratorCoins =
+                    (fishMeta?.id === 'koi_kristal'
+                      ? 95
+                      : fishMeta?.id === 'belut_listrik'
+                        ? 78
+                        : fishMeta?.id === 'nautilus_pelangi'
+                          ? 55
+                          : fishMeta?.id === 'ikan_gergaji'
+                            ? 42
+                            : fishMeta?.id === 'lele_kaca'
+                              ? 30
+                              : 22) +
+                    Math.min(35, ex.likes.length * 4);
+                  return (
+                    <article key={ex.id} className={`fish-aquarium-card ${isOwner ? 'mine' : ''}`}>
+                      <FishSvgPreview fishId={ex.fishId} />
+                      <div className="fish-card-body">
+                        <div className="card-meta">
+                          <span>{fishMeta?.rarity || 'Ikan Unik'}</span>
+                          <span>·</span>
+                          <span>Pemilik: {ex.ownerName}</span>
+                        </div>
+                        <h4>{itemLabel(ex.fishId)}</h4>
+                        {ex.caption && <p className="fish-caption">&ldquo;{ex.caption}&rdquo;</p>}
+                        <div className="fish-stats-row">
+                          <span>❤️ {ex.likes.length} Suka</span>
+                          <span className="tabular-nums">🪙 {formatCoins(ex.donationsTotal)} Donasi</span>
+                        </div>
+                        <div className="fish-actions-row">
+                          {isOwner ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-accept"
+                                onClick={async () => {
+                                  const res = await social.sellExhibitToCurator(ex.id);
+                                  if (!res.ok && res.error) setToast(res.error);
+                                }}
+                              >
+                                Jual ke Kurator (+{formatCoins(estCuratorCoins)})
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-outline"
+                                onClick={async () => {
+                                  const res = await social.withdrawExhibit(ex.id);
+                                  if (!res.ok && res.error) setToast(res.error);
+                                }}
+                              >
+                                Tarik ke Tas
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className={liked ? 'btn-accept' : 'btn-outline'}
+                                disabled={liked}
+                                onClick={async () => {
+                                  const res = await social.likeExhibit(ex.id);
+                                  if (!res.ok && res.error) setToast(res.error);
+                                }}
+                              >
+                                <ThumbsUp size={13} /> {liked ? 'Sudah Disukai' : 'Suka'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-outline"
+                                disabled={profile.coins < 10}
+                                onClick={async () => {
+                                  const res = await social.donateExhibit(ex.id, 10);
+                                  if (!res.ok && res.error) setToast(res.error);
+                                }}
+                              >
+                                Donasi 10
+                              </button>
+                              <div className="donate-custom-group">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={10000}
+                                  value={customDonate}
+                                  onChange={(e) =>
+                                    setDonateCustomMap((prev) => ({
+                                      ...prev,
+                                      [ex.id]: Math.max(1, Number(e.target.value) || 1),
+                                    }))
+                                  }
+                                  aria-label="Nominal donasi"
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={profile.coins < customDonate}
+                                  onClick={async () => {
+                                    const res = await social.donateExhibit(ex.id, customDonate);
+                                    if (!res.ok && res.error) setToast(res.error);
+                                  }}
+                                >
+                                  Kirim
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+                {social.fishExhibits.length === 0 && (
+                  <p className="empty-note">Belum ada ikan dipajang di Galeri. Tangkap ikan aneh lalu pajang agar pemain lain dapat menyukai dan berdonasi!</p>
+                )}
+              </div>
+
+              <div className="gallery-sub-head">
+                <h4>Balai Lelang Ikan Berlangsung ({social.fishAuctions.length})</h4>
+                <span>Penawar tertinggi sementara mengunci koin (escrow) dan otomatis kembali jika tersalip</span>
+              </div>
+              <div className="gallery-grid">
+                {social.fishAuctions.map((auc) => {
+                  const remainingMs = Math.max(0, auc.endsAt - nowMs);
+                  const expired = remainingMs <= 0;
+                  const isSeller = auc.sellerId === profile.id;
+                  const isHighest = auc.highestBidderId === profile.id;
+                  const minNextBid = auc.bidCount === 0 ? auc.startingPrice : auc.highestBid + 5;
+                  const bidVal = auctionBidInputs[auc.id] ?? minNextBid;
+                  return (
+                    <article key={auc.id} className={`auction-card ${expired ? 'ended' : ''}`}>
+                      <FishSvgPreview fishId={auc.fishId} />
+                      <div className="fish-card-body">
+                        <div className="card-meta">
+                          <span>Penjual: {auc.sellerName}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">
+                            {expired ? 'Waktu Habis' : `Sisa ${formatCountdownMs(remainingMs)}`}
+                          </span>
+                        </div>
+                        <h4>{itemLabel(auc.fishId)}</h4>
+                        <div className="fish-stats-row">
+                          <strong className="tabular-nums price-tag">
+                            {formatCoins(auc.highestBid)} Koin ({auc.bidCount} tawar)
+                          </strong>
+                          <span>
+                            {auc.highestBidderName
+                              ? isHighest
+                                ? 'Tertinggi: Kamu'
+                                : `Tertinggi: ${auc.highestBidderName}`
+                              : 'Belum ada penawar'}
+                          </span>
+                        </div>
+                        <div className="fish-actions-row">
+                          {expired ? (
+                            <button
+                              type="button"
+                              className="btn-accept"
+                              onClick={async () => {
+                                const res = await social.settleFishAuction(auc.id);
+                                if (!res.ok && res.error) setToast(res.error);
+                              }}
+                            >
+                              {auc.bidCount > 0 ? 'Selesaikan & Serahkan' : 'Tutup Lelang'}
+                            </button>
+                          ) : isSeller ? (
+                            <button
+                              type="button"
+                              className="btn-outline"
+                              disabled={auc.bidCount > 0}
+                              onClick={async () => {
+                                const res = await social.settleFishAuction(auc.id);
+                                if (!res.ok && res.error) setToast(res.error);
+                              }}
+                            >
+                              {auc.bidCount > 0 ? 'Menunggu Lelang Selesai' : 'Batalkan Lelang'}
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-outline"
+                                disabled={profile.coins < minNextBid}
+                                onClick={async () => {
+                                  const res = await social.bidFishAuction(auc.id, minNextBid);
+                                  if (!res.ok && res.error) setToast(res.error);
+                                }}
+                              >
+                                Tawar Cepat {formatCoins(minNextBid)}
+                              </button>
+                              <div className="donate-custom-group">
+                                <input
+                                  type="number"
+                                  min={minNextBid}
+                                  max={1000000}
+                                  value={bidVal}
+                                  onChange={(e) =>
+                                    setAuctionBidInputs((prev) => ({
+                                      ...prev,
+                                      [auc.id]: Math.max(minNextBid, Number(e.target.value) || minNextBid),
+                                    }))
+                                  }
+                                  aria-label="Nominal tawar"
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={profile.coins < bidVal || bidVal < minNextBid}
+                                  onClick={async () => {
+                                    const res = await social.bidFishAuction(auc.id, bidVal);
+                                    if (!res.ok && res.error) setToast(res.error);
+                                  }}
+                                >
+                                  Tawar
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+                {social.fishAuctions.length === 0 && (
+                  <p className="empty-note">Belum ada lelang ikan terbuka saat ini. Buka lelang ikan unikmu di atas!</p>
+                )}
+              </div>
+            </section>
+
             {/* Direct Trade & Parcel Post — Meja 2 Layar Inventori */}
             <section id="bursa-direct-trade" className="panel-box span-2">
               <div className="panel-box-head">
@@ -4303,8 +5105,8 @@ export function TechOnlineGame() {
           <section className="section-block">
             <div className="block-head">
               <div>
-                <h2>Konstruksi Rumah Pemukiman</h2>
-                <p>Dibangun langsung dari kayu, batu, bata, baja, hingga panel surya di lahan kosong pilihanmu.</p>
+                <h2>Evolusi Hunian &amp; Usaha: Tikar → Kios → Warung → Ruko → Toko Online</h2>
+                <p>Mulai dari lapak tikar &amp; vending sederhana hingga membangun ruko modern bertingkat dan pusat Toko Online sesuai perkembangan teknologi.</p>
               </div>
               {profile.homePos && (
                 <div className="flex flex-wrap gap-2">
@@ -4543,6 +5345,73 @@ export function TechOnlineGame() {
                 Verifikasi & Temukan
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Storyline Surprise Modal */}
+      {activeStory && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="story-modal-title">
+          <div className="story-modal">
+            <div className="quiz-head">
+              <span>{activeStory.twistTag} · {activeStory.triggerLabel}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  dismissedStoriesRef.current.add(activeStory.id);
+                  setActiveStory(null);
+                  setStoryOutcome(null);
+                }}
+                aria-label="Tutup cerita"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <h2 id="story-modal-title">{activeStory.title}</h2>
+            <p className="story-narrative">{activeStory.narrative}</p>
+
+            {storyOutcome ? (
+              <div className="story-outcome-box">
+                <strong>Pilihanmu: {storyOutcome.choiceLabel}</strong>
+                <p>{storyOutcome.twistText}</p>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    dismissedStoriesRef.current.add(activeStory.id);
+                    setActiveStory(null);
+                    setStoryOutcome(null);
+                  }}
+                >
+                  Lanjutkan Petualangan
+                </button>
+              </div>
+            ) : (
+              <div className="quiz-options">
+                {activeStory.choices.map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => handleStoryChoice(activeStory, ch)}
+                  >
+                    <strong>{ch.label}</strong>
+                    <span className="story-reward-preview">
+                      {[
+                        ch.rewardItems
+                          ? Object.entries(ch.rewardItems)
+                              .map(([k, q]) => `+${q} ${itemLabel(k)}`)
+                              .join(', ')
+                          : '',
+                        ch.rewardXp ? `+${ch.rewardXp} XP` : '',
+                        ch.rewardMiningXp ? `+${ch.rewardMiningXp} XP Tambang` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

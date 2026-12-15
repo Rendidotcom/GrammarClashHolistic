@@ -52,6 +52,33 @@ export interface StoredMarketListing {
   createdAt: string;
 }
 
+export interface StoredFishExhibit {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  fishId: string;
+  caption: string;
+  likes: string[];
+  donationsTotal: number;
+  donorsCount: number;
+  createdAt: string;
+}
+
+export interface StoredFishAuction {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  fishId: string;
+  startingPrice: number;
+  highestBid: number;
+  highestBidderId: string | null;
+  highestBidderName: string | null;
+  bidCount: number;
+  endsAt: number;
+  status: 'open' | 'settled';
+  createdAt: string;
+}
+
 interface DiskWorldStore {
   version: 1;
   signingSecret: string;
@@ -59,6 +86,8 @@ interface DiskWorldStore {
   economies: Record<string, StoredEconomy>;
   parcels: Record<string, StoredParcel[]>;
   marketListings: StoredMarketListing[];
+  fishExhibits: StoredFishExhibit[];
+  fishAuctions: StoredFishAuction[];
   chat: StoredChatMessage[];
 }
 
@@ -77,6 +106,8 @@ let diskStore: DiskWorldStore = {
   economies: {},
   parcels: {},
   marketListings: [],
+  fishExhibits: [],
+  fishAuctions: [],
   chat: [],
 };
 
@@ -99,6 +130,8 @@ function ensureDiskLoaded(): void {
         economies: parsed.economies && typeof parsed.economies === 'object' ? parsed.economies : {},
         parcels: parsed.parcels && typeof parsed.parcels === 'object' ? parsed.parcels : {},
         marketListings: Array.isArray(parsed.marketListings) ? parsed.marketListings : [],
+        fishExhibits: Array.isArray(parsed.fishExhibits) ? parsed.fishExhibits : [],
+        fishAuctions: Array.isArray(parsed.fishAuctions) ? parsed.fishAuctions : [],
         chat: Array.isArray(parsed.chat) ? parsed.chat : [],
       };
       return;
@@ -113,6 +146,8 @@ function ensureDiskLoaded(): void {
     economies: {},
     parcels: {},
     marketListings: [],
+    fishExhibits: [],
+    fishAuctions: [],
     chat: [],
   };
   flushDiskStore();
@@ -229,6 +264,12 @@ export async function initializeDatabase(): Promise<void> {
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS pin_hash TEXT;
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS profile_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
       ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+      CREATE TABLE IF NOT EXISTS world_kv (
+        key TEXT PRIMARY KEY,
+        value JSONB NOT NULL DEFAULT '[]'::jsonb,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
 
       DO $$
       BEGIN
@@ -408,6 +449,76 @@ export function saveDiskMarketListings(listings: StoredMarketListing[]): void {
   ensureDiskLoaded();
   diskStore.marketListings = listings.map((item) => ({ ...item }));
   flushDiskStore();
+}
+
+export async function loadFishExhibits(): Promise<StoredFishExhibit[]> {
+  ensureDiskLoaded();
+  if (!pool) {
+    return (diskStore.fishExhibits || []).map((item) => ({ ...item, likes: [...(item.likes || [])] }));
+  }
+  try {
+    const result = await pool.query<{ value: StoredFishExhibit[] }>(
+      `SELECT value FROM world_kv WHERE key = 'fish_exhibits'`,
+    );
+    if (result.rows.length > 0 && Array.isArray(result.rows[0].value)) {
+      return result.rows[0].value.map((item) => ({ ...item, likes: [...(item.likes || [])] }));
+    }
+  } catch {
+    await disablePool('Gagal memuat galeri ikan PostgreSQL — beralih ke disk lokal.');
+  }
+  return (diskStore.fishExhibits || []).map((item) => ({ ...item, likes: [...(item.likes || [])] }));
+}
+
+export async function saveFishExhibits(exhibits: StoredFishExhibit[]): Promise<void> {
+  ensureDiskLoaded();
+  const normalized = exhibits.map((item) => ({ ...item, likes: [...(item.likes || [])] }));
+  diskStore.fishExhibits = normalized;
+  flushDiskStore();
+  if (!pool) return;
+  try {
+    await pool.query(
+      `INSERT INTO world_kv (key, value, updated_at) VALUES ('fish_exhibits', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(normalized)],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan galeri ikan PostgreSQL — beralih ke disk lokal.');
+  }
+}
+
+export async function loadFishAuctions(): Promise<StoredFishAuction[]> {
+  ensureDiskLoaded();
+  if (!pool) {
+    return (diskStore.fishAuctions || []).map((item) => ({ ...item }));
+  }
+  try {
+    const result = await pool.query<{ value: StoredFishAuction[] }>(
+      `SELECT value FROM world_kv WHERE key = 'fish_auctions'`,
+    );
+    if (result.rows.length > 0 && Array.isArray(result.rows[0].value)) {
+      return result.rows[0].value.map((item) => ({ ...item }));
+    }
+  } catch {
+    await disablePool('Gagal memuat lelang ikan PostgreSQL — beralih ke disk lokal.');
+  }
+  return (diskStore.fishAuctions || []).map((item) => ({ ...item }));
+}
+
+export async function saveFishAuctions(auctions: StoredFishAuction[]): Promise<void> {
+  ensureDiskLoaded();
+  const normalized = auctions.map((item) => ({ ...item }));
+  diskStore.fishAuctions = normalized;
+  flushDiskStore();
+  if (!pool) return;
+  try {
+    await pool.query(
+      `INSERT INTO world_kv (key, value, updated_at) VALUES ('fish_auctions', $1::jsonb, NOW())
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+      [JSON.stringify(normalized)],
+    );
+  } catch {
+    await disablePool('Gagal menyimpan lelang ikan PostgreSQL — beralih ke disk lokal.');
+  }
 }
 
 export async function loadPendingParcels(recipientId: string): Promise<StoredParcel[]> {

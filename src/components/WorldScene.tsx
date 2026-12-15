@@ -14,6 +14,7 @@ import {
 } from './worldEffects';
 import {
   createBroadleafTree,
+  createCaveDungeonLandmark,
   createGrassTexture,
   createPalmTree,
   createPineTree,
@@ -39,6 +40,7 @@ import {
 } from '../gameData';
 import { RESOURCE_NAMES } from './worldModels';
 import {
+  CAVE_DUNGEON_POS,
   earthCurvatureDrop,
   findNearestPond,
   getPondAt,
@@ -47,6 +49,7 @@ import {
   groundHeightAt,
   isDangerMountainZone,
   isInRiver,
+  isNearCaveDungeon,
   isPeacefulVillageZone,
   pondWaterSurfaceY,
   riverCenterZ,
@@ -100,6 +103,8 @@ export interface WorldHudSnapshot {
   nearestLabel: string | null;
   nearestPondName: string | null;
   nearestPondDist: number;
+  nearCave: boolean;
+  caveDist: number;
   nearbyNodes: Array<{ x: number; z: number; type: ResourceType }>;
   pondCoords: Array<{ id: string; x: number; z: number; name: string }>;
 }
@@ -108,6 +113,7 @@ export interface WorldSceneHandle {
   gatherNearest: () => void;
   attackNearest: () => void;
   castFishingNearest: () => void;
+  mineNearest: () => void;
   moveToHome: (homePos: { x: number; z: number }) => void;
   respawnToSafePoint: (savePos: { x: number; z: number }, label?: string) => void;
   castSkill: (skill: SkillType) => void;
@@ -133,6 +139,7 @@ interface WorldSceneProps {
   bloomEnabled?: boolean;
   autoMode?: AutoActionMode;
   onCollect: (type: ResourceType, worldPos: { x: number; z: number }) => void;
+  onMineAction?: (nearCave: boolean, nodeType?: ResourceType) => void;
   onMove: (x: number, y: number) => void;
   onFarmPlot: (plotId: string) => void;
   onDamage: (damage: number) => void;
@@ -188,6 +195,7 @@ interface SwimmingFish {
 interface PondSceneEntry {
   pond: WorldPond;
   waterMesh: THREE.Mesh;
+  rippleRing: THREE.Mesh;
   decorGroup: THREE.Group;
   waterY: number;
   fishes: SwimmingFish[];
@@ -263,6 +271,7 @@ const HORIZON_VISIBLE_RADIUS = 88;
 const SAFE_BEAST_EXCLUSION_RADIUS = 36;
 
 function detectBiome(wx: number, wz: number, worldSize: number): string {
+  if (isNearCaveDungeon(wx, wz, worldSize, 1.0)) return 'Gua Tambang Mineral Nusantara';
   const pond = getPondAt(wx, wz, worldSize);
   if (pond) return pond.name;
   const rz = riverCenterZ(wx, worldSize);
@@ -334,10 +343,16 @@ function buildResourceSpecsForWorld(worldSize: number): Array<{ id: string; type
     { id: 'core-coal-1', type: 'batu_bara', wx: 26, wz: -29 },
     { id: 'core-coal-2', type: 'batu_bara', wx: 16, wz: -26 },
     { id: 'core-coal-3', type: 'batu_bara', wx: 35, wz: -14 },
-    { id: 'core-quartz-1', type: 'kuarsa', wx: 38, wz: -28 },
+    { id: 'core-quartz-1', type: 'kuarsa', wx: 40, wz: -25 },
     { id: 'core-quartz-2', type: 'kuarsa', wx: 34, wz: -36 },
     { id: 'core-gold-1', type: 'bijih_emas', wx: 42, wz: -32 },
     { id: 'core-gold-2', type: 'bijih_emas', wx: -32, wz: -30 },
+    // Urat Mineral Gua Tambang Nusantara (Perak, Berlian, Batu Bara, Besi)
+    { id: 'cave-coal-1', type: 'batu_bara', wx: CAVE_DUNGEON_POS.wx - 4.2, wz: CAVE_DUNGEON_POS.wz + 4.4 },
+    { id: 'cave-iron-1', type: 'bijih_besi', wx: CAVE_DUNGEON_POS.wx + 4.5, wz: CAVE_DUNGEON_POS.wz + 4.0 },
+    { id: 'cave-silver-1', type: 'perak', wx: CAVE_DUNGEON_POS.wx - 2.6, wz: CAVE_DUNGEON_POS.wz + 5.6 },
+    { id: 'cave-silver-2', type: 'perak', wx: CAVE_DUNGEON_POS.wx + 3.2, wz: CAVE_DUNGEON_POS.wz + 6.0 },
+    { id: 'cave-diamond-1', type: 'berlian', wx: CAVE_DUNGEON_POS.wx + 0.4, wz: CAVE_DUNGEON_POS.wz + 6.4 },
   ];
 
   // Add planetary outer-ring resource veins dynamically as Earth expands per 10 players
@@ -392,6 +407,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     bloomEnabled = true,
     autoMode = 'manual',
     onCollect,
+    onMineAction,
     onMove,
     onFarmPlot,
     onDamage,
@@ -429,6 +445,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   const bloomEnabledRef = useRef<boolean>(bloomEnabled);
   const autoModeRef = useRef<AutoActionMode>(autoMode);
   const onCollectRef = useRef(onCollect);
+  const onMineActionRef = useRef(onMineAction);
   const onMoveRef = useRef(onMove);
   const onFarmPlotRef = useRef(onFarmPlot);
   const onDamageRef = useRef(onDamage);
@@ -458,6 +475,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
   useEffect(() => { bloomEnabledRef.current = bloomEnabled; }, [bloomEnabled]);
   useEffect(() => { autoModeRef.current = autoMode; }, [autoMode]);
   useEffect(() => { onCollectRef.current = onCollect; }, [onCollect]);
+  useEffect(() => { onMineActionRef.current = onMineAction; }, [onMineAction]);
   useEffect(() => { onMoveRef.current = onMove; }, [onMove]);
   useEffect(() => { onFarmPlotRef.current = onFarmPlot; }, [onFarmPlot]);
   useEffect(() => { onDamageRef.current = onDamage; }, [onDamage]);
@@ -474,6 +492,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     gatherNearest: () => {},
     attackNearest: () => {},
     castFishingNearest: () => {},
+    mineNearest: () => {},
     moveToHome: () => {},
     respawnToSafePoint: () => {},
     castSkill: () => {},
@@ -483,6 +502,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     gatherNearest: () => actionsRef.current.gatherNearest(),
     attackNearest: () => actionsRef.current.attackNearest(),
     castFishingNearest: () => actionsRef.current.castFishingNearest(),
+    mineNearest: () => actionsRef.current.mineNearest(),
     moveToHome: (pos) => actionsRef.current.moveToHome(pos),
     respawnToSafePoint: (pos, label) => actionsRef.current.respawnToSafePoint(pos, label),
     castSkill: (skill) => actionsRef.current.castSkill(skill),
@@ -667,6 +687,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     const villageHearthLight = new THREE.PointLight(0xff9f45, 2.6, 22, 1.6);
     scene.add(villageHearthLight);
 
+    // 3D Cave / Dungeon Mineral Landmark at CAVE_DUNGEON_POS
+    const caveDungeonLandmark = createCaveDungeonLandmark();
+    scene.add(caveDungeonLandmark);
+    const caveLanternLight = new THREE.PointLight(0x38bdf8, 1.8, 18, 1.5);
+    scene.add(caveLanternLight);
+    let pendingCaveDig = false;
+
     // Scenic Ponds & Strange Fish Containers
     const pondsGroup = new THREE.Group();
     scene.add(pondsGroup);
@@ -762,6 +789,19 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         waterMesh.userData.pondId = pond.id;
         pondsGroup.add(waterMesh);
 
+        // Cincin riak gemericik air telaga yang melebar lembut di permukaan kolam
+        const rippleRing = new THREE.Mesh(
+          new THREE.RingGeometry(pond.radius * 0.24, pond.radius * 0.28, 32),
+          new THREE.MeshBasicMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.42,
+            side: THREE.DoubleSide,
+          }),
+        );
+        rippleRing.rotation.x = -Math.PI / 2;
+        pondsGroup.add(rippleRing);
+
         const decorGroup = createPondDecor(pond);
         decorGroup.userData.pondId = pond.id;
         pondsGroup.add(decorGroup);
@@ -780,7 +820,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           };
         });
 
-        return { pond, waterMesh, decorGroup, waterY, fishes };
+        return { pond, waterMesh, rippleRing, decorGroup, waterY, fishes };
       });
 
       // 1. Trees proportional to planet area (never inside ponds or center plaza)
@@ -1128,6 +1168,20 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         }
       }
 
+      // 2b. Check 3D Cave Dungeon Landmark (walk to cave mouth & dig!)
+      if (caveDungeonLandmark.visible && raycaster.intersectObject(caveDungeonLandmark, true).length > 0) {
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        pendingPond = null;
+        pendingCaveDig = true;
+        moveTargetWX = CAVE_DUNGEON_POS.wx;
+        moveTargetWZ = wrapCoord(CAVE_DUNGEON_POS.wz + 4.8, wSize);
+        isClickMoving = true;
+        moveRing.visible = true;
+        return;
+      }
+
       // 3. Check Visible Resource Nodes
       const activeNodes = resourceNodes.filter((n) => !n.collected && n.group.visible);
       const nodeHit = raycaster.intersectObjects(activeNodes.map((n) => n.group), true)[0];
@@ -1140,6 +1194,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           pendingPlotId = null;
           pendingAnimal = null;
           pendingPond = null;
+          pendingCaveDig = false;
           moveTargetWX = node.wx;
           moveTargetWZ = node.wz;
           isClickMoving = true;
@@ -1327,6 +1382,54 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           setPondFishingDestination(bestPond);
         }
       },
+      mineNearest: () => {
+        const wSize = worldSizeRef.current;
+        if (isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5)) {
+          swingTimer = 0.4;
+          spawnPopup(playerWX, playerWZ, '⛏️ Menggali Urat Gua...', '#38bdf8');
+          onMineActionRef.current?.(true);
+          return;
+        }
+        // Cek apakah dekat mineral atau arahkan ke Gua Tambang
+        const mineralTypes = new Set<ResourceType>([
+          'batu',
+          'batu_bara',
+          'bijih_besi',
+          'bijih_tembaga',
+          'perak',
+          'kuarsa',
+          'bijih_emas',
+          'berlian',
+        ]);
+        let bestMineNode: ResourceNode | null = null;
+        let bestDist = 18;
+        for (const node of resourceNodes) {
+          if (node.collected || !mineralTypes.has(node.type)) continue;
+          const d = wrappedDistance(node.wx, node.wz, playerWX, playerWZ, wSize);
+          if (d < bestDist) {
+            bestDist = d;
+            bestMineNode = node;
+          }
+        }
+        if (bestMineNode && bestDist <= 4.5) {
+          swingTimer = 0.4;
+          spawnPopup(bestMineNode.wx, bestMineNode.wz, '⛏️ Menggali Mineral...', '#fbbf24');
+          onMineActionRef.current?.(false, bestMineNode.type);
+          return;
+        }
+        pendingNode = null;
+        pendingPlotId = null;
+        pendingAnimal = null;
+        pendingPond = null;
+        pendingCaveDig = true;
+        moveTargetWX = bestMineNode ? bestMineNode.wx : CAVE_DUNGEON_POS.wx;
+        moveTargetWZ = bestMineNode
+          ? bestMineNode.wz
+          : wrapCoord(CAVE_DUNGEON_POS.wz + 4.8, wSize);
+        isClickMoving = true;
+        moveRing.visible = true;
+        spawnPopup(playerWX, playerWZ, 'Menuju Gua Tambang...', '#38bdf8');
+      },
       moveToHome: (homePos) => {
         const wSize = worldSizeRef.current;
         pendingNode = null;
@@ -1495,15 +1598,25 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         const rz = riverCenterZ(wx, wSize);
         const rDist = Math.abs(wrapDelta(wz, rz, wSize));
-        const nearPond = pondsList.some((p) => wrappedDistance(wx, wz, p.wx, p.wz, wSize) < p.radius + 1.6);
+        const nearPond = pondsList.some((p) => wrappedDistance(wx, wz, p.wx, p.wz, wSize) < p.radius + 1.8);
+        const nearCave = wrappedDistance(wx, wz, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize) < 10.5;
+        const plazaPath =
+          wrappedDistance(wx, wz, 0, 0, wSize) < 10.5 ||
+          (Math.abs(wrapDelta(wx, 0, wSize)) < 2.2 && wrapDelta(wz, 0, wSize) > -2 && wz < riverCenterZ(0, wSize));
         if (rDist < 5.2 || nearPond) {
           _colorA.setHex(0xb8a378);
+        } else if (nearCave) {
+          _colorA.setHex(0x525b66);
+        } else if (plazaPath) {
+          _colorA.setHex(0x88816d);
         } else if (rawY > 2.8) {
           _colorA.setHex(0x6b706b);
         } else if (rawY > 1.2) {
           _colorA.setHex(0x47733c);
         } else {
-          _colorA.setHex(0x5b8f48);
+          // Variasi padang rumput subur dan lumut
+          const wave = Math.sin(wx * 0.25) * Math.cos(wz * 0.25);
+          _colorA.setHex(wave > 0.25 ? 0x4f8440 : 0x5c9149);
         }
         colors[i * 3] = _colorA.r;
         colors[i * 3 + 1] = _colorA.g;
@@ -1695,6 +1808,11 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
             onCollectRef.current(pendingNode.type, { x: pendingNode.wx, z: pendingNode.wz });
             pendingNode = null;
           }
+          if (pendingCaveDig) {
+            pendingCaveDig = false;
+            swingTimer = 0.4;
+            onMineActionRef.current?.(isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5));
+          }
           if (pendingPlotId) {
             swingTimer = 0.3;
             onFarmPlotRef.current(pendingPlotId);
@@ -1861,12 +1979,28 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         villageHearthLight.intensity = 0;
       }
 
-      // Position Scenic Ponds & Animate Swimming Strange Fish
+      // Position Cave Dungeon Mineral Landmark & flickering lantern
+      const caveRX = wrapDelta(CAVE_DUNGEON_POS.wx, playerWX, wSize);
+      const caveRZ = wrapDelta(CAVE_DUNGEON_POS.wz, playerWZ, wSize);
+      if (Math.hypot(caveRX, caveRZ) < HORIZON_VISIBLE_RADIUS) {
+        const caveY = groundHeightAt(CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize);
+        const caveDrop = earthCurvatureDrop(caveRX, caveRZ, wSize);
+        caveDungeonLandmark.visible = true;
+        caveDungeonLandmark.position.set(caveRX, caveY - caveDrop, caveRZ);
+        caveLanternLight.intensity = 1.9 + Math.sin(elapsed * 7.5) * 0.35;
+        caveLanternLight.position.set(caveRX - 1.2, caveY + 2.8 - caveDrop, caveRZ + 2.5);
+      } else {
+        caveDungeonLandmark.visible = false;
+        caveLanternLight.intensity = 0;
+      }
+
+      // Position Scenic Ponds, animated gemericik water ripples & Swimming Strange Fish
       for (const entry of pondEntries) {
         const rx = wrapDelta(entry.pond.wx, playerWX, wSize);
         const rz = wrapDelta(entry.pond.wz, playerWZ, wSize);
         const vis = Math.hypot(rx, rz) < HORIZON_VISIBLE_RADIUS;
         entry.waterMesh.visible = vis;
+        entry.rippleRing.visible = vis;
         entry.decorGroup.visible = vis;
         if (!vis) {
           for (const f of entry.fishes) f.mesh.visible = false;
@@ -1876,6 +2010,10 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const surfaceY = entry.waterY - drop;
         entry.waterMesh.position.set(rx, surfaceY + Math.sin(elapsed * 1.4 + entry.pond.wx) * 0.015, rz);
         entry.decorGroup.position.set(rx, surfaceY, rz);
+        const ripplePhase = (elapsed * 0.42 + entry.pond.wx * 0.17) % 1;
+        entry.rippleRing.position.set(rx, surfaceY + 0.02, rz);
+        entry.rippleRing.scale.setScalar(0.75 + ripplePhase * 1.85);
+        (entry.rippleRing.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - ripplePhase) * 0.42);
 
         for (let fi = 0; fi < entry.fishes.length; fi += 1) {
           const fish = entry.fishes[fi];
@@ -1938,7 +2076,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         earthCurvatureDrop,
       });
 
-      // Position trees & wildflowers relative to player with curvature drop
+      // Position trees & wildflowers relative to player with curvature drop + gentle breeze sway
       for (const t of trees) {
         const rx = wrapDelta(t.wx, playerWX, wSize);
         const rz = wrapDelta(t.wz, playerWZ, wSize);
@@ -1947,6 +2085,12 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         } else {
           t.group.visible = true;
           t.group.position.set(rx, t.baseY - 0.05 - earthCurvatureDrop(rx, rz, wSize), rz);
+          const canopyPivot = t.group.userData.canopyPivot as THREE.Group | undefined;
+          if (canopyPivot) {
+            const phase = Number(t.group.userData.swayPhase || 0);
+            canopyPivot.rotation.z = Math.sin(elapsed * 1.35 + phase) * 0.032;
+            canopyPivot.rotation.x = Math.cos(elapsed * 1.05 + phase) * 0.022;
+          }
         }
       }
       for (const fl of wildflowers) {
@@ -2343,6 +2487,17 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           }
         }
 
+        if (caveDungeonLandmark.visible && Math.hypot(caveDungeonLandmark.position.x, caveDungeonLandmark.position.z) < 30) {
+          projectToTag(
+            'cave-dungeon',
+            caveDungeonLandmark.position,
+            4.1,
+            'Gua Tambang Mineral',
+            'Dekati & klik Gali (Batu Bara -> Berlian)',
+            '#60a5fa',
+          );
+        }
+
         let nearestLabel: string | null = null;
         let nearestDist = 5.5;
         const nearbyNodes: Array<{ x: number; z: number; type: ResourceType }> = [];
@@ -2358,6 +2513,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
 
         const zone = getZoneSafety(playerWX, playerWZ, wSize);
         const closestPond = findNearestPond(playerWX, playerWZ, wSize);
+        const caveDist = wrappedDistance(playerWX, playerWZ, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, wSize);
+        const nearCave = isNearCaveDungeon(playerWX, playerWZ, wSize, 2.5);
         const pondCoords = pondEntries.map((e) => ({
           id: e.pond.id,
           x: e.pond.wx,
@@ -2401,6 +2558,8 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           nearestLabel,
           nearestPondName: closestPond.pond ? closestPond.pond.name : null,
           nearestPondDist: Math.round(closestPond.distance),
+          nearCave,
+          caveDist: Math.round(caveDist),
           nearbyNodes,
           pondCoords,
         });

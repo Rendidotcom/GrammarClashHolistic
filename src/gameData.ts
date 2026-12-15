@@ -366,6 +366,22 @@ export const ITEMS: Record<string, ItemMeta> = {
     scienceNote: 'Logam mulia tahan korosi untuk konduktor mikrochip dan pencetakan koin perdagangan.',
     baseValue: 60,
   },
+  perak: {
+    id: 'perak',
+    name: 'Bijih Perak Murni',
+    category: 'alam',
+    era: 'logam',
+    scienceNote: 'Logam berkilau (Ag) dengan konduktivitas listrik dan termal tertinggi di antara semua unsur.',
+    baseValue: 48,
+  },
+  berlian: {
+    id: 'berlian',
+    name: 'Berlian Kristal',
+    category: 'alam',
+    era: 'industri',
+    scienceNote: 'Alotrop karbon berstruktur kristal kubik (Mohs 10); terkeras di alam untuk mata bor presisi & optik.',
+    baseValue: 165,
+  },
   kulit: {
     id: 'kulit',
     name: 'Kulit Hewan',
@@ -1057,6 +1073,34 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     description: 'Memurnikan bijih emas aluvial menjadi 120 koin perdagangan antar-pemain.',
     scienceFact: 'Emas tidak berkarat dan mudah dicetak presisi sehingga menjadi standar alat tukar.',
   },
+  {
+    id: 'mint-koin-perak',
+    outputId: 'koin_mint',
+    outputName: 'Cetak 75 Koin Perak',
+    outputAmount: 1,
+    category: 'olahan',
+    era: 'logam',
+    requiredTech: 'metalurgi',
+    requirements: { perak: 1, batu_bara: 1 },
+    xp: 64,
+    coinsReward: 75,
+    description: 'Mencetak perak gua menjadi dirham perak senilai 75 koin perdagangan.',
+    scienceFact: 'Perak murni lebih ringan daripada emas namun memiliki titik lebur tinggi (961,8°C) dan kilau kuat.',
+  },
+  {
+    id: 'polish-berlian-optik',
+    outputId: 'kaca_silikon',
+    outputName: 'Pemotong Kristal Berlian',
+    outputAmount: 3,
+    category: 'olahan',
+    era: 'industri',
+    requiredTech: 'mesin-uap',
+    requirements: { berlian: 1, pasir_silika: 2 },
+    xp: 160,
+    coinsReward: 90,
+    description: 'Menggunakan kekerasan berlian untuk membelah wafer & kaca optik presisi tinggi.',
+    scienceFact: 'Ikatan kovalen tetrahedral karbon pada berlian memberinya skala kekerasan tertinggi (10 Mohs).',
+  },
   // Era Industri
   {
     id: 'smelt-baja',
@@ -1368,43 +1412,43 @@ export const HOME_BLUEPRINTS: HomeBlueprint[] = [
   {
     id: 'kemah-daun',
     tier: 1,
-    name: 'Kemah Ranting & Daun',
+    name: 'Lapak Tikar & Vending Sederhana',
     era: 'batu',
-    description: 'Tempat bernaung pertama dari kayu, batu pengganjal, dan ikatan serat.',
-    storageBonus: 100,
-    restBonus: 25,
+    description: 'Hunian awal sekaligus lapak tikar anyaman bambu dengan rak dagang kayu & lentera hangat.',
+    storageBonus: 120,
+    restBonus: 30,
     requirements: { kayu: 6, serat: 5, batu: 3 },
     icon: Home,
   },
   {
     id: 'pondok-kayu',
     tier: 2,
-    name: 'Pondok Kayu & Bata',
+    name: 'Pondok Kayu & Kios Desa',
     era: 'pertanian',
-    description: 'Rumah pemukiman tetap dengan tungku hangat dan gudang penyimpanan kering.',
-    storageBonus: 250,
-    restBonus: 50,
+    description: 'Pondok beratap kokoh dengan kanopi kios terbuka untuk memajang hasil panen & ikan.',
+    storageBonus: 280,
+    restBonus: 55,
     requirements: { kayu: 10, bata: 6, tanah_liat: 4 },
     icon: Home,
   },
   {
     id: 'bengkel-batu',
     tier: 3,
-    name: 'Rumah Bengkel Metalurgi',
+    name: 'Warung Niaga & Bengkel Batu',
     era: 'industri',
-    description: 'Bangunan batu dan baja dengan cerobong bengkel tempa pribadi.',
-    storageBonus: 500,
-    restBonus: 75,
+    description: 'Bangunan batu bata dua ruang dengan tungku tempa logam dan etalase niaga desa.',
+    storageBonus: 550,
+    restBonus: 80,
     requirements: { bata: 10, besi_tempa: 6, baja: 4, kaca_silikon: 2 },
     icon: Hammer,
   },
   {
     id: 'rumah-modern',
     tier: 4,
-    name: 'Rumah Modern Berlistrik',
+    name: 'Ruko Modern 2 Lantai',
     era: 'listrik',
-    description: 'Hunian kaca dan baja dengan pencahayaan listrik serta sistem penyimpanan besar.',
-    storageBonus: 900,
+    description: 'Rumah toko dua lantai berlampu neon listrik, etalase kaca besar, dan balkon tinggal nyaman.',
+    storageBonus: 1000,
     restBonus: 100,
     requirements: { baja: 6, kaca_silikon: 6, tembaga_murni: 5, baterai: 3 },
     icon: Lightbulb,
@@ -1412,10 +1456,10 @@ export const HOME_BLUEPRINTS: HomeBlueprint[] = [
   {
     id: 'villa-smart',
     tier: 5,
-    name: 'Villa Ekologi Pintar',
+    name: 'Toko Online & Pusat E-Commerce',
     era: 'mutakhir',
-    description: 'Arsitektur mandiri energi surya dengan rumah kaca hidroponik dan otomasi cerdas.',
-    storageBonus: 1800,
+    description: 'Hunian & toko digital futuristik bertenaga panel surya dengan landasan kurir & server bursa global.',
+    storageBonus: 2000,
     restBonus: 100,
     requirements: { panel_surya: 3, chip: 3, baterai: 3, kaca_silikon: 5 },
     icon: Sun,
@@ -1491,6 +1535,10 @@ export interface PlayerProfile {
   discoveredExperiments: string[];
   discoveredFish?: StrangeFishId[];
   discoveredBeasts?: WildBeastId[];
+  miningLevel?: number;
+  miningXp?: number;
+  discoveredOres?: string[];
+  completedStories?: string[];
   homeTier: number;
   homePos: { x: number; z: number } | null;
   ownedVehicles: string[];
@@ -1864,7 +1912,23 @@ export const COIN_EXCHANGE_OFFERS: CoinExchangeOffer[] = [
     category: 'emas',
     requirements: { bijih_emas: 1, batu_bara: 1 },
     coins: 120,
-    hint: 'Tambang Pegunungan + Teknologi Metalurgi',
+    hint: 'Tambang Pegunungan / Gua + Teknologi Metalurgi',
+  },
+  {
+    id: 'perak_1',
+    label: 'Setor Bijih Perak Murni',
+    category: 'emas',
+    requirements: { perak: 1 },
+    coins: 58,
+    hint: 'Gali Gua Tambang mulai Skill Menambang Lv.3',
+  },
+  {
+    id: 'berlian_1',
+    label: 'Setor Berlian Kristal',
+    category: 'emas',
+    requirements: { berlian: 1 },
+    coins: 195,
+    hint: 'Gali Gua Tambang terdalam mulai Skill Menambang Lv.5',
   },
 ];
 
@@ -1928,5 +1992,369 @@ export const COIN_MILESTONES: CoinMilestoneSpec[] = [
     requiredTech: 'metalurgi',
   },
 ];
+
+// ============================================================
+// SISTEM SKILL MENAMBANG & GUA MINERAL (BATU -> BERLIAN)
+// ============================================================
+
+export interface MiningOreTierSpec {
+  itemId: 'batu' | 'batu_bara' | 'bijih_besi' | 'bijih_tembaga' | 'perak' | 'kuarsa' | 'bijih_emas' | 'berlian';
+  name: string;
+  requiredMiningLevel: number;
+  colorHex: string;
+  xpPerUnit: number;
+  weight: number;
+  lore: string;
+}
+
+export const MINING_ORE_TIERS: MiningOreTierSpec[] = [
+  {
+    itemId: 'batu',
+    name: 'Batu Rijang & Kali',
+    requiredMiningLevel: 1,
+    colorHex: '#9ca3af',
+    xpPerUnit: 8,
+    weight: 30,
+    lore: 'Lapisan batuan dasar di mulut gua tambang.',
+  },
+  {
+    itemId: 'batu_bara',
+    name: 'Batu Bara',
+    requiredMiningLevel: 1,
+    colorHex: '#334155',
+    xpPerUnit: 12,
+    weight: 28,
+    lore: 'Urat karbon hitam berenergi tinggi untuk tungku peleburan.',
+  },
+  {
+    itemId: 'bijih_besi',
+    name: 'Bijih Besi',
+    requiredMiningLevel: 2,
+    colorHex: '#b45309',
+    xpPerUnit: 18,
+    weight: 22,
+    lore: 'Terbuka mulai Skill Tambang Lv.2 untuk menempa perkakas kuat.',
+  },
+  {
+    itemId: 'bijih_tembaga',
+    name: 'Bijih Tembaga',
+    requiredMiningLevel: 2,
+    colorHex: '#d97706',
+    xpPerUnit: 18,
+    weight: 18,
+    lore: 'Urat logam kehijauan-tembaga pengantar listrik unggul.',
+  },
+  {
+    itemId: 'perak',
+    name: 'Bijih Perak Murni',
+    requiredMiningLevel: 3,
+    colorHex: '#e2e8f0',
+    xpPerUnit: 28,
+    weight: 14,
+    lore: 'Terbuka mulai Skill Tambang Lv.3 di lorong kristal gua.',
+  },
+  {
+    itemId: 'kuarsa',
+    name: 'Kristal Kuarsa',
+    requiredMiningLevel: 3,
+    colorHex: '#f8fafc',
+    xpPerUnit: 26,
+    weight: 12,
+    lore: 'Kristal bening alami pengisi rongga batuan gua.',
+  },
+  {
+    itemId: 'bijih_emas',
+    name: 'Bijih Emas Aluvial',
+    requiredMiningLevel: 4,
+    colorHex: '#facc15',
+    xpPerUnit: 40,
+    weight: 10,
+    lore: 'Terbuka mulai Skill Tambang Lv.4 di urat kuarsa keemasan.',
+  },
+  {
+    itemId: 'berlian',
+    name: 'Berlian Kristal',
+    requiredMiningLevel: 5,
+    colorHex: '#38bdf8',
+    xpPerUnit: 65,
+    weight: 7,
+    lore: 'Permata puncak terbuka mulai Skill Tambang Lv.5 di inti gua.',
+  },
+];
+
+export const MAX_MINING_LEVEL = 7;
+
+export function miningXpForLevel(level: number): number {
+  const safe = Math.max(1, Math.floor(level));
+  if (safe <= 1) return 0;
+  // Lv.2: 60, Lv.3: 150, Lv.4: 280, Lv.5: 460, Lv.6: 700, Lv.7: 1000
+  return Math.round(35 * Math.pow(safe - 1, 1.72) + 25 * (safe - 1));
+}
+
+export function miningLevelFromXp(xp: number): number {
+  const safeXp = Math.max(0, Math.floor(xp));
+  let lvl = 1;
+  for (let next = 2; next <= MAX_MINING_LEVEL; next += 1) {
+    if (safeXp >= miningXpForLevel(next)) {
+      lvl = next;
+    } else {
+      break;
+    }
+  }
+  return lvl;
+}
+
+export function rollMiningYield(
+  miningLevel: number,
+  equippedTool: string,
+  nearCave: boolean,
+  preferredOreId?: MiningOreTierSpec['itemId'],
+): {
+  drops: Array<{ itemId: MiningOreTierSpec['itemId']; name: string; amount: number; isRare: boolean }>;
+  gainedMiningXp: number;
+  unlockedPoolNames: string[];
+} {
+  const level = Math.max(1, Math.floor(miningLevel));
+  const eligible = MINING_ORE_TIERS.filter((tier) => level >= tier.requiredMiningLevel);
+  const toolBonus = getToolHarvestBonus(equippedTool);
+  const rollCount = nearCave ? (level >= 4 ? 2 : 1) + (Math.random() < 0.35 ? 1 : 0) : 1;
+
+  // Higher mining skill slightly increases chance of rarer unlocked ores
+  const weighted = eligible.map((tier) => {
+    const skillBoost = tier.requiredMiningLevel >= 3 ? 1 + (level - tier.requiredMiningLevel) * 0.35 : 1;
+    const preferredBoost = preferredOreId && tier.itemId === preferredOreId ? 2.8 : 1;
+    const caveBoost = nearCave && tier.requiredMiningLevel >= 3 ? 1.4 : 1;
+    return {
+      tier,
+      effectiveWeight: tier.weight * skillBoost * preferredBoost * caveBoost,
+    };
+  });
+
+  const totalWeight = weighted.reduce((sum, entry) => sum + entry.effectiveWeight, 0);
+  const counts = new Map<MiningOreTierSpec['itemId'], { spec: MiningOreTierSpec; amount: number }>();
+
+  for (let r = 0; r < rollCount; r += 1) {
+    let cursor = Math.random() * totalWeight;
+    let chosen = weighted[0].tier;
+    for (const entry of weighted) {
+      cursor -= entry.effectiveWeight;
+      if (cursor <= 0) {
+        chosen = entry.tier;
+        break;
+      }
+    }
+    const baseQty = chosen.requiredMiningLevel >= 4 ? 1 : toolBonus >= 3 ? 2 : 1;
+    const prev = counts.get(chosen.itemId);
+    counts.set(chosen.itemId, {
+      spec: chosen,
+      amount: (prev?.amount || 0) + baseQty,
+    });
+  }
+
+  let gainedMiningXp = nearCave ? 14 : 9;
+  const drops: Array<{ itemId: MiningOreTierSpec['itemId']; name: string; amount: number; isRare: boolean }> = [];
+  for (const { spec, amount } of counts.values()) {
+    gainedMiningXp += spec.xpPerUnit * amount;
+    drops.push({
+      itemId: spec.itemId,
+      name: spec.name,
+      amount,
+      isRare: spec.requiredMiningLevel >= 3,
+    });
+  }
+
+  return {
+    drops,
+    gainedMiningXp,
+    unlockedPoolNames: eligible.map((e) => e.name),
+  };
+}
+
+// ============================================================
+// ALUR CERITA & KEJUTAN NUSANTARA
+// ============================================================
+
+export interface StoryChoice {
+  id: string;
+  label: string;
+  twistText: string;
+  rewardItems?: Record<string, number>;
+  rewardCoins?: number;
+  rewardXp?: number;
+  rewardMiningXp?: number;
+}
+
+export interface StoryChapter {
+  id: string;
+  triggerLabel: string;
+  title: string;
+  narrative: string;
+  twistTag: string;
+  choices: [StoryChoice, StoryChoice];
+}
+
+export const STORY_CHAPTERS: StoryChapter[] = [
+  {
+    id: 'story_lentera_desa',
+    triggerLabel: 'Bisikan Angin Telaga Desa',
+    title: 'Kapsul Waktu di Bawah Jembatan Tua',
+    narrative:
+      'Saat melangkah di dekat tepian Telaga Desa, kaki kamu menyentuh lempeng perunggu berukir aksara kuno yang masih hangat memancarkan cahaya biru lembut.',
+    twistTag: 'Kejutan Penjelajah Awal',
+    choices: [
+      {
+        id: 'buka_kapsul',
+        label: 'Buka Segel Perunggu dengan Hati-Hati',
+        twistText:
+          'Di dalamnya tersimpan kompas bambu tua, segenggam bijih besi murni, serta kristal kuarsa tentang lokasi Gua Kristal di timur laut!',
+        rewardItems: { bijih_besi: 2, kuarsa: 1, batu_bara: 2 },
+        rewardXp: 45,
+      },
+      {
+        id: 'serahkan_tetua',
+        label: 'Catat Prasasti untuk Arsip Desa Damai',
+        twistText:
+          'Para warga takjub dengan salinan aksara itu dan memberimu bekal kayu, serat pancing, bibit padi, serta sebongkah perak desa.',
+        rewardItems: { kayu: 4, serat: 4, bibit: 2, perak: 1 },
+        rewardXp: 40,
+      },
+    ],
+  },
+  {
+    id: 'story_gua_bergema',
+    triggerLabel: 'Gema Misterius Gua Tambang',
+    title: 'Rel Tua & Lentera Penambang Hilang',
+    narrative:
+      'Begitu memasuki lengkungan batu Gua Tambang Nusantara, lentera minyak tiba-tiba menyala sendiri dan memantulkan kilau perak serta berlian di langit-langit gua!',
+    twistTag: 'Kejutan Dungeon Gua',
+    choices: [
+      {
+        id: 'ikuti_rel',
+        label: 'Telusuri Rel Lori Tua ke Lorong Kiri',
+        twistText:
+          'Di ujung rel kamu menemukan tas kulit penambang purba berisi batu bara berkualitas tinggi, bijih besi, dan pengalaman tambang berharga!',
+        rewardItems: { batu_bara: 4, bijih_besi: 2 },
+        rewardMiningXp: 45,
+        rewardXp: 45,
+      },
+      {
+        id: 'ketuk_kristal',
+        label: 'Ketuk Dinding Kristal yang Berdengung',
+        twistText:
+          'Getarannya meruntuhkan rongga tersembunyi penuh perak murni dan kuarsa—ternyata gua ini menyimpan urat permata bertingkat hingga berlian!',
+        rewardItems: { perak: 2, kuarsa: 2 },
+        rewardMiningXp: 55,
+        rewardXp: 40,
+      },
+    ],
+  },
+  {
+    id: 'story_ikan_bercahaya',
+    triggerLabel: 'Tangkapan Ikan Unik Pertama',
+    title: 'Kolektor Galeri Mengirim Kurir Merpati',
+    narrative:
+      'Seekor merpati pembawa surat hinggap di bahumu! Kurator Galeri Akuarium Nusantara mendengar kabar tentang ikan unik buruanmu dan menaruh perhatian besar.',
+    twistTag: 'Kejutan Galeri Ikan',
+    choices: [
+      {
+        id: 'terima_undangan',
+        label: 'Siapkan Akuarium Pajangan di Galeri',
+        twistText:
+          'Kurator mengirimkan bahan baku kaca silika dan kayu lapis agar ikanmu bisa dipajang di Galeri, disukai warga, didonasi, atau dilelang!',
+        rewardItems: { pasir_silika: 4, kayu: 4, perak: 1 },
+        rewardXp: 50,
+      },
+      {
+        id: 'teliti_sisik',
+        label: 'Teliti Bio-Optik Sisik Ikan di Lab',
+        twistText:
+          'Analisis sisik menghasilkan temuan kristal kuarsa dan seekor ikan lentera cadangan untuk penelitian dan galeri.',
+        rewardItems: { kuarsa: 2, ikan_lentera: 1 },
+        rewardXp: 65,
+      },
+    ],
+  },
+  {
+    id: 'story_niaga_nusantara',
+    triggerLabel: 'Membangun Lapak / Ruko Pertama',
+    title: 'Karavan Pedagang dari Seberang Pulau',
+    narrative:
+      'Berdirinya lapak hunianmu menarik rombongan pedagang lintas selat. Mereka terkejut melihat semangat niagamu dari tikar sederhana hingga siap berkembang.',
+    twistTag: 'Kejutan Ekonomi & Hunian',
+    choices: [
+      {
+        id: 'jamu_karavan',
+        label: 'Jamui Karavan dengan Hidangan Hangat',
+        twistText:
+          'Mereka membalas budi dengan memberi bata konstruksi dan perak murni (dapat ditukar menjadi koin di Bursa) untuk mempercepat peningkatan menuju Ruko!',
+        rewardItems: { bata: 4, daging_bakar: 1, perak: 1 },
+        rewardXp: 55,
+      },
+      {
+        id: 'tukar_cetak_biru',
+        label: 'Pelajari Jaringan Logistik & Kurir',
+        twistText:
+          'Pimpinan karavan membocorkan cara mengelola stok tembaga dan besi tempa sebagai fondasi Toko Online masa depan.',
+        rewardItems: { bijih_tembaga: 3, besi_tempa: 2 },
+        rewardXp: 65,
+      },
+    ],
+  },
+  {
+    id: 'story_harta_berlian',
+    triggerLabel: 'Penemuan Urat Perak / Berlian',
+    title: 'Rahasia Inti Gunung Berapi Padam',
+    narrative:
+      'Hantaman beliungmu membuka geode raksasa berkilau di kedalaman Gua Tambang! Tekanan tektonik jutaan tahun lalu mengkristalkan karbon murni di tempat ini.',
+    twistTag: 'Kejutan Mineral Langka',
+    choices: [
+      {
+        id: 'ukir_permata',
+        label: 'Ambil Inti Kristal Berlian & Perak',
+        twistText:
+          'Pecahan geode menghasilkan berlian langka dan perak murni—nama penambangmu mulai melegenda di seantero Nusantara!',
+        rewardItems: { berlian: 1, perak: 1 },
+        rewardMiningXp: 70,
+        rewardXp: 80,
+      },
+      {
+        id: 'jual_lelang_mineral',
+        label: 'Catat Koordinat Urat untuk Konsorsium Tambang',
+        twistText:
+          'Konsorsium mengirimkan bijih emas murni dan batu bara siap cetak koin emas sebagai imbalan hak paten eksplorasi.',
+        rewardItems: { bijih_emas: 2, batu_bara: 4 },
+        rewardMiningXp: 55,
+        rewardXp: 70,
+      },
+    ],
+  },
+  {
+    id: 'story_era_digital_toko',
+    triggerLabel: 'Mencapai Era Modern / Toko Online',
+    title: 'Pesanan Perdana Lintas Benua!',
+    narrative:
+      'Jaringan nirkabel menara desa bergetar—sistem etalase modernmu baru saja menerima pesanan lintas benua pertama dari luar Nusantara!',
+    twistTag: 'Kejutan Peradaban Mutakhir',
+    choices: [
+      {
+        id: 'luncurkan_ekspres',
+        label: 'Aktifkan Pengiriman Otomatis Drone Surya',
+        twistText:
+          'Pengiriman tuntas dalam hitungan detik! Pelanggan internasional mengirim komponen prosesor canggih dan berlian kristal sebagai penghargaan.',
+        rewardItems: { chip: 1, baterai: 2, berlian: 1 },
+        rewardXp: 120,
+      },
+      {
+        id: 'donasi_riset_hijau',
+        label: 'Investasikan Sebagian Laba untuk Energi Bersih',
+        twistText:
+          'Lembaga riset Nusantara mengirimkan panel surya eksperimental, kaca silikon, dan pengakuan sebagai Pelopor Ekologi Digital.',
+        rewardItems: { panel_surya: 1, kaca_silikon: 3, perak: 2 },
+        rewardXp: 140,
+      },
+    ],
+  },
+];
+
 
 

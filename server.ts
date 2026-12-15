@@ -34,9 +34,15 @@ import {
   loadChatHistory,
   loadDiskMarketListings,
   loadEconomy,
+  loadFishAuctions,
+  loadFishExhibits,
   loadPendingParcels,
   saveChatMessage,
   saveDiskMarketListings,
+  saveFishAuctions,
+  saveFishExhibits,
+  type StoredFishAuction,
+  type StoredFishExhibit,
   upsertAccount,
   upsertEconomy,
 } from './src/server/database.ts';
@@ -280,6 +286,8 @@ const pendingHttpNotices = new Map<string, string[]>();
 const claimedMilestones = new Map<string, Set<string>>();
 const tradeOffers = new Map<string, TradeOffer>();
 const marketListings = new Map<string, MarketListing>();
+const fishExhibits = new Map<string, StoredFishExhibit>();
+const fishAuctions = new Map<string, StoredFishAuction>();
 const parcels = new Map<string, Parcel[]>();
 const pendingChallenges = new Map<string, PendingChallenge>();
 const duelRooms = new Map<string, ServerDuelRoom>();
@@ -483,6 +491,22 @@ function sanitizeProfileSnapshot(raw: unknown): Record<string, unknown> {
       .filter((b): b is string => typeof b === 'string')
       .slice(0, 40);
   }
+  if (Number.isFinite(Number(obj.miningLevel))) {
+    out.miningLevel = Math.max(1, Math.min(10, Math.floor(Number(obj.miningLevel))));
+  }
+  if (Number.isFinite(Number(obj.miningXp))) {
+    out.miningXp = Math.max(0, Math.min(100000000, Math.floor(Number(obj.miningXp))));
+  }
+  if (Array.isArray(obj.discoveredOres)) {
+    out.discoveredOres = obj.discoveredOres
+      .filter((o): o is string => typeof o === 'string')
+      .slice(0, 40);
+  }
+  if (Array.isArray(obj.completedStories)) {
+    out.completedStories = obj.completedStories
+      .filter((s): s is string => typeof s === 'string')
+      .slice(0, 40);
+  }
   if (Number.isFinite(Number(obj.completedDiscoveries))) {
     out.completedDiscoveries = Math.max(0, Math.min(100000, Math.floor(Number(obj.completedDiscoveries))));
   }
@@ -619,8 +643,20 @@ const COIN_EXCHANGE_MAP: Record<string, { label: string; requirements: Record<st
   koi_1: { label: 'Koi Kristal Legendaris', requirements: { koi_kristal: 1 }, coins: 95 },
   taring_buas_1: { label: 'Taring Hewan Buas', requirements: { taring_buas: 1 }, coins: 36 },
   cakar_gunung_1: { label: 'Cakar Predator Gunung', requirements: { cakar_gunung: 1 }, coins: 60 },
+  perak_1: { label: 'Tukar Perak Gua Tambang', requirements: { perak: 1 }, coins: 58 },
+  berlian_1: { label: 'Sertifikasi Berlian Kristal', requirements: { berlian: 1 }, coins: 195 },
   mint_emas: { label: 'Cetak Koin Emas Murni', requirements: { bijih_emas: 1, batu_bara: 1 }, coins: 120 },
 };
+
+const FISH_CURATOR_BASE_COINS: Record<string, number> = {
+  ikan_lentera: 28,
+  lele_kaca: 34,
+  ikan_gergaji: 52,
+  nautilus_pelangi: 85,
+  belut_listrik: 98,
+  koi_kristal: 145,
+};
+const VALID_FISH_IDS = new Set<string>(Object.keys(FISH_CURATOR_BASE_COINS));
 
 const COIN_MILESTONE_MAP: Record<string, { title: string; coins: number; minLevel?: number; requiredTech?: string }> = {
   starter_perintis: { title: 'Modal Awal Perintis (Lv.1+)', coins: 30, minLevel: 1 },
@@ -834,6 +870,18 @@ function serializeMarket() {
   );
 }
 
+function serializeFishExhibits(): StoredFishExhibit[] {
+  return Array.from(fishExhibits.values()).sort(
+    (a, b) =>
+      b.likes.length + b.donationsTotal / 20 - (a.likes.length + a.donationsTotal / 20) ||
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+function serializeFishAuctions(): StoredFishAuction[] {
+  return Array.from(fishAuctions.values()).sort((a, b) => a.endsAt - b.endsAt);
+}
+
 function getZonePlayerCount(): number {
   return players.size;
 }
@@ -845,6 +893,8 @@ function broadcastLobbyState(): void {
     players: serializePlayers(),
     chatHistory: chatHistory.slice(-40),
     marketListings: serializeMarket(),
+    fishExhibits: serializeFishExhibits(),
+    fishAuctions: serializeFishAuctions(),
     worldMetrics,
     quickMatchWaiting: Boolean(quickMatchWaiterId && players.has(quickMatchWaiterId)),
   };
@@ -868,6 +918,17 @@ function broadcastMarketState(): void {
   const payload = {
     type: 'market:state',
     listings: serializeMarket(),
+  };
+  for (const p of players.values()) {
+    sendWs(p.ws, payload);
+  }
+}
+
+function broadcastGalleryState(): void {
+  const payload = {
+    type: 'gallery:state',
+    exhibits: serializeFishExhibits(),
+    auctions: serializeFishAuctions(),
   };
   for (const p of players.values()) {
     sendWs(p.ws, payload);
@@ -1154,6 +1215,14 @@ async function startServer() {
     for (const item of diskListings) {
       marketListings.set(item.id, item);
     }
+  }
+  const storedExhibits = await loadFishExhibits();
+  for (const item of storedExhibits) {
+    fishExhibits.set(item.id, item);
+  }
+  const storedAuctions = await loadFishAuctions();
+  for (const item of storedAuctions) {
+    fishAuctions.set(item.id, item);
   }
   const app = express();
   app.use(express.json({ limit: '1mb' }));
@@ -1882,6 +1951,8 @@ async function startServer() {
       players: serializePlayers(),
       chatHistory: chatHistory.slice(-40),
       marketListings: serializeMarket(),
+      fishExhibits: serializeFishExhibits(),
+      fishAuctions: serializeFishAuctions(),
       tradeOffers: myPendingOffers,
       outgoingTradeOffers: myOutgoingOffers,
       parcels: myParcels || [],
@@ -2050,6 +2121,8 @@ async function startServer() {
           economy,
           players: serializePlayers(),
           marketListings: serializeMarket(),
+          fishExhibits: serializeFishExhibits(),
+          fishAuctions: serializeFishAuctions(),
           tradeOffers: myOffers,
           outgoingTradeOffers: myOutgoing,
           parcels: myParcels,
@@ -2450,6 +2523,367 @@ async function startServer() {
         return;
       }
 
+      if (action === 'gallery:exhibit') {
+        const fishId = String(body.fishId || '').trim();
+        const caption = String(body.caption || '').trim().slice(0, 90) || 'Tangkapan kebanggaan Nusantara';
+        if (!VALID_FISH_IDS.has(fishId)) {
+          respondWithState('Jenis ikan tidak valid untuk dipamerkan di galeri.', 400);
+          return;
+        }
+        if ((economy.inventory[fishId] || 0) < 1) {
+          respondWithState('Ikan ini tidak tersedia di inventarismu.', 400);
+          return;
+        }
+        const ownExhibitsCount = Array.from(fishExhibits.values()).filter((e) => e.ownerId === personalId).length;
+        if (ownExhibitsCount >= 6) {
+          respondWithState('Maksimal 6 ikan aktif per pemain di galeri. Tarik atau jual ke kurator dahulu.', 400);
+          return;
+        }
+        economy.inventory[fishId] -= 1;
+        if (economy.inventory[fishId] <= 0) delete economy.inventory[fishId];
+        const exhibit: StoredFishExhibit = {
+          id: `exh_${crypto.randomBytes(5).toString('hex')}`,
+          ownerId: personalId,
+          ownerName: actor?.playerName || playerName || personalId,
+          fishId,
+          caption,
+          likes: [],
+          donationsTotal: 0,
+          donorsCount: 0,
+          createdAt: new Date().toISOString(),
+        };
+        fishExhibits.set(exhibit.id, exhibit);
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          saveFishExhibits(Array.from(fishExhibits.values())),
+        ]);
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`Ikan ${fishId.replace(/_/g, ' ')} dipajang di Galeri Ikan!`);
+        return;
+      }
+
+      if (action === 'gallery:withdraw') {
+        const exhibitId = String(body.exhibitId || '').trim();
+        const exhibit = fishExhibits.get(exhibitId);
+        if (!exhibit || exhibit.ownerId !== personalId) {
+          respondWithState('Pameran ikan tidak ditemukan.', 404);
+          return;
+        }
+        fishExhibits.delete(exhibitId);
+        economy.inventory[exhibit.fishId] = (economy.inventory[exhibit.fishId] || 0) + 1;
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          saveFishExhibits(Array.from(fishExhibits.values())),
+        ]);
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`Ikan ${exhibit.fishId.replace(/_/g, ' ')} dikembalikan ke tas.`);
+        return;
+      }
+
+      if (action === 'gallery:like') {
+        const exhibitId = String(body.exhibitId || '').trim();
+        const exhibit = fishExhibits.get(exhibitId);
+        if (!exhibit) {
+          respondWithState('Pameran ikan tidak ditemukan.', 404);
+          return;
+        }
+        if (exhibit.ownerId === personalId) {
+          respondWithState('Penjelajah lain yang memberi apresiasi suka pada pameranmu!', 400);
+          return;
+        }
+        const likedIdx = exhibit.likes.indexOf(personalId);
+        let msgText = '';
+        if (likedIdx >= 0) {
+          exhibit.likes.splice(likedIdx, 1);
+          msgText = 'Tanda suka dibatalkan.';
+        } else {
+          exhibit.likes.push(personalId);
+          msgText = `Kamu menyukai pameran ${exhibit.fishId.replace(/_/g, ' ')} milik ${exhibit.ownerName}!`;
+          deliverRealtimeNotice(
+            exhibit.ownerId,
+            `${actor?.playerName || playerName || personalId} menyukai ${exhibit.fishId.replace(/_/g, ' ')} di Galerimu!`,
+          );
+        }
+        await saveFishExhibits(Array.from(fishExhibits.values()));
+        broadcastGalleryState();
+        respondWithState(msgText);
+        return;
+      }
+
+      if (action === 'gallery:donate') {
+        const exhibitId = String(body.exhibitId || '').trim();
+        const amount = Math.floor(Number(body.amount));
+        const exhibit = fishExhibits.get(exhibitId);
+        if (!exhibit) {
+          respondWithState('Pameran ikan tidak ditemukan.', 404);
+          return;
+        }
+        if (exhibit.ownerId === personalId) {
+          respondWithState('Tidak bisa berdonasi ke pameran milik sendiri.', 400);
+          return;
+        }
+        if (!Number.isFinite(amount) || amount < 1 || amount > 100000) {
+          respondWithState('Nominal donasi harus antara 1 hingga 100.000 koin.', 400);
+          return;
+        }
+        if (economy.coins < amount) {
+          respondWithState(`Koin tidak cukup untuk berdonasi ${amount} koin.`, 400);
+          return;
+        }
+        economy.coins -= amount;
+        const ownerEconomy =
+          economies.get(exhibit.ownerId) ||
+          (await loadEconomy(exhibit.ownerId)) || { coins: 0, inventory: {} };
+        ownerEconomy.coins += amount;
+        economies.set(exhibit.ownerId, ownerEconomy);
+        exhibit.donationsTotal += amount;
+        exhibit.donorsCount += 1;
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          upsertEconomy(exhibit.ownerId, exhibit.ownerName, ownerEconomy),
+          saveFishExhibits(Array.from(fishExhibits.values())),
+        ]);
+        sendEconomyStateToPersonalId(exhibit.ownerId);
+        deliverRealtimeNotice(
+          exhibit.ownerId,
+          `${actor?.playerName || playerName || personalId} memberi donasi +${amount} koin untuk pameran ikanmu!`,
+        );
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`Donasi ${amount} koin terkirim kepada ${exhibit.ownerName}!`);
+        return;
+      }
+
+      if (action === 'gallery:curate_sell') {
+        const exhibitId = String(body.exhibitId || '').trim();
+        const exhibit = fishExhibits.get(exhibitId);
+        if (!exhibit || exhibit.ownerId !== personalId) {
+          respondWithState('Pameran ikan tidak ditemukan.', 404);
+          return;
+        }
+        const baseCoins = FISH_CURATOR_BASE_COINS[exhibit.fishId] || 25;
+        const popularityBonus = Math.min(35, exhibit.likes.length * 4);
+        const payout = baseCoins + popularityBonus;
+        fishExhibits.delete(exhibitId);
+        economy.coins += payout;
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          saveFishExhibits(Array.from(fishExhibits.values())),
+        ]);
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`+${payout} Koin dari Kurator Galeri (termasuk +${popularityBonus} bonus suka)!`);
+        return;
+      }
+
+      if (action === 'auction:create') {
+        const fishId = String(body.fishId || '').trim();
+        const startingPrice = Math.floor(Number(body.startingPrice));
+        const rawMinutes = Math.floor(Number(body.durationMinutes) || 3);
+        const durationMinutes = [1, 2, 3, 5, 10].includes(rawMinutes) ? rawMinutes : 3;
+        if (!VALID_FISH_IDS.has(fishId)) {
+          respondWithState('Hanya ikan buruan yang valid yang dapat dilelang di Balai Lelang.', 400);
+          return;
+        }
+        if (!Number.isFinite(startingPrice) || startingPrice < 5 || startingPrice > 100000) {
+          respondWithState('Harga pembuka lelang harus antara 5 hingga 100.000 koin.', 400);
+          return;
+        }
+        if ((economy.inventory[fishId] || 0) < 1) {
+          respondWithState('Stok ikan di tas tidak cukup untuk dilelang.', 400);
+          return;
+        }
+        economy.inventory[fishId] -= 1;
+        if (economy.inventory[fishId] <= 0) delete economy.inventory[fishId];
+        const auction: StoredFishAuction = {
+          id: `auc_${crypto.randomBytes(5).toString('hex')}`,
+          sellerId: personalId,
+          sellerName: actor?.playerName || playerName || personalId,
+          fishId,
+          startingPrice,
+          highestBid: 0,
+          highestBidderId: null,
+          highestBidderName: null,
+          bidCount: 0,
+          endsAt: Date.now() + durationMinutes * 60_000,
+          status: 'open',
+          createdAt: new Date().toISOString(),
+        };
+        fishAuctions.set(auction.id, auction);
+        await Promise.all([
+          upsertEconomy(personalId, playerName || personalId, economy),
+          saveFishAuctions(Array.from(fishAuctions.values())),
+        ]);
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`Lelang ${fishId.replace(/_/g, ' ')} dibuka mulai ${startingPrice} koin (${durationMinutes} menit)!`);
+        return;
+      }
+
+      if (action === 'auction:bid') {
+        const auctionId = String(body.auctionId || '').trim();
+        const amount = Math.floor(Number(body.amount));
+        const auction = fishAuctions.get(auctionId);
+        if (!auction || auction.status !== 'open') {
+          respondWithState('Lelang sudah selesai atau tidak ditemukan.', 404);
+          return;
+        }
+        if (Date.now() >= auction.endsAt) {
+          respondWithState('Waktu penawaran lelang telah berakhir. Klik Selesaikan Lelang.', 400);
+          return;
+        }
+        if (auction.sellerId === personalId) {
+          respondWithState('Penjual tidak boleh menawar lelang ikannya sendiri.', 400);
+          return;
+        }
+        if (auction.highestBidderId === personalId) {
+          respondWithState('Kamu masih memegang penawaran tertinggi saat ini.', 400);
+          return;
+        }
+        const minRequired = auction.bidCount === 0 ? auction.startingPrice : auction.highestBid + 5;
+        if (!Number.isFinite(amount) || amount < minRequired || amount > 1000000) {
+          respondWithState(`Penawaran minimal adalah ${minRequired} koin.`, 400);
+          return;
+        }
+        if (economy.coins < amount) {
+          respondWithState(`Koin tidak cukup untuk menawar ${amount} koin.`, 400);
+          return;
+        }
+
+        const prevBidderId = auction.highestBidderId;
+        const prevBid = auction.highestBid;
+        economy.coins -= amount;
+
+        const savePromises: Array<Promise<unknown>> = [
+          upsertEconomy(personalId, playerName || personalId, economy),
+        ];
+
+        if (prevBidderId && prevBid > 0) {
+          const prevEconomy =
+            economies.get(prevBidderId) ||
+            (await loadEconomy(prevBidderId)) || { coins: 0, inventory: {} };
+          prevEconomy.coins += prevBid;
+          economies.set(prevBidderId, prevEconomy);
+          savePromises.push(
+            upsertEconomy(prevBidderId, auction.highestBidderName || prevBidderId, prevEconomy),
+          );
+          sendEconomyStateToPersonalId(prevBidderId);
+          deliverRealtimeNotice(
+            prevBidderId,
+            `Tawaran lelangmu terlampaui! +${prevBid} koin dikembalikan ke saldo.`,
+          );
+        }
+
+        auction.highestBid = amount;
+        auction.highestBidderId = personalId;
+        auction.highestBidderName = actor?.playerName || playerName || personalId;
+        auction.bidCount += 1;
+        if (auction.endsAt - Date.now() < 15_000) {
+          auction.endsAt += 15_000;
+        }
+        savePromises.push(saveFishAuctions(Array.from(fishAuctions.values())));
+        await Promise.all(savePromises);
+
+        deliverRealtimeNotice(
+          auction.sellerId,
+          `${auction.highestBidderName} menawar ${amount} koin untuk lelang ${auction.fishId.replace(/_/g, ' ')}!`,
+        );
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(`Penawaran ${amount} koin tercatat sebagai tertinggi!`);
+        return;
+      }
+
+      if (action === 'auction:settle') {
+        const auctionId = String(body.auctionId || '').trim();
+        const auction = fishAuctions.get(auctionId);
+        if (!auction) {
+          respondWithState('Lelang tidak ditemukan.', 404);
+          return;
+        }
+        const expired = Date.now() >= auction.endsAt;
+        const canSellerCancelNoBids = auction.sellerId === personalId && auction.bidCount === 0;
+        if (!expired && !canSellerCancelNoBids) {
+          respondWithState('Lelang masih berlangsung dan sudah memiliki penawar.', 400);
+          return;
+        }
+
+        fishAuctions.delete(auctionId);
+        const savePromises: Array<Promise<unknown>> = [
+          saveFishAuctions(Array.from(fishAuctions.values())),
+        ];
+        let summary = '';
+
+        if (auction.highestBidderId && auction.highestBid > 0) {
+          const winnerId = auction.highestBidderId;
+          const winnerEco =
+            winnerId === personalId
+              ? economy
+              : economies.get(winnerId) ||
+                (await loadEconomy(winnerId)) || { coins: 0, inventory: {} };
+          winnerEco.inventory[auction.fishId] = (winnerEco.inventory[auction.fishId] || 0) + 1;
+          economies.set(winnerId, winnerEco);
+          savePromises.push(
+            upsertEconomy(winnerId, auction.highestBidderName || winnerId, winnerEco),
+          );
+
+          const sellerEco =
+            auction.sellerId === personalId
+              ? economy
+              : economies.get(auction.sellerId) ||
+                (await loadEconomy(auction.sellerId)) || { coins: 0, inventory: {} };
+          sellerEco.coins += auction.highestBid;
+          economies.set(auction.sellerId, sellerEco);
+          savePromises.push(
+            upsertEconomy(auction.sellerId, auction.sellerName, sellerEco),
+          );
+
+          await Promise.all(savePromises);
+          sendEconomyStateToPersonalId(winnerId);
+          sendEconomyStateToPersonalId(auction.sellerId);
+          if (winnerId !== personalId) {
+            deliverRealtimeNotice(
+              winnerId,
+              `Menang lelang! ${auction.fishId.replace(/_/g, ' ')} (+1) masuk ke tasmu.`,
+            );
+          }
+          if (auction.sellerId !== personalId) {
+            deliverRealtimeNotice(
+              auction.sellerId,
+              `Lelang ${auction.fishId.replace(/_/g, ' ')} terjual ke ${auction.highestBidderName} (+${auction.highestBid} koin)!`,
+            );
+          }
+          summary = `Lelang selesai! ${auction.highestBidderName} memenangkan ${auction.fishId.replace(/_/g, ' ')} seharga ${auction.highestBid} koin.`;
+        } else {
+          const sellerEco =
+            auction.sellerId === personalId
+              ? economy
+              : economies.get(auction.sellerId) ||
+                (await loadEconomy(auction.sellerId)) || { coins: 0, inventory: {} };
+          sellerEco.inventory[auction.fishId] = (sellerEco.inventory[auction.fishId] || 0) + 1;
+          economies.set(auction.sellerId, sellerEco);
+          savePromises.push(
+            upsertEconomy(auction.sellerId, auction.sellerName, sellerEco),
+          );
+          await Promise.all(savePromises);
+          sendEconomyStateToPersonalId(auction.sellerId);
+          if (auction.sellerId !== personalId) {
+            deliverRealtimeNotice(
+              auction.sellerId,
+              `Lelang ${auction.fishId.replace(/_/g, ' ')} ditutup tanpa penawar; ikan kembali ke tasmu.`,
+            );
+          }
+          summary = `Lelang ditutup tanpa penawar; ikan dikembalikan ke ${auction.sellerName}.`;
+        }
+
+        broadcastGalleryState();
+        broadcastLobbyPositions();
+        respondWithState(summary);
+        return;
+      }
+
       respondWithState('Aksi ekonomi tidak dikenal.', 400);
     } catch (err) {
       console.error('[World] economy-action failed:', err);
@@ -2730,6 +3164,8 @@ async function startServer() {
           players: serializePlayers(),
           chatHistory: chatHistory.slice(-40),
           marketListings: serializeMarket(),
+          fishExhibits: serializeFishExhibits(),
+          fishAuctions: serializeFishAuctions(),
           worldMetrics: getCurrentWorldMetrics(),
           quickMatchWaiting: Boolean(quickMatchWaiterId && players.has(quickMatchWaiterId)),
         });
@@ -2753,6 +3189,11 @@ async function startServer() {
           worldMetrics: getCurrentWorldMetrics(),
         });
         sendWs(ws, { type: 'market:state', listings: serializeMarket() });
+        sendWs(ws, {
+          type: 'gallery:state',
+          exhibits: serializeFishExhibits(),
+          auctions: serializeFishAuctions(),
+        });
         for (const noticeText of drainHttpNotices(currentPlayer.personalId)) {
           sendWs(ws, { type: 'economy:notice', text: noticeText });
         }

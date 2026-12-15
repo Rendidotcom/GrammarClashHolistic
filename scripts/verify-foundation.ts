@@ -14,13 +14,25 @@ import { BGM_TRACKS, ProceduralBgmEngine } from '../src/services/proceduralBgmEn
 import { moderateChatMessage, sanitizeDisplayChatText } from '../src/utils/chatModeration.ts';
 import { getAreaPalette, resolveVisualArea, type TimeOfDayPhase, type VisualAreaId } from '../src/components/worldEffects.ts';
 import {
+  CAVE_DUNGEON_POS,
   computeWorldMetrics,
   isDangerMountainZone,
+  isNearCaveDungeon,
   isPeacefulVillageZone,
   resolveRespawnSavePoint,
   selectNextAutoTarget,
 } from '../src/utils/worldMath.ts';
-import { evaluateSkillAvailability, FISH_SPECIES, WILD_BEAST_SPECIES } from '../src/gameData.ts';
+import {
+  evaluateSkillAvailability,
+  FISH_SPECIES,
+  HOME_BLUEPRINTS,
+  MAX_MINING_LEVEL,
+  MINING_ORE_TIERS,
+  miningLevelFromXp,
+  rollMiningYield,
+  STORY_CHAPTERS,
+  WILD_BEAST_SPECIES,
+} from '../src/gameData.ts';
 
 async function runFoundationChecks() {
   const rootDir = process.cwd();
@@ -684,6 +696,136 @@ async function runFoundationChecks() {
           }),
         });
         assert.ok(oldAAction.status === 403 || oldAAction.status === 409);
+
+        // 4. Galeri Ikan Buruan: Pajang -> Suka (1x per akun) -> Donasi -> Jual ke Kurator & Balai Lelang Escrow
+        await fetch(base + '/api/world/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            level: 4,
+            inventory: { kayu: 3, koi_kristal: 1, belut_listrik: 1 },
+          }),
+        });
+        const exhibitRes = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'gallery:exhibit',
+            fishId: 'koi_kristal',
+            caption: 'Tangkapan Danau Purba',
+          }),
+        }).then((r) => r.json());
+        assert.equal(exhibitRes.ok, true);
+        assert.equal(exhibitRes.fishExhibits.length, 1);
+        const exhibitId = exhibitRes.fishExhibits[0].id;
+
+        const likeRes = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'gallery:like',
+            exhibitId,
+          }),
+        }).then((r) => r.json());
+        assert.equal(likeRes.ok, true);
+        assert.equal(likeRes.fishExhibits[0].likes.length, 1);
+
+        const donateRes = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'gallery:donate',
+            exhibitId,
+            amount: 5,
+          }),
+        }).then((r) => r.json());
+        assert.equal(donateRes.ok, true);
+        assert.equal(donateRes.fishExhibits[0].donationsTotal, 5);
+        assert.equal(donateRes.economy.coins, 10);
+
+        const curatorSell = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'gallery:curate_sell',
+            exhibitId,
+          }),
+        }).then((r) => r.json());
+        assert.equal(curatorSell.ok, true);
+        assert.equal(curatorSell.fishExhibits.length, 0);
+        // Koi Kristal (95) + 1 Like (+4) = +99 koin di atas saldo sebelumnya
+        assert.ok(curatorSell.economy.coins >= 197);
+
+        // Lelang ikan unik dengan escrow + refund otomatis saat tersalip penawar lain
+        const aucCreate = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'auction:create',
+            fishId: 'belut_listrik',
+            startingPrice: 6,
+            durationMinutes: 2,
+          }),
+        }).then((r) => r.json());
+        assert.equal(aucCreate.ok, true);
+        assert.equal(aucCreate.fishAuctions.length, 1);
+        const aucId = aucCreate.fishAuctions[0].id;
+
+        const bidP2 = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'auction:bid',
+            auctionId: aucId,
+            amount: 6,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bidP2.ok, true);
+        assert.equal(bidP2.economy.coins, 4);
+        assert.equal(bidP2.fishAuctions[0].highestBidderId, 'VERIFY2');
+
+        // Penjual belum boleh membatalkan saat sudah ada penawar
+        const cancelBlocked = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY1',
+            playerName: 'Lv3Seller',
+            accountSecret: secret,
+            sessionToken: enter.sessionToken,
+            action: 'auction:settle',
+            auctionId: aucId,
+          }),
+        });
+        assert.equal(cancelBlocked.status, 400);
       } finally {
         server.close();
       }
@@ -948,6 +1090,36 @@ async function runFoundationChecks() {
     selectNextAutoTarget('gather', 0, 0, 160, [{ id: 'n1', wx: 2, wz: 2, collected: true }], calmAnimals),
     null,
   );
+
+  // 8. Kontrak Gua Tambang, Skill Menambang Bertingkat, 5 Tingkatan Rumah & Alur Cerita Kejutan
+  assert.equal(isNearCaveDungeon(CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, 160), true);
+  assert.equal(isNearCaveDungeon(0, 0, 160), false);
+  assert.ok(MAX_MINING_LEVEL >= 5);
+  assert.equal(miningLevelFromXp(0), 1);
+  assert.ok(miningLevelFromXp(500) >= 5);
+
+  // Lv.1 tidak pernah dapat berlian/perak, Lv.5 membuka berlian pada pool hasil tambang
+  for (let i = 0; i < 15; i += 1) {
+    const r1 = rollMiningYield(1, 'tangan', true);
+    assert.ok(r1.drops.every((d) => d.itemId !== 'berlian' && d.itemId !== 'perak'));
+  }
+  const r5 = rollMiningYield(5, 'beliung_besi', true);
+  assert.ok(r5.unlockedPoolNames.some((n) => n.toLowerCase().includes('berlian')));
+  assert.ok(MINING_ORE_TIERS.some((t) => t.itemId === 'perak' && t.requiredMiningLevel === 3));
+  assert.ok(MINING_ORE_TIERS.some((t) => t.itemId === 'berlian' && t.requiredMiningLevel === 5));
+
+  assert.equal(HOME_BLUEPRINTS.length, 5);
+  assert.ok(HOME_BLUEPRINTS[0].name.toLowerCase().includes('tikar'));
+  assert.ok(HOME_BLUEPRINTS[3].name.toLowerCase().includes('ruko'));
+  assert.ok(HOME_BLUEPRINTS[4].name.toLowerCase().includes('toko online'));
+
+  assert.ok(STORY_CHAPTERS.length >= 6);
+  for (const ch of STORY_CHAPTERS) {
+    assert.equal(ch.choices.length, 2);
+    for (const c of ch.choices) {
+      assert.equal(c.rewardCoins, undefined, `Story ${ch.id} tidak boleh memberi rewardCoins client-only`);
+    }
+  }
 
   console.log('TECHONLINE FOUNDATION VERIFIED: All checks passed!');
 }

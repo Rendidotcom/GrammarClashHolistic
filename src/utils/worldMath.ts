@@ -244,10 +244,28 @@ export function isDangerMountainZone(wx: number, wz: number, worldSize = WORLD_B
   return groundHeightAt(wx, wz, worldSize) >= 2.15;
 }
 
+export const CAVE_DUNGEON_POS = { wx: 36, wz: -28 };
+export const CAVE_DUNGEON_RADIUS = 8.2;
+
+export function isNearCaveDungeon(
+  wx: number,
+  wz: number,
+  worldSize = WORLD_BASE_SIZE,
+  extraRange = 1.5,
+): boolean {
+  return (
+    wrappedDistance(wx, wz, CAVE_DUNGEON_POS.wx, CAVE_DUNGEON_POS.wz, worldSize) <=
+    CAVE_DUNGEON_RADIUS + extraRange
+  );
+}
+
 export function getZoneSafety(wx: number, wz: number, worldSize = WORLD_BASE_SIZE): {
   level: ZoneSafety;
   label: string;
 } {
+  if (isNearCaveDungeon(wx, wz, worldSize, 0.5)) {
+    return { level: 'wild', label: 'Gua Tambang Mineral · Zona Gali' };
+  }
   if (isPeacefulVillageZone(wx, wz, worldSize)) {
     return { level: 'safe', label: 'Desa Damai · Zona Aman' };
   }

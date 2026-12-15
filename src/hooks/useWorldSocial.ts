@@ -57,6 +57,33 @@ export interface Parcel {
   sentAt: string;
 }
 
+export interface FishExhibit {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  fishId: string;
+  caption: string;
+  likes: string[];
+  donationsTotal: number;
+  donorsCount: number;
+  createdAt: string;
+}
+
+export interface FishAuction {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  fishId: string;
+  startingPrice: number;
+  highestBid: number;
+  highestBidderId: string | null;
+  highestBidderName: string | null;
+  bidCount: number;
+  endsAt: number;
+  status: 'open' | 'settled';
+  createdAt: string;
+}
+
 export interface PlayerVisualProfile {
   era: string;
   level: number;
@@ -109,6 +136,8 @@ export function useWorldSocial(
   const [tradeOffers, setTradeOffers] = useState<TradeOffer[]>([]);
   const [outgoingTradeOffers, setOutgoingTradeOffers] = useState<TradeOffer[]>([]);
   const [marketListings, setMarketListings] = useState<MarketListing[]>([]);
+  const [fishExhibits, setFishExhibits] = useState<FishExhibit[]>([]);
+  const [fishAuctions, setFishAuctions] = useState<FishAuction[]>([]);
   const [parcels, setParcels] = useState<Parcel[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [notice, setNotice] = useState('');
@@ -259,6 +288,8 @@ export function useWorldSocial(
           players?: WorldPlayer[];
           chatHistory?: ChatMessage[];
           marketListings?: MarketListing[];
+          fishExhibits?: FishExhibit[];
+          fishAuctions?: FishAuction[];
           tradeOffers?: TradeOffer[];
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
@@ -281,6 +312,8 @@ export function useWorldSocial(
           );
         }
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
+        if (Array.isArray(data.fishExhibits)) setFishExhibits(data.fishExhibits);
+        if (Array.isArray(data.fishAuctions)) setFishAuctions(data.fishAuctions);
         if (Array.isArray(data.tradeOffers)) {
           const nextIds = new Set(data.tradeOffers.map((o) => o.id));
           for (const id of Array.from(knownOfferIdsRef.current)) {
@@ -419,6 +452,12 @@ export function useWorldSocial(
           if (Array.isArray(message.marketListings)) {
             setMarketListings(message.marketListings as MarketListing[]);
           }
+          if (Array.isArray(message.fishExhibits)) {
+            setFishExhibits(message.fishExhibits as FishExhibit[]);
+          }
+          if (Array.isArray(message.fishAuctions)) {
+            setFishAuctions(message.fishAuctions as FishAuction[]);
+          }
           if (message.worldMetrics) {
             setWorldMetrics(message.worldMetrics as WorldMetrics);
           }
@@ -431,6 +470,13 @@ export function useWorldSocial(
           }
         } else if (message.type === 'market:state') {
           setMarketListings((message.listings || []) as MarketListing[]);
+        } else if (message.type === 'gallery:state') {
+          if (Array.isArray(message.exhibits)) {
+            setFishExhibits(message.exhibits as FishExhibit[]);
+          }
+          if (Array.isArray(message.auctions)) {
+            setFishAuctions(message.auctions as FishAuction[]);
+          }
         } else if (message.type === 'chat:message') {
           const incomingRaw = message.message as ChatMessage;
           const incoming = { ...incomingRaw, text: sanitizeDisplayChatText(incomingRaw.text) };
@@ -800,6 +846,8 @@ export function useWorldSocial(
           economyProof?: string;
           claimedMilestones?: string[];
           marketListings?: MarketListing[];
+          fishExhibits?: FishExhibit[];
+          fishAuctions?: FishAuction[];
           tradeOffers?: TradeOffer[];
           outgoingTradeOffers?: TradeOffer[];
           parcels?: Parcel[];
@@ -814,6 +862,8 @@ export function useWorldSocial(
         }
         if (Array.isArray(data.claimedMilestones)) setClaimedMilestones(data.claimedMilestones);
         if (Array.isArray(data.marketListings)) setMarketListings(data.marketListings);
+        if (Array.isArray(data.fishExhibits)) setFishExhibits(data.fishExhibits);
+        if (Array.isArray(data.fishAuctions)) setFishAuctions(data.fishAuctions);
         if (Array.isArray(data.tradeOffers)) {
           knownOfferIdsRef.current = new Set(data.tradeOffers.map((o) => o.id));
           setTradeOffers(data.tradeOffers);
@@ -836,7 +886,11 @@ export function useWorldSocial(
             action === 'trade:accept' ||
             action === 'economy:exchange_coins' ||
             action === 'economy:claim_milestone' ||
-            action === 'economy:mint_coins'
+            action === 'economy:mint_coins' ||
+            action === 'gallery:donate' ||
+            action === 'gallery:curate_sell' ||
+            action === 'auction:bid' ||
+            action === 'auction:settle'
           ) {
             appendTransaction(data.notice, 'accepted');
           } else if (action === 'trade:decline') {
@@ -926,6 +980,50 @@ export function useWorldSocial(
     [sendEconomyAction],
   );
 
+  const exhibitFish = useCallback(
+    (fishId: string, caption: string) =>
+      sendEconomyAction('gallery:exhibit', { fishId, caption }, true),
+    [sendEconomyAction],
+  );
+
+  const withdrawExhibit = useCallback(
+    (exhibitId: string) => sendEconomyAction('gallery:withdraw', { exhibitId }),
+    [sendEconomyAction],
+  );
+
+  const likeExhibit = useCallback(
+    (exhibitId: string) => sendEconomyAction('gallery:like', { exhibitId }),
+    [sendEconomyAction],
+  );
+
+  const donateExhibit = useCallback(
+    (exhibitId: string, amount: number) =>
+      sendEconomyAction('gallery:donate', { exhibitId, amount }),
+    [sendEconomyAction],
+  );
+
+  const sellExhibitToCurator = useCallback(
+    (exhibitId: string) => sendEconomyAction('gallery:curate_sell', { exhibitId }),
+    [sendEconomyAction],
+  );
+
+  const createFishAuction = useCallback(
+    (fishId: string, startingPrice: number, durationMinutes: number) =>
+      sendEconomyAction('auction:create', { fishId, startingPrice, durationMinutes }, true),
+    [sendEconomyAction],
+  );
+
+  const bidFishAuction = useCallback(
+    (auctionId: string, amount: number) =>
+      sendEconomyAction('auction:bid', { auctionId, amount }),
+    [sendEconomyAction],
+  );
+
+  const settleFishAuction = useCallback(
+    (auctionId: string) => sendEconomyAction('auction:settle', { auctionId }),
+    [sendEconomyAction],
+  );
+
   const refreshNow = useCallback(() => {
     forceSyncRef.current?.(true);
   }, []);
@@ -938,6 +1036,8 @@ export function useWorldSocial(
     tradeOffers,
     outgoingTradeOffers,
     marketListings,
+    fishExhibits,
+    fishAuctions,
     parcels,
     transactions,
     notice,
@@ -960,6 +1060,14 @@ export function useWorldSocial(
     exchangeCoins,
     claimMilestone,
     spendTechCoins,
+    exhibitFish,
+    withdrawExhibit,
+    likeExhibit,
+    donateExhibit,
+    sellExhibitToCurator,
+    createFishAuction,
+    bidFishAuction,
+    settleFishAuction,
     refreshNow,
   };
 }

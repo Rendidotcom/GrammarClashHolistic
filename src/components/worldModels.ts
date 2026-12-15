@@ -17,7 +17,9 @@ export type ResourceType =
   | 'batu_bara'
   | 'pasir_silika'
   | 'kuarsa'
-  | 'bijih_emas';
+  | 'bijih_emas'
+  | 'perak'
+  | 'berlian';
 
 export const RESOURCE_NAMES: Record<ResourceType, string> = {
   kayu: 'Kayu Gelondong',
@@ -31,6 +33,8 @@ export const RESOURCE_NAMES: Record<ResourceType, string> = {
   pasir_silika: 'Pasir Silika',
   kuarsa: 'Kristal Kuarsa',
   bijih_emas: 'Bijih Emas',
+  perak: 'Bijih Perak Murni',
+  berlian: 'Berlian Kristal',
 };
 
 export {
@@ -44,16 +48,37 @@ export function createGrassTexture(): THREE.CanvasTexture {
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#386836';
+  ctx.fillStyle = '#386a35';
   ctx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 2000; i += 1) {
+  // Bercak lumut & tanah humus organik agar tanah terlihat berlapis dan natural
+  for (let i = 0; i < 48; i += 1) {
+    const px = (i * 53 + 17) % 256;
+    const py = (i * 97 + 29) % 256;
+    const r = 8 + (i % 5) * 4;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(42, 84, 42, 0.32)' : i % 3 === 1 ? 'rgba(92, 74, 48, 0.16)' : 'rgba(78, 126, 56, 0.24)';
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Helai rumput halus & daun semanggi kecil
+  for (let i = 0; i < 3200; i += 1) {
     const x = (i * 73) % 256;
     const y = (i * 137) % 256;
-    const shade = (i % 6) * 7;
-    ctx.fillStyle = `rgb(${46 + shade}, ${92 + shade}, ${46 + Math.floor(shade / 2)})`;
-    ctx.fillRect(x, y, 2, 3);
+    const shade = (i % 7) * 6;
+    ctx.fillStyle = `rgb(${44 + shade}, ${88 + shade}, ${42 + Math.floor(shade / 2)})`;
+    ctx.fillRect(x, y, 2, i % 4 === 0 ? 4 : 2);
   }
+
+  // Kerikil halus & bintik bunga tanah mikro
+  for (let i = 0; i < 120; i += 1) {
+    const x = (i * 109 + 11) % 256;
+    const y = (i * 67 + 23) % 256;
+    ctx.fillStyle = i % 9 === 0 ? 'rgba(235, 224, 175, 0.45)' : 'rgba(116, 122, 118, 0.35)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -68,15 +93,21 @@ export function createBroadleafTree(variant = 0): THREE.Group {
     color: variant % 2 === 0 ? 0x4b3423 : 0x573d29,
     roughness: 0.94,
   });
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x3b6e39, roughness: 0.92 });
   const leafColors = [0x2a6936, 0x357b40, 0x245d31, 0x428744];
+  const highlightColors = [0x4f9a4b, 0x5aa653, 0x3c8345, 0x67b25a];
   const leafMat = new THREE.MeshStandardMaterial({
     color: leafColors[variant % leafColors.length],
     roughness: 0.84,
   });
+  const topLeafMat = new THREE.MeshStandardMaterial({
+    color: highlightColors[variant % highlightColors.length],
+    roughness: 0.78,
+  });
 
   for (let i = 0; i < 4; i += 1) {
     const angle = (i / 4) * Math.PI * 2 + variant * 0.4;
-    const root = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.24, 0.95, 6), barkMat);
+    const root = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.25, 0.95, 6), barkMat);
     root.position.set(Math.cos(angle) * 0.28, 0.36, Math.sin(angle) * 0.28);
     root.rotation.z = Math.cos(angle) * 0.45;
     root.rotation.x = -Math.sin(angle) * 0.45;
@@ -84,36 +115,47 @@ export function createBroadleafTree(variant = 0): THREE.Group {
     tree.add(root);
   }
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.38, 3.3, 9), barkMat);
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.39, 3.35, 9), barkMat);
   trunk.position.y = 1.65;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   tree.add(trunk);
 
+  // Lumut pangkal batang
+  const mossCollar = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 6, 10), mossMat);
+  mossCollar.rotation.x = Math.PI / 2;
+  mossCollar.position.y = 0.28;
+  tree.add(mossCollar);
+
+  const canopyPivot = new THREE.Group();
   const crownOffsets = [
-    { x: 0, y: 3.7, z: 0, r: 1.55 },
-    { x: 0.95, y: 3.15, z: 0.55, r: 1.05 },
-    { x: -0.9, y: 3.05, z: -0.45, r: 1.1 },
-    { x: -0.3, y: 3.35, z: 0.85, r: 0.95 },
+    { x: 0, y: 3.7, z: 0, r: 1.55, top: true },
+    { x: 0.95, y: 3.15, z: 0.55, r: 1.05, top: false },
+    { x: -0.9, y: 3.05, z: -0.45, r: 1.1, top: false },
+    { x: -0.3, y: 3.35, z: 0.85, r: 0.95, top: true },
+    { x: 0.45, y: 4.15, z: -0.35, r: 0.85, top: true },
   ];
 
   crownOffsets.forEach((c, idx) => {
-    if (idx > 0) {
-      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.35, 6), barkMat);
+    if (idx > 0 && idx < 4) {
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.14, 1.35, 6), barkMat);
       branch.position.set(c.x * 0.45, 2.55, c.z * 0.45);
       branch.lookAt(c.x, c.y, c.z);
       branch.rotateX(Math.PI / 2);
       branch.castShadow = true;
       tree.add(branch);
     }
-    const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), leafMat);
+    const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), c.top ? topLeafMat : leafMat);
     canopy.position.set(c.x, c.y, c.z);
     canopy.scale.set(1.12, 0.78, 1.05);
     canopy.rotation.y = idx * 0.8 + variant;
     canopy.castShadow = true;
     canopy.receiveShadow = true;
-    tree.add(canopy);
+    canopyPivot.add(canopy);
   });
+  tree.add(canopyPivot);
+  tree.userData.canopyPivot = canopyPivot;
+  tree.userData.swayPhase = variant * 0.9;
 
   return tree;
 }
@@ -123,7 +165,11 @@ export function createPineTree(variant = 0): THREE.Group {
   const barkMat = new THREE.MeshStandardMaterial({ color: 0x452d1d, roughness: 0.96 });
   const needleMat = new THREE.MeshStandardMaterial({
     color: variant % 2 === 0 ? 0x1e4d34 : 0x265c3c,
-    roughness: 0.9,
+    roughness: 0.88,
+  });
+  const tipNeedleMat = new THREE.MeshStandardMaterial({
+    color: variant % 2 === 0 ? 0x2b6b47 : 0x337b50,
+    roughness: 0.84,
   });
 
   const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.28, 3.6, 8), barkMat);
@@ -131,20 +177,24 @@ export function createPineTree(variant = 0): THREE.Group {
   trunk.castShadow = true;
   tree.add(trunk);
 
+  const canopyPivot = new THREE.Group();
   const tiers = [
-    { y: 1.75, r: 1.35, h: 1.55 },
-    { y: 2.65, r: 1.08, h: 1.45 },
-    { y: 3.5, r: 0.8, h: 1.25 },
-    { y: 4.25, r: 0.5, h: 1.0 },
+    { y: 1.75, r: 1.38, h: 1.55, top: false },
+    { y: 2.65, r: 1.1, h: 1.45, top: false },
+    { y: 3.5, r: 0.82, h: 1.25, top: true },
+    { y: 4.25, r: 0.52, h: 1.02, top: true },
   ];
   tiers.forEach((tier, idx) => {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(tier.r, tier.h, 8), needleMat);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(tier.r, tier.h, 9), tier.top ? tipNeedleMat : needleMat);
     cone.position.y = tier.y;
     cone.rotation.y = idx * 0.45;
     cone.castShadow = true;
     cone.receiveShadow = true;
-    tree.add(cone);
+    canopyPivot.add(cone);
   });
+  tree.add(canopyPivot);
+  tree.userData.canopyPivot = canopyPivot;
+  tree.userData.swayPhase = variant * 1.1;
 
   return tree;
 }
@@ -157,6 +207,7 @@ export function createPalmTree(variant = 0): THREE.Group {
     roughness: 0.78,
     side: THREE.DoubleSide,
   });
+  const coconutMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.85 });
 
   let curY = 0;
   let curX = 0;
@@ -173,15 +224,26 @@ export function createPalmTree(variant = 0): THREE.Group {
     palm.add(seg);
   }
 
-  for (let i = 0; i < 7; i += 1) {
-    const angle = (i / 7) * Math.PI * 2;
-    const frond = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 1.85), frondMat);
-    frond.position.set(curX + Math.sin(angle) * 0.85, curY + 0.08, Math.cos(angle) * 0.85);
+  const canopyPivot = new THREE.Group();
+  canopyPivot.position.set(curX, curY, 0);
+  for (let i = 0; i < 8; i += 1) {
+    const angle = (i / 8) * Math.PI * 2;
+    const frond = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.05, 1.95), frondMat);
+    frond.position.set(Math.sin(angle) * 0.88, 0.08, Math.cos(angle) * 0.88);
     frond.rotation.y = angle;
     frond.rotation.x = 0.34;
     frond.castShadow = true;
-    palm.add(frond);
+    canopyPivot.add(frond);
   }
+  for (let c = 0; c < 3; c += 1) {
+    const ca = (c / 3) * Math.PI * 2 + 0.3;
+    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), coconutMat);
+    nut.position.set(Math.cos(ca) * 0.22, -0.14, Math.sin(ca) * 0.22);
+    canopyPivot.add(nut);
+  }
+  palm.add(canopyPivot);
+  palm.userData.canopyPivot = canopyPivot;
+  palm.userData.swayPhase = variant * 1.3;
 
   return palm;
 }
@@ -295,6 +357,123 @@ export function createVillageLandmark(): THREE.Group {
   }
 
   return village;
+}
+
+export function createCaveDungeonLandmark(): THREE.Group {
+  const cave = new THREE.Group();
+  const darkRock = new THREE.MeshStandardMaterial({ color: 0x444b54, roughness: 0.96 });
+  const slateRock = new THREE.MeshStandardMaterial({ color: 0x5c6470, roughness: 0.92 });
+  const voidMat = new THREE.MeshBasicMaterial({ color: 0x05070a });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.92 });
+  const railMetal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 });
+  const diamondMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.9,
+    roughness: 0.12,
+    metalness: 0.3,
+  });
+  const silverMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    metalness: 0.92,
+    roughness: 0.18,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    metalness: 0.85,
+    roughness: 0.22,
+  });
+  const lanternMat = new THREE.MeshStandardMaterial({
+    color: 0xffd584,
+    emissive: 0xff9f2e,
+    emissiveIntensity: 2.0,
+  });
+
+  // Formasi gunung batu melengkung Gua Tambang
+  const dome = new THREE.Mesh(new THREE.DodecahedronGeometry(4.8, 1), darkRock);
+  dome.position.set(0, 2.2, -1.8);
+  dome.scale.set(1.38, 0.98, 1.15);
+  dome.castShadow = true;
+  dome.receiveShadow = true;
+  cave.add(dome);
+
+  const sideClusters = [
+    { x: -3.9, y: 1.6, z: 0.4, s: 2.1 },
+    { x: 3.9, y: 1.5, z: 0.3, s: 2.0 },
+    { x: -2.6, y: 3.2, z: -0.6, s: 1.85 },
+    { x: 2.6, y: 3.1, z: -0.6, s: 1.8 },
+    { x: 0, y: 4.1, z: -0.2, s: 2.05 },
+  ];
+  for (const c of sideClusters) {
+    const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(c.s, 1), slateRock);
+    boulder.position.set(c.x, c.y, c.z);
+    boulder.castShadow = true;
+    boulder.receiveShadow = true;
+    cave.add(boulder);
+  }
+
+  // Mulut gua gelap menjorok ke dalam
+  const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.25, 4.4, 12, 1, false, 0, Math.PI), voidMat);
+  tunnel.rotation.z = Math.PI / 2;
+  tunnel.rotation.y = Math.PI / 2;
+  tunnel.position.set(0, 0.2, 0.9);
+  cave.add(tunnel);
+
+  const backingWall = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.2), voidMat);
+  backingWall.position.set(0, 1.5, 0.85);
+  cave.add(backingWall);
+
+  // Kusen balok kayu tambang di mulut gua
+  for (const px of [-1.95, 1.95]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.1, 0.34), wood);
+    post.position.set(px, 1.55, 2.15);
+    post.castShadow = true;
+    cave.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.36, 0.42), wood);
+  lintel.position.set(0, 3.1, 2.15);
+  lintel.castShadow = true;
+  cave.add(lintel);
+
+  // Lentera gantung tambang
+  const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.42, 8), lanternMat);
+  lamp.position.set(-1.35, 2.72, 2.25);
+  cave.add(lamp);
+
+  // Rel lori & gerobak tambang di mulut gua
+  for (const rx of [-0.55, 0.55]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 5.2), railMetal);
+    rail.position.set(rx, 0.05, 3.1);
+    cave.add(rail);
+  }
+  for (let tz = 0.8; tz <= 5.4; tz += 0.75) {
+    const tie = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.16), wood);
+    tie.position.set(0, 0.03, tz);
+    cave.add(tie);
+  }
+
+  // Kereta lori mini berisi batu bara & permata
+  const cartBody = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.65, 1.45), slateRock);
+  cartBody.position.set(0, 0.48, 3.6);
+  cartBody.castShadow = true;
+  cave.add(cartBody);
+
+  // Urat kristal berlian, perak, dan emas berkilau di dinding gua
+  const crystalPositions = [
+    { x: -2.4, y: 2.1, z: 1.85, mat: diamondMat },
+    { x: 2.35, y: 1.9, z: 1.95, mat: diamondMat },
+    { x: -1.7, y: 3.3, z: 1.45, mat: silverMat },
+    { x: 1.85, y: 3.15, z: 1.5, mat: goldMat },
+  ];
+  for (let i = 0; i < crystalPositions.length; i += 1) {
+    const cp = crystalPositions[i];
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), cp.mat);
+    crystal.position.set(cp.x, cp.y, cp.z);
+    crystal.rotation.set(i * 0.4, i * 0.7, i * 0.3);
+    cave.add(crystal);
+  }
+
+  return cave;
 }
 
 export function createStrangeFishModel(speciesId: StrangeFishId): THREE.Group {
@@ -915,7 +1094,9 @@ export function createPlayerAvatar(appearance: AvatarAppearance): THREE.Group {
 export function createPlayerHouse(tier: number): THREE.Group {
   const house = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ color: 0x6f4a2b, roughness: 0.92 });
+  const bamboo = new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.88 });
   const thatch = new THREE.MeshStandardMaterial({ color: 0x9b824d, roughness: 0.96 });
+  const awningCloth = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.78 });
   const brick = new THREE.MeshStandardMaterial({ color: 0x9e513e, roughness: 0.88 });
   const stone = new THREE.MeshStandardMaterial({ color: 0x7b8280, roughness: 0.92 });
   const modernWall = new THREE.MeshStandardMaterial({ color: 0xe2e8e4, roughness: 0.48 });
@@ -930,24 +1111,40 @@ export function createPlayerHouse(tier: number): THREE.Group {
   const solar = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, metalness: 0.75, roughness: 0.2 });
 
   if (tier <= 1) {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.1, 0.14, 8), stone);
-    base.position.y = 0.07;
+    // Tier 1: Lapak Tikar & Vending Sederhana
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.2, 0.12, 8), stone);
+    base.position.y = 0.06;
     base.receiveShadow = true;
     house.add(base);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.15, 2.3, 6), thatch);
-    roof.position.y = 1.25;
-    roof.castShadow = true;
-    roof.receiveShadow = true;
-    house.add(roof);
-    for (let i = 0; i < 4; i += 1) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.5, 6), wood);
-      const a = (i / 4) * Math.PI * 2 + 0.4;
-      pole.position.set(Math.cos(a) * 1.1, 1.15, Math.sin(a) * 1.1);
-      pole.rotation.z = Math.cos(a) * 0.42;
-      pole.rotation.x = -Math.sin(a) * 0.42;
+    // Tikar anyaman bambu terbentang di depan
+    const matCarpet = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 1.8), bamboo);
+    matCarpet.position.set(0, 0.14, 0.45);
+    matCarpet.receiveShadow = true;
+    house.add(matCarpet);
+    // Rak vending kayu & kotak dagangan
+    const stallCounter = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.75, 0.65), wood);
+    stallCounter.position.set(0, 0.48, -0.65);
+    stallCounter.castShadow = true;
+    house.add(stallCounter);
+    // Atap kanopi rumbai sederhana
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.12, 1.55), thatch);
+    canopy.position.set(0, 1.85, -0.2);
+    canopy.rotation.x = 0.16;
+    canopy.castShadow = true;
+    house.add(canopy);
+    for (const px of [-1.0, 1.0]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 1.95, 6), wood);
+      pole.position.set(px, 0.95, -0.75);
       house.add(pole);
     }
+    const lamp = new THREE.Mesh(
+      new THREE.SphereGeometry(0.16, 8, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 1.3 }),
+    );
+    lamp.position.set(0.85, 1.05, -0.55);
+    house.add(lamp);
   } else if (tier === 2) {
+    // Tier 2: Pondok Kayu & Kios Desa
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 2.9), wood);
     body.position.y = 1.05;
     body.castShadow = true;
@@ -962,10 +1159,18 @@ export function createPlayerHouse(tier: number): THREE.Group {
     chimney.position.set(1.15, 1.9, -0.85);
     chimney.castShadow = true;
     house.add(chimney);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.35, 0.12), new THREE.MeshStandardMaterial({ color: 0x3b2618 }));
-    door.position.set(0, 0.68, 1.46);
-    house.add(door);
+    // Kanopi & meja kios depan
+    const kioskAwning = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.12, 1.05), awningCloth);
+    kioskAwning.position.set(0, 1.78, 1.95);
+    kioskAwning.rotation.x = 0.26;
+    kioskAwning.castShadow = true;
+    house.add(kioskAwning);
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.72, 0.55), bamboo);
+    counter.position.set(0, 0.36, 1.75);
+    counter.castShadow = true;
+    house.add(counter);
   } else if (tier === 3) {
+    // Tier 3: Warung Niaga & Bengkel Batu
     const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 3.4), stone);
     body.position.y = 1.3;
     body.castShadow = true;
@@ -980,32 +1185,40 @@ export function createPlayerHouse(tier: number): THREE.Group {
     furnaceStack.castShadow = true;
     house.add(furnaceStack);
     const windowGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1, 0.8, 0.1),
-      new THREE.MeshStandardMaterial({ color: 0xffb74d, emissive: 0xff9800, emissiveIntensity: 0.85 }),
+      new THREE.BoxGeometry(1.5, 0.9, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0xffb74d, emissive: 0xff9800, emissiveIntensity: 0.95 }),
     );
-    windowGlow.position.set(0.9, 1.4, 1.71);
+    windowGlow.position.set(0.85, 1.45, 1.72);
     house.add(windowGlow);
+    const signBoard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.42, 0.14), wood);
+    signBoard.position.set(0, 2.38, 1.76);
+    house.add(signBoard);
   } else if (tier === 4) {
+    // Tier 4: Ruko Modern 2 Lantai
     const floor1 = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.4, 3.8), modernWall);
     floor1.position.y = 1.2;
     floor1.castShadow = true;
     floor1.receiveShadow = true;
     house.add(floor1);
-    const floor2 = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.9, 2.8), modernWall);
-    floor2.position.set(-0.5, 3.35, -0.3);
+    const floor2 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.0, 3.2), modernWall);
+    floor2.position.set(0, 3.4, -0.2);
     floor2.castShadow = true;
     house.add(floor2);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 0.14), glass);
-    win.position.set(0.5, 1.3, 1.9);
-    house.add(win);
-    const porchLight = new THREE.Mesh(
-      new THREE.BoxGeometry(1.8, 0.12, 0.14),
-      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 1.4 }),
+    const win1 = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.45, 0.14), glass);
+    win1.position.set(0.45, 1.25, 1.9);
+    house.add(win1);
+    const win2 = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.05, 0.14), glass);
+    win2.position.set(0, 3.45, 1.42);
+    house.add(win2);
+    const neonSign = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.34, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xe0f2fe, emissive: 0x38bdf8, emissiveIntensity: 1.6 }),
     );
-    porchLight.position.set(0.5, 2.25, 1.95);
-    house.add(porchLight);
+    neonSign.position.set(0, 2.35, 1.98);
+    house.add(neonSign);
   } else {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.5, 0.35, 12), stone);
+    // Tier 5: Toko Online & Pusat E-Commerce
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.6, 0.35, 12), stone);
     base.position.y = 0.18;
     base.receiveShadow = true;
     house.add(base);
@@ -1013,7 +1226,7 @@ export function createPlayerHouse(tier: number): THREE.Group {
     dome.position.y = 0.35;
     dome.castShadow = true;
     house.add(dome);
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.9, 2.4), modernWall);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.95, 2.4), modernWall);
     wing.position.set(0, 1.25, -1.2);
     wing.castShadow = true;
     house.add(wing);
@@ -1024,11 +1237,18 @@ export function createPlayerHouse(tier: number): THREE.Group {
       panel.castShadow = true;
       house.add(panel);
     }
-    const core = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.45, 0),
-      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.5 }),
+    const dispatchPad = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.05, 16),
+      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.2, side: THREE.DoubleSide }),
     );
-    core.position.set(0, 3.25, 0);
+    dispatchPad.rotation.x = -Math.PI / 2;
+    dispatchPad.position.set(0, 0.38, 2.25);
+    house.add(dispatchPad);
+    const core = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.48, 0),
+      new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.6 }),
+    );
+    core.position.set(0, 3.3, 0);
     house.add(core);
   }
 
@@ -1080,16 +1300,23 @@ export function createResourceNodeModel(type: ResourceType): THREE.Group {
       stalk.rotation.z = Math.cos(a) * 0.22;
       group.add(stalk);
     }
-  } else if (type === 'bijih_besi' || type === 'bijih_tembaga' || type === 'bijih_emas') {
+  } else if (type === 'bijih_besi' || type === 'bijih_tembaga' || type === 'bijih_emas' || type === 'perak') {
     const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.7, 1), stoneMat);
     rock.position.y = 0.5;
     rock.scale.set(1.15, 0.85, 1.05);
     group.add(rock);
-    const oreColor = type === 'bijih_besi' ? 0xb5643c : type === 'bijih_tembaga' ? 0x3ba88d : 0xf6c343;
+    const oreColor =
+      type === 'bijih_besi'
+        ? 0xb5643c
+        : type === 'bijih_tembaga'
+          ? 0x3ba88d
+          : type === 'perak'
+            ? 0xe2e8f0
+            : 0xf6c343;
     const oreMat = new THREE.MeshStandardMaterial({
       color: oreColor,
-      metalness: 0.85,
-      roughness: 0.25,
+      metalness: type === 'perak' ? 0.94 : 0.85,
+      roughness: type === 'perak' ? 0.16 : 0.25,
     });
     for (let i = 0; i < 4; i += 1) {
       const nugget = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), oreMat);
@@ -1108,18 +1335,21 @@ export function createResourceNodeModel(type: ResourceType): THREE.Group {
     const dune = new THREE.Mesh(new THREE.ConeGeometry(0.85, 0.75, 12), sandMat);
     dune.position.y = 0.37;
     group.add(dune);
-  } else if (type === 'kuarsa') {
+  } else if (type === 'kuarsa' || type === 'berlian') {
+    const isDiamond = type === 'berlian';
     const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0x8be4ff,
-      emissive: 0x1e6091,
-      emissiveIntensity: 0.45,
-      metalness: 0.25,
-      roughness: 0.15,
+      color: isDiamond ? 0x7dd3fc : 0x8be4ff,
+      emissive: isDiamond ? 0x0284c7 : 0x1e6091,
+      emissiveIntensity: isDiamond ? 0.85 : 0.45,
+      metalness: isDiamond ? 0.4 : 0.25,
+      roughness: isDiamond ? 0.08 : 0.15,
     });
-    for (let i = 0; i < 4; i += 1) {
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.85 + (i % 2) * 0.35, 6), crystalMat);
-      const a = (i / 4) * Math.PI * 2;
-      spire.position.set(Math.cos(a) * 0.2, 0.45, Math.sin(a) * 0.2);
+    for (let i = 0; i < (isDiamond ? 5 : 4); i += 1) {
+      const spire = isDiamond
+        ? new THREE.Mesh(new THREE.OctahedronGeometry(0.24 + (i % 2) * 0.08, 0), crystalMat)
+        : new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.85 + (i % 2) * 0.35, 6), crystalMat);
+      const a = (i / (isDiamond ? 5 : 4)) * Math.PI * 2;
+      spire.position.set(Math.cos(a) * 0.22, 0.48, Math.sin(a) * 0.22);
       spire.rotation.z = Math.cos(a) * 0.28;
       group.add(spire);
     }
