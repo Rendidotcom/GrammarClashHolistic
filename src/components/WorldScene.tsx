@@ -17,12 +17,15 @@ import {
   createCaveDungeonLandmark,
   createDungeonBossModel,
   createDungeonInteriorRoom,
+  createForestFernCluster,
   createGrassTexture,
+  createMossyLog,
   createPalmTree,
   createPineTree,
   createPlayerAvatar,
   createPlayerHouse,
   createPondDecor,
+  createRainforestGiantTree,
   createResourceNodeModel,
   createStrangeFishModel,
   createVillageLandmark,
@@ -737,10 +740,20 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
     plazaRing.receiveShadow = true;
     scene.add(plazaRing);
 
-    const villageLandmark = createVillageLandmark();
-    scene.add(villageLandmark);
+    let builtVillageEra: TechEra = eraRef.current;
+    const villageLandmarkHost = new THREE.Group();
+    villageLandmarkHost.add(createVillageLandmark(builtVillageEra));
+    scene.add(villageLandmarkHost);
 
-    const villageHearthLight = new THREE.PointLight(0xff9f45, 2.6, 22, 1.6);
+    const hearthColorForEra = (era: TechEra): number =>
+      era === 'mutakhir'
+        ? 0x34d399
+        : era === 'digital'
+          ? 0x38bdf8
+          : era === 'listrik'
+            ? 0xfef08a
+            : 0xff9f45;
+    const villageHearthLight = new THREE.PointLight(hearthColorForEra(builtVillageEra), 2.6, 22, 1.6);
     scene.add(villageHearthLight);
 
     // 5 Portal Gua Dungeon Nusantara (Teras, Pintu, Pawon, Pindul, Atap)
@@ -916,17 +929,19 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         if (Math.abs(wrapDelta(tx, 0, wSize)) < 7 && Math.abs(wrapDelta(tz, 2, wSize)) < 9) continue;
 
         const baseY = groundHeightAt(tx, tz, wSize);
+        const isForest = tx < -14 || tz > 24;
         let tree: THREE.Group;
         if (baseY > 2.0) tree = createPineTree(i);
         else if (Math.abs(wrapDelta(tz, riverCenterZ(tx, wSize), wSize)) < 11) tree = createPalmTree(i);
+        else if (isForest && i % 9 < 4) tree = createRainforestGiantTree(i);
         else tree = createBroadleafTree(i);
         tree.rotation.y = i * 0.9;
-        tree.scale.setScalar(0.85 + (i % 5) * 0.1);
+        tree.scale.setScalar(isForest && i % 9 < 4 ? 0.98 + (i % 4) * 0.11 : 0.85 + (i % 5) * 0.1);
         floraGroup.add(tree);
         trees.push({ group: tree, wx: tx, wz: tz, baseY });
       }
 
-      // 1b. Wildflower clusters brightening the Peaceful Village & Pond Rims
+      // 1b. Wildflower clusters brightening the Peaceful Village & Pond Rims + Forest Ferns & Mossy Logs
       disposeGroupChildren(wildflowersGroup);
       wildflowers = [];
       for (let i = 0; i < 42; i += 1) {
@@ -941,6 +956,24 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         cluster.rotation.y = a;
         wildflowersGroup.add(cluster);
         wildflowers.push({ group: cluster, wx: fx, wz: fz, baseY: fy });
+      }
+
+      // Lush tropical rainforest undergrowth (ferns & fallen mossy logs)
+      const undergrowthCount = Math.min(72, Math.round(44 * scaleFactor));
+      for (let i = 0; i < undergrowthCount; i += 1) {
+        const angle = i * 2.39996 + 1.1;
+        const radius = 18 + ((i * 13.7) % Math.max(46, half - 8));
+        const ux = wrapCoord(Math.cos(angle) * radius, wSize);
+        const uz = wrapCoord(Math.sin(angle) * radius, wSize);
+        if (ux >= -14 && uz <= 24) continue;
+        if (isInRiver(ux, uz, wSize) || getPondAt(ux, uz, wSize)) continue;
+        const uy = groundHeightAt(ux, uz, wSize);
+        if (uy > 2.3) continue;
+        const prop = i % 5 === 0 ? createMossyLog(i) : createForestFernCluster(i);
+        prop.rotation.y = angle;
+        prop.scale.setScalar(i % 5 === 0 ? 0.9 + (i % 3) * 0.14 : 0.85 + (i % 4) * 0.16);
+        wildflowersGroup.add(prop);
+        wildflowers.push({ group: prop, wx: ux, wz: uz, baseY: uy });
       }
 
       // 2. Wild Grass Specs
@@ -2061,7 +2094,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
       terrainMesh,
       bridgeGroup,
       plazaRing,
-      villageLandmark,
+      villageLandmarkHost,
       cavePortalsGroup,
       pondsGroup,
       floraGroup,
@@ -2098,6 +2131,9 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
           _colorA.setHex(0x88816d);
         } else if (rawY > 2.8) {
           _colorA.setHex(0x6b706b);
+        } else if (wx < -14 || wz > 24) {
+          const dapple = Math.sin(wx * 0.34) * Math.cos(wz * 0.31);
+          _colorA.setHex(dapple > 0.3 ? 0x3b6e37 : dapple < -0.25 ? 0x26522e : 0x2e6134);
         } else if (rawY > 1.2) {
           _colorA.setHex(0x47733c);
         } else {
@@ -3285,6 +3321,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         bridgeGroup.visible = false;
       }
 
+      if (eraRef.current !== builtVillageEra) {
+        builtVillageEra = eraRef.current;
+        disposeGroupChildren(villageLandmarkHost);
+        villageLandmarkHost.add(createVillageLandmark(builtVillageEra));
+        villageHearthLight.color.setHex(hearthColorForEra(builtVillageEra));
+      }
+
       const ringX = wrapDelta(0, playerWX, wSize);
       const ringZ = wrapDelta(0, playerWZ, wSize);
       if (Math.hypot(ringX, ringZ) < HORIZON_VISIBLE_RADIUS) {
@@ -3292,13 +3335,13 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         const drop0 = earthCurvatureDrop(ringX, ringZ, wSize);
         plazaRing.visible = true;
         plazaRing.position.set(ringX, originGroundY + 0.03 - drop0, ringZ);
-        villageLandmark.visible = true;
-        villageLandmark.position.set(ringX, originGroundY - drop0, ringZ);
+        villageLandmarkHost.visible = true;
+        villageLandmarkHost.position.set(ringX, originGroundY - drop0, ringZ);
         villageHearthLight.intensity = 2.2 + Math.sin(elapsed * 9) * 0.35;
         villageHearthLight.position.set(ringX - 4.2, originGroundY + 1.35 - drop0, ringZ - 2.4);
       } else {
         plazaRing.visible = false;
-        villageLandmark.visible = false;
+        villageLandmarkHost.visible = false;
         villageHearthLight.intensity = 0;
       }
 
@@ -3407,6 +3450,7 @@ export const WorldScene = forwardRef<WorldSceneHandle, WorldSceneProps>(function
         biomeName: curBiomeName,
         timePhase: resolvedTimePhase,
         weatherMode: weatherModeRef.current,
+        era: eraRef.current,
         torchLit: Boolean(ap.torchLit),
         nearMineOrCave,
         worldSize: wSize,

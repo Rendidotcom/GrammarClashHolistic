@@ -81,8 +81,10 @@ import {
   getCaveBossSpec,
   getCaveDefinition,
   getPlayerEra,
+  getRawItemSourceHint,
   getToolHarvestBonus,
   HOME_BLUEPRINTS,
+  resolveCraftTargetForItem,
   ITEMS,
   MAX_MINING_LEVEL,
   MINING_ORE_TIERS,
@@ -1029,9 +1031,85 @@ export function TechOnlineGame() {
 
   // Crafting & Discovery Lab state
   const [craftFilter, setCraftFilter] = useState<CraftFilter>('semua');
+  const [focusedCraftCardId, setFocusedCraftCardId] = useState<string | null>(null);
+  const [craftJumpBack, setCraftJumpBack] = useState<{
+    label: string;
+    tab: TabKey;
+    cardDomId: string;
+    filter?: CraftFilter;
+  } | null>(null);
+  const craftFocusTimerRef = useRef<number | null>(null);
   const [lastRandomAccessoryRoll, setLastRandomAccessoryRoll] = useState<RolledAccessoryResult | null>(null);
   const [labSlots, setLabSlots] = useState<[string, string, string]>(['', '', '']);
   const [vaultAmount, setVaultAmount] = useState(1);
+
+  const focusDomCard = (cardDomId: string) => {
+    setFocusedCraftCardId(cardDomId);
+    if (craftFocusTimerRef.current) window.clearTimeout(craftFocusTimerRef.current);
+    craftFocusTimerRef.current = window.setTimeout(() => {
+      setFocusedCraftCardId((cur) => (cur === cardDomId ? null : cur));
+    }, 6500);
+    window.setTimeout(() => {
+      const el = document.getElementById(cardDomId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  };
+
+  const jumpToCraftRequirement = (
+    itemId: string,
+    origin?: { label: string; tab: TabKey; cardDomId: string; filter?: CraftFilter },
+  ) => {
+    const target = resolveCraftTargetForItem(itemId, profile?.unlockedTechs || []);
+    if (!target) {
+      setToast(getRawItemSourceHint(itemId));
+      return;
+    }
+    if (origin && origin.cardDomId !== target.cardDomId) {
+      setCraftJumpBack(origin);
+    }
+    setActiveTab('tempa');
+    setCraftFilter(target.filter);
+    focusDomCard(target.cardDomId);
+    setToast(`Menuju tempa: ${target.label}`);
+  };
+
+  const jumpBackFromCraft = () => {
+    if (!craftJumpBack) return;
+    const prev = craftJumpBack;
+    setCraftJumpBack(null);
+    setActiveTab(prev.tab);
+    if (prev.filter) setCraftFilter(prev.filter);
+    focusDomCard(prev.cardDomId);
+  };
+
+  const renderRequirementRow = (
+    mat: string,
+    qty: number,
+    origin: { label: string; tab: TabKey; cardDomId: string; filter?: CraftFilter },
+  ) => {
+    const have = profile?.inventory[mat] || 0;
+    const target = resolveCraftTargetForItem(mat, profile?.unlockedTechs || []);
+    const isSelf = target?.cardDomId === origin.cardDomId;
+    return (
+      <button
+        type="button"
+        key={mat}
+        className={`req-item-btn ${target && !isSelf ? 'craftable' : 'raw'} ${have >= qty ? 'ok' : 'low'}`}
+        onClick={() => jumpToCraftRequirement(mat, origin)}
+        title={
+          target && !isSelf
+            ? `Klik untuk langsung menuju tempa ${target.label}`
+            : `Klik untuk melihat sumber ${itemLabel(mat)}`
+        }
+      >
+        <span className="req-item-label">
+          <span>{itemLabel(mat)}</span>
+          {target && !isSelf && <span className="req-jump-tag">Tempa ↗</span>}
+        </span>
+        <span className="tabular-nums">{have}/{qty}</span>
+      </button>
+    );
+  };
 
   // Quiz Modal for Real-World Tech Discovery
   const [activeQuizTech, setActiveQuizTech] = useState<Technology | null>(null);
@@ -1047,6 +1125,7 @@ export function TechOnlineGame() {
   const [marketSellItem, setMarketSellItem] = useState('kayu');
   const [marketSellQty, setMarketSellQty] = useState(1);
   const [marketSellPrice, setMarketSellPrice] = useState(15);
+  const [marketBuyQtyMap, setMarketBuyQtyMap] = useState<Record<string, number>>({});
   const [tradeTarget, setTradeTarget] = useState('');
   const [tradeItem, setTradeItem] = useState('kayu');
   const [tradeQuantity, setTradeQuantity] = useState(1);
@@ -3021,7 +3100,6 @@ export function TechOnlineGame() {
   const isFullModeActive = isBrowserFullscreen || (activeTab === 'dunia' && isStageExpanded);
 
   const openCoinHub = () => {
-    if (isFullModeActive) void minimizeScreen();
     setActiveTab('bursa');
     setMobileNavOpen(false);
     window.setTimeout(() => {
@@ -4038,8 +4116,8 @@ export function TechOnlineGame() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (isFullModeActive) void minimizeScreen();
                       setActiveTab('bursa');
+                      setMobileNavOpen(false);
                       window.setTimeout(() => {
                         document.getElementById('bursa-direct-trade')?.scrollIntoView({
                           behavior: 'smooth',
@@ -4473,103 +4551,107 @@ export function TechOnlineGame() {
 
             {!hudHidden && (
               <>
-                <div className="auto-action-bar" role="group" aria-label="Pilih Mode Kumpul, Gali, Berburu, dan Semuanya">
-                  <button
-                    type="button"
-                    className={autoMode === 'manual' ? 'active' : ''}
-                    aria-pressed={autoMode === 'manual'}
-                    onClick={selectManualMode}
-                    title="Mode Manual: gerak & klik target sendiri (Tombol 0)"
-                  >
-                    <Hand size={13} />
-                    <span>Manual</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={autoMode === 'gather' ? 'active' : ''}
-                    aria-pressed={autoMode === 'gather'}
-                    onClick={() => toggleAutoMode('gather')}
-                    title="Auto Kumpul: otomatis mengumpulkan sumber daya alam di luar gua (Tombol 8)"
-                  >
-                    <Pickaxe size={13} />
-                    <span>Auto Kumpul</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={autoMode === 'mine' ? 'active' : ''}
-                    aria-pressed={autoMode === 'mine'}
-                    onClick={() => toggleAutoMode('mine')}
-                    title="Auto Gali: otomatis masuk portal & menggali mineral tambang di dalam gua (Tombol M)"
-                  >
-                    <Gem size={13} />
-                    <span>Auto Gali</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={autoMode === 'hunt' ? 'active' : ''}
-                    aria-pressed={autoMode === 'hunt'}
-                    onClick={() => toggleAutoMode('hunt')}
-                    title="Auto Berburu: otomatis memburu hewan buas, monster gua, & bos (Tombol 9)"
-                  >
-                    <Swords size={13} />
-                    <span>Auto Berburu</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={autoMode === 'all' ? 'active' : ''}
-                    aria-pressed={autoMode === 'all'}
-                    onClick={() => toggleAutoMode('all')}
-                    title="Auto Semua: kumpul, gali gua, & berburu otomatis sesuai lokasi (Tombol N)"
-                  >
-                    <Repeat size={13} />
-                    <span>Auto Semua</span>
-                  </button>
-                  {autoMode !== 'manual' && (
+                <div className="auto-skill-unified" role="group" aria-label="Mode Otomatis dan Jurus Elemen">
+                  <div className="auto-action-bar" role="group" aria-label="Pilih Mode Kumpul, Gali, Berburu, dan Semuanya">
                     <button
                       type="button"
-                      className="auto-stop-btn"
+                      className={autoMode === 'manual' ? 'active' : ''}
+                      aria-pressed={autoMode === 'manual'}
                       onClick={selectManualMode}
-                      title="Hentikan mode otomatis sekarang (Tombol 0)"
+                      title="Mode Manual: gerak & klik target sendiri (Tombol 0)"
                     >
-                      <Square size={12} />
-                      <span>Hentikan</span>
+                      <Hand size={12} />
+                      <span>Manual</span>
                     </button>
-                  )}
-                </div>
-
-                <div className="skill-strip" role="toolbar" aria-label="Jurus Elemen & Pemulihan Survival">
-                  {(['fire', 'ice', 'lightning', 'heal'] as ElementalSkillId[]).map((skillId) => {
-                    const availability = evaluateSkillAvailability(skillId, profile);
-                    const spec = ELEMENTAL_SKILLS[skillId];
-                    const IconComp =
-                      skillId === 'fire'
-                        ? Flame
-                        : skillId === 'ice'
-                          ? Snowflake
-                          : skillId === 'lightning'
-                            ? Zap
-                            : Sparkles;
-                    const tooltip = availability.ready && availability.matchedMaterial
-                      ? `${spec.name} (${spec.hotkey}) · Pakai ${availability.matchedMaterial.qty}x ${itemLabel(availability.matchedMaterial.itemId)} & ${spec.staminaCost} STM`
-                      : `${spec.name} (${spec.hotkey}) · ${availability.lockReason || spec.scienceNote}`;
-                    return (
+                    <button
+                      type="button"
+                      className={autoMode === 'gather' ? 'active' : ''}
+                      aria-pressed={autoMode === 'gather'}
+                      onClick={() => toggleAutoMode('gather')}
+                      title="Auto Kumpul: otomatis mengumpulkan sumber daya alam di luar gua (Tombol 8)"
+                    >
+                      <Pickaxe size={12} />
+                      <span>Kumpul</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={autoMode === 'mine' ? 'active' : ''}
+                      aria-pressed={autoMode === 'mine'}
+                      onClick={() => toggleAutoMode('mine')}
+                      title="Auto Gali: otomatis masuk portal & menggali mineral tambang di dalam gua (Tombol M)"
+                    >
+                      <Gem size={12} />
+                      <span>Gali</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={autoMode === 'hunt' ? 'active' : ''}
+                      aria-pressed={autoMode === 'hunt'}
+                      onClick={() => toggleAutoMode('hunt')}
+                      title="Auto Berburu: otomatis memburu hewan buas, monster gua, & bos (Tombol 9)"
+                    >
+                      <Swords size={12} />
+                      <span>Berburu</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={autoMode === 'all' ? 'active' : ''}
+                      aria-pressed={autoMode === 'all'}
+                      onClick={() => toggleAutoMode('all')}
+                      title="Auto Semua: kumpul, gali gua, & berburu otomatis sesuai lokasi (Tombol N)"
+                    >
+                      <Repeat size={12} />
+                      <span>Semua</span>
+                    </button>
+                    {autoMode !== 'manual' && (
                       <button
-                        key={skillId}
                         type="button"
-                        className={`skill-${skillId} ${!availability.ready ? 'locked' : ''}`}
-                        onClick={() => castElementalSkill(skillId)}
-                        title={tooltip}
+                        className="auto-stop-btn"
+                        onClick={selectManualMode}
+                        title="Hentikan mode otomatis sekarang (Tombol 0)"
                       >
-                        {!availability.unlocked ? (
-                          <Lock size={12} className="skill-lock-icon" />
-                        ) : (
-                          <IconComp size={13} />
-                        )}
-                        <span>{spec.shortLabel}</span>
-                        <kbd>{spec.hotkey}</kbd>
+                        <Square size={11} />
+                        <span>Stop</span>
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
+
+                  <span className="auto-skill-divider" aria-hidden="true" />
+
+                  <div className="skill-strip" role="toolbar" aria-label="Jurus Elemen & Pemulihan Survival">
+                    {(['fire', 'ice', 'lightning', 'heal'] as ElementalSkillId[]).map((skillId) => {
+                      const availability = evaluateSkillAvailability(skillId, profile);
+                      const spec = ELEMENTAL_SKILLS[skillId];
+                      const IconComp =
+                        skillId === 'fire'
+                          ? Flame
+                          : skillId === 'ice'
+                            ? Snowflake
+                            : skillId === 'lightning'
+                              ? Zap
+                              : Sparkles;
+                      const tooltip = availability.ready && availability.matchedMaterial
+                        ? `${spec.name} (${spec.hotkey}) · Pakai ${availability.matchedMaterial.qty}x ${itemLabel(availability.matchedMaterial.itemId)} & ${spec.staminaCost} STM`
+                        : `${spec.name} (${spec.hotkey}) · ${availability.lockReason || spec.scienceNote}`;
+                      return (
+                        <button
+                          key={skillId}
+                          type="button"
+                          className={`skill-${skillId} ${!availability.ready ? 'locked' : ''}`}
+                          onClick={() => castElementalSkill(skillId)}
+                          title={tooltip}
+                        >
+                          {!availability.unlocked ? (
+                            <Lock size={11} className="skill-lock-icon" />
+                          ) : (
+                            <IconComp size={12} />
+                          )}
+                          <span>{spec.shortLabel}</span>
+                          <kbd>{spec.hotkey}</kbd>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div className="action-hotbar" role="toolbar" aria-label="Aksi Cepat">
                 <button
@@ -4741,12 +4823,41 @@ export function TechOnlineGame() {
               </div>
               <div className="filter-bar">
                 {(['semua', 'alat', 'olahan', 'komponen', 'konsumsi', 'senjata', 'pakaian', 'asesoris'] as CraftFilter[]).map((f) => (
-                  <button key={f} type="button" className={craftFilter === f ? 'active' : ''} onClick={() => setCraftFilter(f)}>
+                  <button
+                    key={f}
+                    type="button"
+                    className={craftFilter === f ? 'active' : ''}
+                    onClick={() => {
+                      setCraftFilter(f);
+                      setFocusedCraftCardId(null);
+                    }}
+                  >
                     {f.charAt(0).toUpperCase() + f.slice(1)}
                   </button>
                 ))}
               </div>
             </div>
+
+            {craftJumpBack && (
+              <div className="craft-jump-back-bar">
+                <span>
+                  Sedang menyiapkan bahan untuk <strong>{craftJumpBack.label}</strong>
+                </span>
+                <div className="craft-jump-back-actions">
+                  <button type="button" className="btn-outline" onClick={jumpBackFromCraft}>
+                    ← Kembali ke {craftJumpBack.label}
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-mini-btn"
+                    onClick={() => setCraftJumpBack(null)}
+                    aria-label="Tutup pintasan kembali"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {craftFilter !== 'senjata' && craftFilter !== 'pakaian' && craftFilter !== 'asesoris' && (
               <div className="cards-grid three">
@@ -4755,8 +4866,14 @@ export function TechOnlineGame() {
                   const canCraft =
                     !locked &&
                     Object.entries(recipe.requirements).every(([mat, qty]) => (profile.inventory[mat] || 0) >= qty);
+                  const cardDomId = `craft-card-${recipe.id}`;
+                  const origin = { label: recipe.outputName, tab: 'tempa' as TabKey, cardDomId, filter: craftFilter };
                   return (
-                    <article className={`surface-card ${locked ? 'muted' : ''}`} key={recipe.id}>
+                    <article
+                      id={cardDomId}
+                      className={`surface-card ${locked ? 'muted' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                      key={recipe.id}
+                    >
                       <div className="card-meta">
                         <span>{recipe.category}</span>
                         <span>·</span>
@@ -4766,15 +4883,7 @@ export function TechOnlineGame() {
                       <p>{recipe.description}</p>
                       <div className="science-note">{recipe.scienceFact}</div>
                       <div className="req-list">
-                        {Object.entries(recipe.requirements).map(([mat, qty]) => {
-                          const have = profile.inventory[mat] || 0;
-                          return (
-                            <div key={mat} className={have >= qty ? 'ok' : 'low'}>
-                              <span>{itemLabel(mat)}</span>
-                              <span className="tabular-nums">{have}/{qty}</span>
-                            </div>
-                          );
-                        })}
+                        {Object.entries(recipe.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                       </div>
                       <button
                         type="button"
@@ -4801,8 +4910,14 @@ export function TechOnlineGame() {
                   {WEAPONS.map((w) => {
                     const owned = w.id === 'tangan-kosong' || (profile.inventory[w.id] || 0) > 0;
                     const equipped = profile.equippedWeapon === w.id;
+                    const cardDomId = `craft-card-weapon-${w.id}`;
+                    const origin = { label: w.name, tab: 'tempa' as TabKey, cardDomId, filter: craftFilter };
                     return (
-                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={w.id}>
+                      <article
+                        id={cardDomId}
+                        className={`surface-card ${equipped ? 'highlight' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                        key={w.id}
+                      >
                         <div className="card-meta">
                           <span>ATK +{w.damage}</span>
                           <span>·</span>
@@ -4812,12 +4927,7 @@ export function TechOnlineGame() {
                         <p>{w.description}</p>
                         {Object.keys(w.requirements).length > 0 && (
                           <div className="req-list">
-                            {Object.entries(w.requirements).map(([mat, qty]) => (
-                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                                <span>{itemLabel(mat)}</span>
-                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                              </div>
-                            ))}
+                            {Object.entries(w.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                           </div>
                         )}
                         <button
@@ -4845,8 +4955,14 @@ export function TechOnlineGame() {
                   {ARMORS.map((a) => {
                     const owned = a.id === 'kain-lusuh' || (profile.inventory[a.id] || 0) > 0;
                     const equipped = profile.equippedArmor === a.id;
+                    const cardDomId = `craft-card-armor-${a.id}`;
+                    const origin = { label: a.name, tab: 'tempa' as TabKey, cardDomId, filter: craftFilter };
                     return (
-                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={a.id}>
+                      <article
+                        id={cardDomId}
+                        className={`surface-card ${equipped ? 'highlight' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                        key={a.id}
+                      >
                         <div className="card-meta">
                           <span>DEF +{a.defense}</span>
                           {a.hpBonus > 0 && (
@@ -4862,12 +4978,7 @@ export function TechOnlineGame() {
                         <p>{a.description}</p>
                         {Object.keys(a.requirements).length > 0 && (
                           <div className="req-list">
-                            {Object.entries(a.requirements).map(([mat, qty]) => (
-                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                                <span>{itemLabel(mat)}</span>
-                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                              </div>
-                            ))}
+                            {Object.entries(a.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                           </div>
                         )}
                         <button
@@ -4918,38 +5029,41 @@ export function TechOnlineGame() {
                   </div>
                 )}
                 <div className="cards-grid three">
-                  {RANDOM_ACCESSORY_FORGES.map((forge) => (
-                    <article className="surface-card random-forge-card" key={forge.id}>
-                      <div className="card-meta">
-                        <span className="hp-bonus-tag">{forge.tierLabel}</span>
-                        <span>·</span>
-                        <span>Item &amp; Stat Acak</span>
-                      </div>
-                      <h3>{forge.name}</h3>
-                      <p>{forge.description}</p>
-                      <div className="random-forge-range">
-                        <span>Peluang Bonus:</span>
-                        <span className="tabular-nums">
-                          HP +{forge.hpRange[0]}–{forge.hpRange[1]} · DEF +{forge.defRange[0]}–{forge.defRange[1]} · ATK +{forge.atkRange[0]}–{forge.atkRange[1]}
-                        </span>
-                      </div>
-                      <div className="req-list">
-                        {Object.entries(forge.requirements).map(([mat, qty]) => (
-                          <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                            <span>{itemLabel(mat)}</span>
-                            <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        onClick={() => craftRandomAccessory(forge.id)}
+                  {RANDOM_ACCESSORY_FORGES.map((forge) => {
+                    const cardDomId = `craft-card-random-${forge.id}`;
+                    const origin = { label: forge.name, tab: 'tempa' as TabKey, cardDomId, filter: craftFilter };
+                    return (
+                      <article
+                        id={cardDomId}
+                        className={`surface-card random-forge-card ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                        key={forge.id}
                       >
-                        <Sparkles size={14} /> Tempa Item Acak
-                      </button>
-                    </article>
-                  ))}
+                        <div className="card-meta">
+                          <span className="hp-bonus-tag">{forge.tierLabel}</span>
+                          <span>·</span>
+                          <span>Item &amp; Stat Acak</span>
+                        </div>
+                        <h3>{forge.name}</h3>
+                        <p>{forge.description}</p>
+                        <div className="random-forge-range">
+                          <span>Peluang Bonus:</span>
+                          <span className="tabular-nums">
+                            HP +{forge.hpRange[0]}–{forge.hpRange[1]} · DEF +{forge.defRange[0]}–{forge.defRange[1]} · ATK +{forge.atkRange[0]}–{forge.atkRange[1]}
+                          </span>
+                        </div>
+                        <div className="req-list">
+                          {Object.entries(forge.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={() => craftRandomAccessory(forge.id)}
+                        >
+                          <Sparkles size={14} /> Tempa Item Acak
+                        </button>
+                      </article>
+                    );
+                  })}
                 </div>
 
                 <h3 className="sub-heading">
@@ -4967,8 +5081,14 @@ export function TechOnlineGame() {
                     const totalHp = acc.hpBonus + (roll?.hpBonus || 0);
                     const totalDef = acc.defenseBonus + (roll?.defenseBonus || 0);
                     const totalAtk = acc.attackBonus + (roll?.attackBonus || 0);
+                    const cardDomId = `craft-card-accessory-${acc.id}`;
+                    const origin = { label: acc.name, tab: 'tempa' as TabKey, cardDomId, filter: craftFilter };
                     return (
-                      <article className={`surface-card ${equipped ? 'highlight' : ''}`} key={acc.id}>
+                      <article
+                        id={cardDomId}
+                        className={`surface-card ${equipped ? 'highlight' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                        key={acc.id}
+                      >
                         <div className="card-meta">
                           <span className="hp-bonus-tag">+{totalHp} HP Maks</span>
                           {totalDef > 0 && (
@@ -5002,12 +5122,7 @@ export function TechOnlineGame() {
                         )}
                         {Object.keys(acc.requirements).length > 0 && (
                           <div className="req-list">
-                            {Object.entries(acc.requirements).map(([mat, qty]) => (
-                              <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                                <span>{itemLabel(mat)}</span>
-                                <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                              </div>
-                            ))}
+                            {Object.entries(acc.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                           </div>
                         )}
                         <button
@@ -5042,9 +5157,8 @@ export function TechOnlineGame() {
                   <input
                     type="number"
                     min={1}
-                    max={99}
                     value={vaultAmount}
-                    onChange={(e) => setVaultAmount(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => setVaultAmount(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
                   />
                 </label>
               </div>
@@ -5622,8 +5736,9 @@ export function TechOnlineGame() {
                     );
                     return (
                       <article
+                        id={`coin-offer-${offer.id}`}
                         key={offer.id}
-                        className={`coin-offer-card ${hasAllMaterials ? 'ready' : ''}`}
+                        className={`coin-offer-card ${hasAllMaterials ? 'ready' : ''} ${focusedCraftCardId === `coin-offer-${offer.id}` ? 'craft-focus-target' : ''}`}
                       >
                         <div className="coin-offer-head">
                           <strong>{offer.label}</strong>
@@ -5633,10 +5748,23 @@ export function TechOnlineGame() {
                         <div className="coin-req-chips">
                           {reqEntries.map(([mat, qty]) => {
                             const owned = profile.inventory[mat] || 0;
+                            const craftTarget = resolveCraftTargetForItem(mat, profile.unlockedTechs);
                             return (
-                              <span key={mat} className={owned >= qty ? 'ok' : 'low'}>
-                                {qty}x {itemLabel(mat)} ({owned}/{qty})
-                              </span>
+                              <button
+                                type="button"
+                                key={mat}
+                                className={`coin-req-chip ${owned >= qty ? 'ok' : 'low'}`}
+                                onClick={() =>
+                                  jumpToCraftRequirement(mat, {
+                                    label: offer.label,
+                                    tab: 'bursa',
+                                    cardDomId: `coin-offer-${offer.id}`,
+                                  })
+                                }
+                                title={craftTarget ? `Klik menuju tempa ${craftTarget.label}` : `Sumber ${itemLabel(mat)}`}
+                              >
+                                {qty}x {itemLabel(mat)} ({owned}/{qty}) {craftTarget ? '↗' : ''}
+                              </button>
                             );
                           })}
                         </div>
@@ -5682,18 +5810,17 @@ export function TechOnlineGame() {
                 <input
                   type="number"
                   min={1}
-                  max={999}
                   value={marketSellQty}
-                  onChange={(e) => setMarketSellQty(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setMarketSellQty(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
                   aria-label="Jumlah jual"
-                  placeholder="Jumlah"
+                  placeholder="Jumlah (bebas)"
                 />
                 <input
                   type="number"
                   min={1}
-                  max={1000000}
+                  max={1000000000}
                   value={marketSellPrice}
-                  onChange={(e) => setMarketSellPrice(Math.max(1, Number(e.target.value) || 1))}
+                  onChange={(e) => setMarketSellPrice(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
                   aria-label="Harga per unit"
                   placeholder="Harga/unit"
                 />
@@ -5712,6 +5839,8 @@ export function TechOnlineGame() {
               <div className="market-table">
                 {social.marketListings.map((listing) => {
                   const isOwn = listing.sellerId === profile.id;
+                  const chosenBuyQty = Math.min(listing.quantity, Math.max(1, marketBuyQtyMap[listing.id] || 1));
+                  const totalBuyCost = chosenBuyQty * listing.pricePerUnit;
                   return (
                     <div className="market-row" key={listing.id}>
                       <div>
@@ -5732,9 +5861,34 @@ export function TechOnlineGame() {
                             Batal Jual
                           </button>
                         ) : (
-                          <button type="button" onClick={() => social.buyMarketItem(listing.id, 1)}>
-                            Beli 1 ({formatCoins(listing.pricePerUnit)})
-                          </button>
+                          <div className="market-buy-controls">
+                            <input
+                              type="number"
+                              min={1}
+                              max={listing.quantity}
+                              value={chosenBuyQty}
+                              onChange={(e) => {
+                                const val = Math.min(listing.quantity, Math.max(1, Math.floor(Number(e.target.value) || 1)));
+                                setMarketBuyQtyMap((prev) => ({ ...prev, [listing.id]: val }));
+                              }}
+                              aria-label={`Jumlah beli ${itemLabel(listing.item)}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => social.buyMarketItem(listing.id, chosenBuyQty)}
+                            >
+                              Beli {chosenBuyQty} ({formatCoins(totalBuyCost)})
+                            </button>
+                            {listing.quantity > 1 && chosenBuyQty !== listing.quantity && (
+                              <button
+                                type="button"
+                                onClick={() => social.buyMarketItem(listing.id, listing.quantity)}
+                                title="Beli seluruh stok listing ini"
+                              >
+                                Semua
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -6235,8 +6389,14 @@ export function TechOnlineGame() {
               {HOME_BLUEPRINTS.map((bp) => {
                 const built = profile.homeTier >= bp.tier;
                 const Icon = bp.icon;
+                const cardDomId = `home-card-${bp.id}`;
+                const origin = { label: bp.name, tab: 'rumah' as TabKey, cardDomId };
                 return (
-                  <article className={`surface-card ${built ? 'highlight' : ''}`} key={bp.id}>
+                  <article
+                    id={cardDomId}
+                    className={`surface-card ${built ? 'highlight' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                    key={bp.id}
+                  >
                     <div className="card-meta">
                       <span>Tingkat {bp.tier}</span>
                       <span>·</span>
@@ -6247,12 +6407,7 @@ export function TechOnlineGame() {
                     <p>{bp.description}</p>
                     <div className="science-note">Kapasitas Gudang: {bp.storageBonus} barang</div>
                     <div className="req-list">
-                      {Object.entries(bp.requirements).map(([mat, qty]) => (
-                        <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                          <span>{itemLabel(mat)}</span>
-                          <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                        </div>
-                      ))}
+                      {Object.entries(bp.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                     </div>
                     <button
                       type="button"
@@ -6280,8 +6435,14 @@ export function TechOnlineGame() {
                 const owned = profile.ownedVehicles.includes(v.id);
                 const active = profile.activeVehicle === v.id;
                 const Icon = v.icon;
+                const cardDomId = `vehicle-card-${v.id}`;
+                const origin = { label: v.name, tab: 'rumah' as TabKey, cardDomId };
                 return (
-                  <article className={`surface-card ${active ? 'highlight' : ''}`} key={v.id}>
+                  <article
+                    id={cardDomId}
+                    className={`surface-card ${active ? 'highlight' : ''} ${focusedCraftCardId === cardDomId ? 'craft-focus-target' : ''}`}
+                    key={v.id}
+                  >
                     <div className="card-meta">
                       <span className="tabular-nums">{v.speedKmh} km/j</span>
                       <span>·</span>
@@ -6292,12 +6453,7 @@ export function TechOnlineGame() {
                     <p>{v.description}</p>
                     {!owned && (
                       <div className="req-list">
-                        {Object.entries(v.requirements).map(([mat, qty]) => (
-                          <div key={mat} className={(profile.inventory[mat] || 0) >= qty ? 'ok' : 'low'}>
-                            <span>{itemLabel(mat)}</span>
-                            <span className="tabular-nums">{profile.inventory[mat] || 0}/{qty}</span>
-                          </div>
-                        ))}
+                        {Object.entries(v.requirements).map(([mat, qty]) => renderRequirementRow(mat, qty, origin))}
                       </div>
                     )}
                     <button type="button" className="btn-outline" onClick={() => craftOrToggleVehicle(v)}>

@@ -3141,5 +3141,107 @@ export const STORY_CHAPTERS: StoryChapter[] = [
   },
 ];
 
+export interface CraftTargetMatch {
+  kind: 'recipe' | 'weapon' | 'armor' | 'accessory';
+  targetId: string;
+  cardDomId: string;
+  filter: 'alat' | 'olahan' | 'komponen' | 'konsumsi' | 'senjata' | 'pakaian' | 'asesoris';
+  label: string;
+}
+
+export function resolveCraftTargetForItem(itemId: string, unlockedTechs: string[] = []): CraftTargetMatch | null {
+  const recipeMatches = CRAFTING_RECIPES.filter((r) => r.outputId === itemId && !r.coinsReward);
+  if (recipeMatches.length > 0) {
+    const preferred =
+      recipeMatches.find((r) => !r.id.startsWith('boss-') && (!r.requiredTech || unlockedTechs.includes(r.requiredTech))) ||
+      recipeMatches.find((r) => !r.id.startsWith('boss-')) ||
+      recipeMatches.find((r) => !r.requiredTech || unlockedTechs.includes(r.requiredTech)) ||
+      recipeMatches[0];
+    return {
+      kind: 'recipe',
+      targetId: preferred.id,
+      cardDomId: `craft-card-${preferred.id}`,
+      filter: preferred.category,
+      label: preferred.outputName,
+    };
+  }
+  const weapon = WEAPONS.find((w) => w.id === itemId && w.id !== 'tangan-kosong');
+  if (weapon) {
+    return {
+      kind: 'weapon',
+      targetId: weapon.id,
+      cardDomId: `craft-card-weapon-${weapon.id}`,
+      filter: 'senjata',
+      label: weapon.name,
+    };
+  }
+  const armor = ARMORS.find((a) => a.id === itemId && a.id !== 'kain-lusuh');
+  if (armor) {
+    return {
+      kind: 'armor',
+      targetId: armor.id,
+      cardDomId: `craft-card-armor-${armor.id}`,
+      filter: 'pakaian',
+      label: armor.name,
+    };
+  }
+  const accessory = ACCESSORIES.find((acc) => acc.id === itemId && acc.id !== 'tanpa-asesoris');
+  if (accessory) {
+    return {
+      kind: 'accessory',
+      targetId: accessory.id,
+      cardDomId: `craft-card-accessory-${accessory.id}`,
+      filter: 'asesoris',
+      label: accessory.name,
+    };
+  }
+  return null;
+}
+
+export function getRawItemSourceHint(itemId: string): string {
+  const label = ITEMS[itemId]?.name || itemId;
+  switch (itemId) {
+    case 'kayu':
+    case 'batu':
+    case 'serat':
+    case 'bibit':
+      return `${label} merupakan bahan alam — kumpulkan langsung di Desa Damai atau Hutan Tropis (atau aktifkan Auto Kumpul).`;
+    case 'tanah_liat':
+    case 'pasir_silika':
+      return `${label} diambil di Tepian Sungai Jernih (sekitar jembatan & bantaran sungai).`;
+    case 'bijih_besi':
+    case 'batu_bara':
+      return `${label} ditambang di dalam Gua Teras (atau Gua Pintu / Pawon) lewat portal gua.`;
+    case 'bijih_tembaga':
+    case 'perak':
+      return `${label} ditambang di dalam Gua Pintu atau gua tingkat lebih tinggi.`;
+    case 'bijih_emas':
+    case 'kuarsa':
+      return `${label} ditambang di dalam Gua Pawon atau gua tingkat tinggi (atau dari kejutan cerita & tambang level tinggi).`;
+    case 'berlian':
+      return `${label} ditambang pada urat langka di gua tingkat atas / skill tambang Lv.5+.`;
+    case 'kulit':
+    case 'daging':
+    case 'taring_buas':
+    case 'cakar_gunung':
+      return `${label} didapat dengan berburu hewan buas di Pegunungan Berbahaya atau monster dalam gua.`;
+    case 'padi':
+      return `${label} dipanen dari petak sawahmu (tanam Bibit Padi Liar lalu siram & panen).`;
+    case 'ikan_lentera':
+    case 'lele_kaca':
+    case 'ikan_gergaji':
+    case 'nautilus_pelangi':
+    case 'belut_listrik':
+    case 'koi_kristal':
+      return `${label} dipancing di Telaga Teratai atau kolam hutan menggunakan Joran Pancing.`;
+    case 'relik_mesin_kuno':
+    case 'inti_kristal_gua':
+      return `${label} adalah drop langka dari Bos Monster di Gua Pindul atau Gua Atap.`;
+    default:
+      return `${label} dapat dikumpulkan di dunia, ditambang di gua, atau dibeli di Bursa Pemain.`;
+  }
+}
+
+
 
 

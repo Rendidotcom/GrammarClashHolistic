@@ -2323,7 +2323,7 @@ async function startServer() {
           return;
         }
         const resolvedTargetName = targetOnline?.playerName || targetKnownAcc?.playerName || targetPersonalId;
-        if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
+        if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0 || price > 1000000000) {
           respondWithState('Penawaran perdagangan tidak valid.', 400);
           return;
         }
@@ -2458,7 +2458,7 @@ async function startServer() {
           respondWithState('ID penerima paket tidak valid.', 400);
           return;
         }
-        if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99) {
+        if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1) {
           respondWithState('Isi atau jumlah paket tidak valid.', 400);
           return;
         }
@@ -2526,7 +2526,7 @@ async function startServer() {
         const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
         const quantity = Math.floor(Number(body.quantity));
         const pricePerUnit = Math.floor(Number(body.pricePerUnit));
-        if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 999 || pricePerUnit < 1 || pricePerUnit > 1000000) {
+        if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(pricePerUnit) || pricePerUnit < 1 || pricePerUnit > 1000000000) {
           respondWithState('Data penawaran bursa tidak valid.', 400);
           return;
         }
@@ -3961,7 +3961,7 @@ async function startServer() {
         const quantity = Math.floor(Number(msg.quantity));
         const pricePerUnit = Math.floor(Number(msg.pricePerUnit));
         const sellerEconomy = economies.get(currentPlayer.personalId);
-        if (!sellerEconomy || !/^[a-z0-9_-]+$/.test(item) || quantity < 1 || quantity > 999 || pricePerUnit < 1 || pricePerUnit > 1000000) {
+        if (!sellerEconomy || !/^[a-z0-9_-]+$/.test(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(pricePerUnit) || pricePerUnit < 1 || pricePerUnit > 1000000000) {
           sendEconomyNotice(currentPlayer, 'Data penawaran bursa tidak valid.');
           return;
         }
@@ -4072,7 +4072,7 @@ async function startServer() {
           return;
         }
         const resolvedTargetName = target?.playerName || targetKnownAcc?.playerName || targetPersonalId;
-        if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
+        if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0 || price > 1000000000) {
           sendEconomyNotice(currentPlayer, 'Penawaran perdagangan tidak valid.');
           return;
         }
@@ -4212,7 +4212,7 @@ async function startServer() {
           sendEconomyNotice(currentPlayer, 'Penerima paket tidak valid.');
           return;
         }
-        if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99) {
+        if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1) {
           sendEconomyNotice(currentPlayer, 'Paket tidak valid.');
           return;
         }

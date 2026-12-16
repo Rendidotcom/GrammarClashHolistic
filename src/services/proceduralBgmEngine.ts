@@ -502,14 +502,31 @@ export class ProceduralBgmEngine {
   }
 
   private setupGraph(ctx: AudioContext): void {
-    // Kompresor ringan agar suara orkestra prosedural tidak pernah clipping saat intens
+    // Headroom pre-gain + peak limiter + soft-clipper agar volume tinggi tetap jernih tanpa kresek/distorsi
+    const headroomGain = ctx.createGain();
+    headroomGain.gain.setValueAtTime(0.72, ctx.currentTime);
+
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.setValueAtTime(-16, ctx.currentTime);
-    compressor.knee.setValueAtTime(18, ctx.currentTime);
-    compressor.ratio.setValueAtTime(4, ctx.currentTime);
-    compressor.attack.setValueAtTime(0.01, ctx.currentTime);
-    compressor.release.setValueAtTime(0.22, ctx.currentTime);
-    compressor.connect(ctx.destination);
+    compressor.threshold.setValueAtTime(-12, ctx.currentTime);
+    compressor.knee.setValueAtTime(12, ctx.currentTime);
+    compressor.ratio.setValueAtTime(10, ctx.currentTime);
+    compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+    compressor.release.setValueAtTime(0.14, ctx.currentTime);
+
+    const softClipper = ctx.createWaveShaper();
+    const curveLen = 2048;
+    const curve = new Float32Array(curveLen);
+    const norm = Math.tanh(1.15);
+    for (let i = 0; i < curveLen; i += 1) {
+      const x = (i * 2) / (curveLen - 1) - 1;
+      curve[i] = Math.tanh(x * 1.15) / norm;
+    }
+    softClipper.curve = curve;
+    softClipper.oversample = '2x';
+
+    headroomGain.connect(compressor);
+    compressor.connect(softClipper);
+    softClipper.connect(ctx.destination);
 
     this.masterGain = ctx.createGain();
     this.bgmGain = ctx.createGain();
@@ -519,12 +536,12 @@ export class ProceduralBgmEngine {
     this.bgmGain.connect(this.masterGain);
     this.sfxGain.connect(this.masterGain);
     this.ambientGain.connect(this.masterGain);
-    this.masterGain.connect(compressor);
+    this.masterGain.connect(headroomGain);
 
-    // Multi-tap stereo reverb lembut dengan warm lowpass agar musik terasa halus & luas tanpa gaung tajam
+    // Multi-tap stereo reverb lembut dengan lowpass + highpass di dalam loop umpan balik agar tidak berdengung tajam
     this.reverbInput = ctx.createGain();
     this.reverbMixGain = ctx.createGain();
-    this.reverbMixGain.gain.setValueAtTime(0.42, ctx.currentTime);
+    this.reverbMixGain.gain.setValueAtTime(0.36, ctx.currentTime);
 
     const delayL = ctx.createDelay(1.0);
     const delayR = ctx.createDelay(1.0);
@@ -536,27 +553,32 @@ export class ProceduralBgmEngine {
     const fbL = ctx.createGain();
     const fbR = ctx.createGain();
     const fbMid = ctx.createGain();
-    fbL.gain.setValueAtTime(0.34, ctx.currentTime);
-    fbR.gain.setValueAtTime(0.32, ctx.currentTime);
-    fbMid.gain.setValueAtTime(0.22, ctx.currentTime);
+    fbL.gain.setValueAtTime(0.26, ctx.currentTime);
+    fbR.gain.setValueAtTime(0.24, ctx.currentTime);
+    fbMid.gain.setValueAtTime(0.16, ctx.currentTime);
 
-    const wetFilter = ctx.createBiquadFilter();
-    wetFilter.type = 'lowpass';
-    wetFilter.frequency.setValueAtTime(2200, ctx.currentTime);
+    const loopDampFilter = ctx.createBiquadFilter();
+    loopDampFilter.type = 'lowpass';
+    loopDampFilter.frequency.setValueAtTime(1650, ctx.currentTime);
 
-    this.reverbInput.connect(delayL);
-    this.reverbInput.connect(delayR);
-    this.reverbInput.connect(delayMid);
+    const wetHpFilter = ctx.createBiquadFilter();
+    wetHpFilter.type = 'highpass';
+    wetHpFilter.frequency.setValueAtTime(140, ctx.currentTime);
+
+    this.reverbInput.connect(loopDampFilter);
+    loopDampFilter.connect(delayL);
+    loopDampFilter.connect(delayR);
+    loopDampFilter.connect(delayMid);
     delayL.connect(fbL);
     fbL.connect(delayR);
     delayR.connect(fbR);
-    fbR.connect(delayL);
+    fbR.connect(loopDampFilter);
     delayMid.connect(fbMid);
     fbMid.connect(delayL);
-    delayL.connect(wetFilter);
-    delayR.connect(wetFilter);
-    delayMid.connect(wetFilter);
-    wetFilter.connect(this.reverbMixGain);
+    delayL.connect(wetHpFilter);
+    delayR.connect(wetHpFilter);
+    delayMid.connect(wetHpFilter);
+    wetHpFilter.connect(this.reverbMixGain);
     this.reverbMixGain.connect(this.bgmGain);
 
     // Dua deck BGM untuk crossfade sejati
@@ -570,7 +592,7 @@ export class ProceduralBgmEngine {
     gainB.connect(this.bgmGain);
     this.deckB = { id: this.currentTrackId, gainNode: gainB, targetGain: 0 };
 
-    // Buffer white noise 2 detik dibuat sekali saja (zero-GC)
+    // Buffer pink-noise 2 detik dengan crossfade ujung agar loop 100% mulus tanpa bunyi klik/kresek
     const sampleRate = ctx.sampleRate;
     const len = sampleRate * 2;
     const buffer = ctx.createBuffer(1, len, sampleRate);
@@ -580,11 +602,17 @@ export class ProceduralBgmEngine {
     let b2 = 0;
     for (let i = 0; i < len; i += 1) {
       const white = Math.random() * 2 - 1;
-      // Pink-filtered approximation agar suara angin, air, dan snare terasa alami
       b0 = 0.99765 * b0 + white * 0.099046;
       b1 = 0.963 * b1 + white * 0.2965164;
       b2 = 0.57 * b2 + white * 1.0526913;
-      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.14;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.13;
+    }
+    const seamSamples = Math.min(2048, Math.floor(len / 8));
+    for (let i = 0; i < seamSamples; i += 1) {
+      const t = i / seamSamples;
+      const startSample = data[i];
+      const endSample = data[len - seamSamples + i];
+      data[i] = startSample * t + endSample * (1 - t);
     }
     this.noiseBuffer = buffer;
 
@@ -602,12 +630,12 @@ export class ProceduralBgmEngine {
     windSrc.loop = true;
     const windFilter = ctx.createBiquadFilter();
     windFilter.type = 'bandpass';
-    windFilter.frequency.setValueAtTime(340, ctx.currentTime);
+    windFilter.frequency.setValueAtTime(320, ctx.currentTime);
     windFilter.Q.setValueAtTime(1.8, ctx.currentTime);
     const windLfo = ctx.createOscillator();
     const windLfoGain = ctx.createGain();
     windLfo.frequency.setValueAtTime(0.11, ctx.currentTime);
-    windLfoGain.gain.setValueAtTime(140, ctx.currentTime);
+    windLfoGain.gain.setValueAtTime(120, ctx.currentTime);
     windLfo.connect(windLfoGain);
     windLfoGain.connect(windFilter.frequency);
     windLfo.start();
@@ -624,12 +652,12 @@ export class ProceduralBgmEngine {
     waterSrc.loop = true;
     const waterFilter = ctx.createBiquadFilter();
     waterFilter.type = 'bandpass';
-    waterFilter.frequency.setValueAtTime(1150, ctx.currentTime);
-    waterFilter.Q.setValueAtTime(0.9, ctx.currentTime);
+    waterFilter.frequency.setValueAtTime(980, ctx.currentTime);
+    waterFilter.Q.setValueAtTime(1.1, ctx.currentTime);
     const waterLfo = ctx.createOscillator();
     const waterLfoGain = ctx.createGain();
     waterLfo.frequency.setValueAtTime(0.24, ctx.currentTime);
-    waterLfoGain.gain.setValueAtTime(220, ctx.currentTime);
+    waterLfoGain.gain.setValueAtTime(180, ctx.currentTime);
     waterLfo.connect(waterLfoGain);
     waterLfoGain.connect(waterFilter.frequency);
     waterLfo.start();
@@ -640,13 +668,14 @@ export class ProceduralBgmEngine {
     this.waterGain.connect(this.ambientGain);
     waterSrc.start();
 
-    // 3. Api unggun hangat (gemerisik frekuensi tinggi + dengung rendah lembut)
+    // 3. Api unggun hangat (dengung bara rendah-menengah tanpa desis statis tinggi)
     const fireSrc = ctx.createBufferSource();
     fireSrc.buffer = this.noiseBuffer;
     fireSrc.loop = true;
     const fireFilter = ctx.createBiquadFilter();
-    fireFilter.type = 'highpass';
-    fireFilter.frequency.setValueAtTime(2400, ctx.currentTime);
+    fireFilter.type = 'bandpass';
+    fireFilter.frequency.setValueAtTime(420, ctx.currentTime);
+    fireFilter.Q.setValueAtTime(1.2, ctx.currentTime);
     this.fireGain = ctx.createGain();
     this.fireGain.gain.setValueAtTime(0, ctx.currentTime);
     fireSrc.connect(fireFilter);
@@ -842,6 +871,10 @@ export class ProceduralBgmEngine {
    */
   private schedulerTick(): void {
     if (!this.ctx || !this.isPlaying) return;
+    // Cegah catch-up burst ("tet tet tet") saat timer browser sempat tertahan atau tab berpindah fokus
+    if (this.nextStepTime < this.ctx.currentTime - 0.12) {
+      this.nextStepTime = this.ctx.currentTime + 0.04;
+    }
     const lookAheadSec = 0.18;
     while (this.nextStepTime < this.ctx.currentTime + lookAheadSec) {
       this.scheduleEighthStep(this.stepCount, this.nextStepTime);
@@ -1238,9 +1271,10 @@ export class ProceduralBgmEngine {
     const env = ctx.createGain();
     if (drum === 'snare') {
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(1950, when);
-      filter.Q.setValueAtTime(1.1, when);
-      env.gain.setValueAtTime(velocity, when);
+      filter.frequency.setValueAtTime(1850, when);
+      filter.Q.setValueAtTime(1.2, when);
+      env.gain.setValueAtTime(0.0001, when);
+      env.gain.linearRampToValueAtTime(velocity, when + 0.008);
       env.gain.exponentialRampToValueAtTime(0.0001, when + 0.14);
       src.connect(filter);
       filter.connect(env);
@@ -1248,9 +1282,11 @@ export class ProceduralBgmEngine {
       src.start(when);
       src.stop(when + 0.15);
     } else {
-      filter.type = 'highpass';
-      filter.frequency.setValueAtTime(5200, when);
-      env.gain.setValueAtTime(velocity, when);
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(4200, when);
+      filter.Q.setValueAtTime(1.4, when);
+      env.gain.setValueAtTime(0.0001, when);
+      env.gain.linearRampToValueAtTime(velocity * 0.85, when + 0.008);
       env.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
       src.connect(filter);
       filter.connect(env);
@@ -1269,165 +1305,233 @@ export class ProceduralBgmEngine {
     const now = ctx.currentTime;
     const dest = this.sfxGain;
 
+    const addFilteredNoise = (
+      startAt: number,
+      dur: number,
+      type: BiquadFilterType,
+      freqStart: number,
+      freqEnd: number,
+      q: number,
+      peak: number,
+      attackSec = 0.008,
+    ) => {
+      if (!this.noiseBuffer) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const flt = ctx.createBiquadFilter();
+      flt.type = type;
+      flt.Q.setValueAtTime(q, startAt);
+      flt.frequency.setValueAtTime(Math.max(40, freqStart), startAt);
+      if (freqEnd !== freqStart) {
+        flt.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), startAt + dur);
+      }
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, startAt);
+      g.gain.linearRampToValueAtTime(peak, startAt + Math.min(attackSec, dur * 0.35));
+      g.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+      src.connect(flt);
+      flt.connect(g);
+      g.connect(dest);
+      src.start(startAt);
+      src.stop(startAt + dur + 0.03);
+    };
+
     if (kind === 'ui_click') {
       this.playInstrument('piano', 880, now, 0.09, 0.11, dest, false);
       return;
     }
     if (kind === 'craft') {
-      this.playInstrument('harpa', 523.25, now, 0.18, 0.15, dest, false);
-      this.playInstrument('harpa', 659.25, now + 0.07, 0.22, 0.16, dest, false);
-      this.playInstrument('harpa', 783.99, now + 0.14, 0.28, 0.18, dest, false);
+      // Palu tempa di paron baja + nada harpa selesai menempa
+      addFilteredNoise(now, 0.08, 'bandpass', 2200, 900, 1.5, 0.16, 0.005);
+      this.playInstrument('harpa', 523.25, now + 0.03, 0.18, 0.14, dest, false);
+      this.playInstrument('harpa', 659.25, now + 0.09, 0.22, 0.15, dest, false);
+      this.playInstrument('harpa', 783.99, now + 0.15, 0.28, 0.17, dest, false);
       return;
     }
     if (kind === 'mine') {
-      // Bunyi beliung menghantam batu + kilau kristal gua
+      // Beliung menghantam urat batu: benturan logam teredam + serpihan batu jatuh
+      const thud = ctx.createOscillator();
+      const thudGain = ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(145, now);
+      thud.frequency.exponentialRampToValueAtTime(48, now + 0.11);
+      thudGain.gain.setValueAtTime(0.0001, now);
+      thudGain.gain.linearRampToValueAtTime(0.24, now + 0.006);
+      thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+      thud.connect(thudGain);
+      thudGain.connect(dest);
+      thud.start(now);
+      thud.stop(now + 0.14);
+
       const clang = ctx.createOscillator();
       const clangGain = ctx.createGain();
       clang.type = 'triangle';
-      clang.frequency.setValueAtTime(980, now);
-      clang.frequency.exponentialRampToValueAtTime(410, now + 0.11);
-      clangGain.gain.setValueAtTime(0.18, now);
-      clangGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      clang.frequency.setValueAtTime(1180, now);
+      clang.frequency.exponentialRampToValueAtTime(640, now + 0.13);
+      clangGain.gain.setValueAtTime(0.0001, now);
+      clangGain.gain.linearRampToValueAtTime(0.14, now + 0.005);
+      clangGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
       clang.connect(clangGain);
       clangGain.connect(dest);
       clang.start(now);
-      clang.stop(now + 0.14);
-      this.playInstrument('harpa', 1174.66, now + 0.05, 0.22, 0.11, dest, false);
+      clang.stop(now + 0.16);
+
+      addFilteredNoise(now + 0.02, 0.14, 'bandpass', 1800, 620, 1.3, 0.18, 0.01);
       return;
     }
     if (kind === 'heal') {
+      // Aura pemulihan sinematik: kilau harpa lembut + embusan angin hangat
+      addFilteredNoise(now, 0.42, 'bandpass', 620, 1280, 1.8, 0.08, 0.09);
       [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
-        this.playInstrument('harpa', hz, now + idx * 0.07, 0.38, 0.14, dest, false);
+        this.playInstrument('harpa', hz, now + idx * 0.065, 0.42, 0.14, dest, false);
       });
       return;
     }
     if (kind === 'fish_cast') {
+      addFilteredNoise(now, 0.18, 'bandpass', 1100, 420, 1.6, 0.14, 0.015);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(360, now);
-      osc.frequency.exponentialRampToValueAtTime(640, now + 0.12);
-      osc.frequency.exponentialRampToValueAtTime(220, now + 0.26);
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.frequency.setValueAtTime(320, now + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(160, now + 0.28);
+      gain.gain.setValueAtTime(0.0001, now + 0.12);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
       osc.connect(gain);
       gain.connect(dest);
-      osc.start(now);
-      osc.stop(now + 0.29);
+      osc.start(now + 0.12);
+      osc.stop(now + 0.31);
       return;
     }
     if (kind === 'fish_catch') {
+      addFilteredNoise(now, 0.16, 'bandpass', 1400, 580, 1.2, 0.15, 0.012);
       [587.33, 739.99, 880, 1174.66].forEach((hz, idx) => {
-        this.playInstrument('piano', hz, now + idx * 0.08, 0.34, 0.17, dest, false);
+        this.playInstrument('piano', hz, now + idx * 0.075, 0.34, 0.16, dest, false);
       });
       return;
     }
     if (kind === 'level_up') {
       [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((hz, idx) => {
-        this.playInstrument('harpa', hz, now + idx * 0.085, 0.52, 0.18, dest, false);
+        this.playInstrument('harpa', hz, now + idx * 0.08, 0.52, 0.17, dest, false);
       });
       return;
     }
-    if (kind === 'spell_fire' || kind === 'spell_ice' || kind === 'spell_lightning') {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = kind === 'spell_lightning' ? 'sawtooth' : kind === 'spell_fire' ? 'triangle' : 'sine';
-      const f1 = kind === 'spell_lightning' ? 920 : kind === 'spell_fire' ? 220 : 1240;
-      const f2 = kind === 'spell_lightning' ? 140 : kind === 'spell_fire' ? 540 : 620;
-      osc.frequency.setValueAtTime(f1, now);
-      osc.frequency.exponentialRampToValueAtTime(f2, now + 0.28);
-      gain.gain.setValueAtTime(0.18, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-      osc.connect(gain);
-      gain.connect(dest);
-      osc.start(now);
-      osc.stop(now + 0.34);
+    if (kind === 'spell_fire') {
+      // Semburan api sinematik: desau kobaran udara panas + dentuman pembakaran rendah
+      addFilteredNoise(now, 0.38, 'bandpass', 260, 1080, 0.9, 0.3, 0.025);
+      addFilteredNoise(now + 0.06, 0.32, 'lowpass', 780, 220, 0.8, 0.24, 0.03);
+      const boom = ctx.createOscillator();
+      const boomG = ctx.createGain();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(155, now);
+      boom.frequency.exponentialRampToValueAtTime(44, now + 0.28);
+      boomG.gain.setValueAtTime(0.0001, now);
+      boomG.gain.linearRampToValueAtTime(0.26, now + 0.02);
+      boomG.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+      boom.connect(boomG);
+      boomG.connect(dest);
+      boom.start(now);
+      boom.stop(now + 0.32);
+      return;
+    }
+    if (kind === 'spell_ice') {
+      // Kristal es membeku: retakan es tajam terfilter + kilau lonceng kaca
+      addFilteredNoise(now, 0.24, 'bandpass', 3200, 1400, 2.2, 0.2, 0.01);
+      [1318.5, 1760, 2093].forEach((hz, idx) => {
+        this.playInstrument('harpa', hz, now + idx * 0.045, 0.36, 0.11, dest, false);
+      });
+      return;
+    }
+    if (kind === 'spell_lightning') {
+      // Petir sinematik realistis: kilat retak tajam + guntur menggelegar rendah (tanpa sawtooth kasar)
+      addFilteredNoise(now, 0.14, 'bandpass', 2900, 1100, 1.3, 0.32, 0.004);
+      addFilteredNoise(now + 0.04, 0.48, 'lowpass', 540, 120, 0.9, 0.34, 0.025);
+      const thunder = ctx.createOscillator();
+      const thunderG = ctx.createGain();
+      thunder.type = 'sine';
+      thunder.frequency.setValueAtTime(98, now + 0.02);
+      thunder.frequency.exponentialRampToValueAtTime(30, now + 0.42);
+      thunderG.gain.setValueAtTime(0.0001, now + 0.02);
+      thunderG.gain.linearRampToValueAtTime(0.32, now + 0.045);
+      thunderG.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+      thunder.connect(thunderG);
+      thunderG.connect(dest);
+      thunder.start(now + 0.02);
+      thunder.stop(now + 0.46);
       return;
     }
 
-    // hit / critical / gather — sintesis tumbukan fisik realistis berlapis (transient kulit/kayu + sub-thud tubuh + resonansi)
+    // hit / critical / gather — sintesis tumbukan sinematik berlapis (ayunan udara + hentakan fisik + resonansi baja)
     if (kind === 'hit' || kind === 'critical' || kind === 'gather') {
       const isCrit = kind === 'critical';
       const isGather = kind === 'gather';
 
-      // Layer 1: Sub-thud tumbukan fisik (massa tubuh / batang senjata)
-      const thud = ctx.createOscillator();
-      const thudGain = ctx.createGain();
-      thud.type = isCrit ? 'triangle' : 'sine';
-      thud.frequency.setValueAtTime(isCrit ? 195 : isGather ? 175 : 155, now);
-      thud.frequency.exponentialRampToValueAtTime(isCrit ? 38 : isGather ? 68 : 44, now + (isCrit ? 0.17 : 0.12));
-      thudGain.gain.setValueAtTime(0.0001, now);
-      thudGain.gain.linearRampToValueAtTime(isCrit ? 0.34 : isGather ? 0.16 : 0.26, now + 0.006);
-      thudGain.gain.exponentialRampToValueAtTime(0.0001, now + (isCrit ? 0.19 : 0.13));
-      thud.connect(thudGain);
-      thudGain.connect(dest);
-      thud.start(now);
-      thud.stop(now + 0.21);
-
-      // Layer 2: Contact snap / transient gesekan keras dari pink noise terfilter
-      if (this.noiseBuffer) {
-        const snap = ctx.createBufferSource();
-        snap.buffer = this.noiseBuffer;
-        const bp = ctx.createBiquadFilter();
-        bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(isCrit ? 2450 : isGather ? 1350 : 1750, now);
-        bp.Q.setValueAtTime(isCrit ? 1.2 : 1.5, now);
-        const snapGain = ctx.createGain();
-        snapGain.gain.setValueAtTime(isCrit ? 0.42 : isGather ? 0.22 : 0.3, now);
-        snapGain.gain.exponentialRampToValueAtTime(0.0001, now + (isCrit ? 0.085 : 0.052));
-        snap.connect(bp);
-        bp.connect(snapGain);
-        snapGain.connect(dest);
-        snap.start(now);
-        snap.stop(now + 0.1);
+      // Layer 0: Ayunan udara senjata cepat sebelum benturan
+      if (!isGather) {
+        addFilteredNoise(now, 0.065, 'bandpass', 1900, 520, 1.4, isCrit ? 0.24 : 0.16, 0.008);
       }
 
-      // Layer 3: Overtone tajam untuk serangan kritikal / tebasan logam
+      // Layer 1: Sub-boom tumbukan tubuh/tanah
+      const thud = ctx.createOscillator();
+      const thudGain = ctx.createGain();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(isCrit ? 165 : isGather ? 155 : 142, now + 0.012);
+      thud.frequency.exponentialRampToValueAtTime(isCrit ? 34 : isGather ? 64 : 42, now + (isCrit ? 0.21 : 0.13));
+      thudGain.gain.setValueAtTime(0.0001, now + 0.012);
+      thudGain.gain.linearRampToValueAtTime(isCrit ? 0.36 : isGather ? 0.16 : 0.27, now + 0.02);
+      thudGain.gain.exponentialRampToValueAtTime(0.0001, now + (isCrit ? 0.23 : 0.14));
+      thud.connect(thudGain);
+      thudGain.connect(dest);
+      thud.start(now + 0.012);
+      thud.stop(now + 0.25);
+
+      // Layer 2: Benturan kulit/baja/kayu realistis
+      addFilteredNoise(
+        now + 0.012,
+        isCrit ? 0.12 : 0.065,
+        'bandpass',
+        isCrit ? 2250 : isGather ? 1200 : 1650,
+        isCrit ? 680 : 520,
+        1.1,
+        isCrit ? 0.34 : isGather ? 0.18 : 0.24,
+        0.005,
+      );
+
+      // Layer 3: Kilau tebasan logam harmonis untuk serangan kritikal
       if (isCrit) {
         const ring = ctx.createOscillator();
         const ringFilter = ctx.createBiquadFilter();
         const ringGain = ctx.createGain();
-        ring.type = 'sawtooth';
-        ring.frequency.setValueAtTime(620, now + 0.004);
-        ring.frequency.exponentialRampToValueAtTime(210, now + 0.16);
+        ring.type = 'triangle';
+        ring.frequency.setValueAtTime(760, now + 0.015);
+        ring.frequency.exponentialRampToValueAtTime(310, now + 0.22);
         ringFilter.type = 'bandpass';
-        ringFilter.frequency.setValueAtTime(1100, now);
-        ringFilter.Q.setValueAtTime(2.4, now);
-        ringGain.gain.setValueAtTime(0.14, now + 0.004);
-        ringGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        ringFilter.frequency.setValueAtTime(1180, now + 0.015);
+        ringFilter.Q.setValueAtTime(2.6, now + 0.015);
+        ringGain.gain.setValueAtTime(0.0001, now + 0.015);
+        ringGain.gain.linearRampToValueAtTime(0.18, now + 0.024);
+        ringGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
         ring.connect(ringFilter);
         ringFilter.connect(ringGain);
         ringGain.connect(dest);
-        ring.start(now + 0.004);
-        ring.stop(now + 0.19);
+        ring.start(now + 0.015);
+        ring.stop(now + 0.26);
       }
       return;
     }
 
-    // miss / ko
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(dest);
     if (kind === 'miss') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(160, now);
-      osc.frequency.linearRampToValueAtTime(100, now + 0.22);
-      gain.gain.setValueAtTime(0.14, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-      osc.start(now);
-      osc.stop(now + 0.25);
-    } else {
-      osc.type = 'square';
-      osc.frequency.setValueAtTime(523.25, now);
-      osc.frequency.setValueAtTime(659.25, now + 0.1);
-      osc.frequency.setValueAtTime(783.99, now + 0.2);
-      osc.frequency.setValueAtTime(1046.5, now + 0.32);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-      osc.start(now);
-      osc.stop(now + 0.56);
+      // Ayunan senjata meleset di udara (whoosh halus tanpa bunyi bip)
+      addFilteredNoise(now, 0.17, 'bandpass', 1550, 380, 1.5, 0.19, 0.015);
+      return;
     }
+
+    // kind === 'ko' — Fanfare kemenangan orkestral + timpani lembut (tanpa square wave)
+    this.playPercussionHit('timpani', now, 0.22, dest);
+    [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
+      this.playInstrument('harpa', hz, now + idx * 0.085, 0.45, 0.17, dest, false);
+    });
+    this.playInstrument('string', 523.25, now + 0.18, 0.55, 0.11, dest, false);
   }
 
   /**
@@ -1509,7 +1613,7 @@ export class ProceduralBgmEngine {
         return;
       }
 
-      // attack / hurt / defeat untuk serigala
+      // attack / hurt / defeat untuk serigala (attack ramp halus tanpa klik)
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const env = ctx.createGain();
@@ -1518,21 +1622,24 @@ export class ProceduralBgmEngine {
       if (mood === 'attack') {
         osc.frequency.setValueAtTime(340, now);
         osc.frequency.exponentialRampToValueAtTime(118, now + 0.14);
-        filter.frequency.setValueAtTime(1600, now);
-        env.gain.setValueAtTime(0.24, now);
+        filter.frequency.setValueAtTime(1450, now);
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.2, now + 0.012);
         env.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
-        addBreathNoise(now, 0.09, 2100, 1.4, 0.18);
+        addBreathNoise(now, 0.09, 1950, 1.4, 0.15);
       } else if (mood === 'hurt') {
         osc.frequency.setValueAtTime(540, now);
         osc.frequency.exponentialRampToValueAtTime(255, now + 0.16);
-        filter.frequency.setValueAtTime(1900, now);
-        env.gain.setValueAtTime(0.19, now);
+        filter.frequency.setValueAtTime(1650, now);
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.17, now + 0.012);
         env.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
       } else {
         osc.frequency.setValueAtTime(310, now);
         osc.frequency.exponentialRampToValueAtTime(115, now + 0.34);
-        filter.frequency.setValueAtTime(900, now);
-        env.gain.setValueAtTime(0.16, now);
+        filter.frequency.setValueAtTime(880, now);
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.15, now + 0.014);
         env.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
       }
       osc.connect(filter);

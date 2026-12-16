@@ -128,7 +128,8 @@ export function DualTradeDesk({
   };
 
   const setActiveQty = (nextQty: number) => {
-    const clamped = Math.min(Math.max(1, nextQty), Math.max(1, activeStock || 99));
+    const safeNext = Number.isFinite(nextQty) ? Math.floor(nextQty) : 1;
+    const clamped = Math.min(Math.max(1, safeNext), Math.max(1, activeStock));
     if (mode === 'parcel') {
       onPostQuantityChange(clamped);
     } else {
@@ -320,6 +321,15 @@ export function DualTradeDesk({
                     aria-label="Tambah jumlah"
                   >
                     +
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveQty(activeStock)}
+                    disabled={activeStock <= 0 || activeQty >= activeStock}
+                    aria-label="Pilih semua stok"
+                    title="Pakai seluruh stok"
+                  >
+                    Semua
                   </button>
                 </div>
               </div>

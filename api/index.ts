@@ -2240,7 +2240,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         return;
       }
       const resolvedTargetName = target?.playerName || targetKnownAcc?.playerName || targetPersonalId;
-      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99 || price < 0 || price > 1000000) {
+      if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(price) || price < 0 || price > 1000000000) {
         respondWithState('Penawaran perdagangan tidak valid.', 400);
         return;
       }
@@ -2343,7 +2343,7 @@ app.post('/api/world/economy-action', async (req, res) => {
         respondWithState('ID penerima paket tidak valid.', 400);
         return;
       }
-      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 99) {
+      if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1) {
         respondWithState('Isi atau jumlah paket tidak valid.', 400);
         return;
       }
@@ -2401,7 +2401,7 @@ app.post('/api/world/economy-action', async (req, res) => {
       const item = String(body.item || '').trim().toLowerCase().slice(0, 32);
       const quantity = Math.floor(Number(body.quantity));
       const pricePerUnit = Math.floor(Number(body.pricePerUnit));
-      if (!VALID_ITEM_IDS.has(item) || quantity < 1 || quantity > 999 || pricePerUnit < 1 || pricePerUnit > 1000000) {
+      if (!VALID_ITEM_IDS.has(item) || !Number.isFinite(quantity) || quantity < 1 || !Number.isFinite(pricePerUnit) || pricePerUnit < 1 || pricePerUnit > 1000000000) {
         respondWithState('Data penawaran bursa tidak valid.', 400);
         return;
       }

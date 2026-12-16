@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import type { TechEra } from '../gameData';
 
 /**
  * Tahap 2 — Sistem Visual Prosedural Nusantara 3D:
  * 1. Palet warna harmonis per area (desa, hutan, sungai/gurun tepian, gua/tambang, pegunungan)
- * 2. Siklus siang-malam & pencahayaan dinamis dengan lintasan matahari/bulan
+ * 2. Siklus siang-malam & pencahayaan dinamis dengan lintasan matahari/bulan + nuansa Era Peradaban
  * 3. Sky Dome GLSL prosedural & Parallax Horizon berlapis (bukit jauh, punggung gunung, awan)
  * 4. Lima efek partikel prosedural hemat memori (kelopak bunga, kunang-kunang, debu cahaya, salju, hujan)
  * 5. Empat efek skill & sihir dengan glow aditif (api, es, petir, penyembuhan)
@@ -262,8 +263,151 @@ export function resolveVisualArea(biomeName: string, nearMineOrCave = false): Vi
   return 'desa';
 }
 
-export function getAreaPalette(area: VisualAreaId, phase: TimeOfDayPhase): AreaVisualPalette {
-  return AREA_PALETTES[area][phase];
+export interface EraAtmosphereModifier {
+  skyTint: number;
+  skyBlend: number;
+  horizonTint: number;
+  horizonBlend: number;
+  fogTint: number;
+  fogScale: number;
+  sunTint: number;
+  sunBlend: number;
+  sunBoost: number;
+  rimTint: number;
+  dustColor: number;
+  auroraGlow: number;
+}
+
+export const ERA_ATMOSPHERE_MODIFIERS: Record<TechEra, EraAtmosphereModifier> = {
+  kegelapan: {
+    skyTint: 0x22303c,
+    skyBlend: 0.24,
+    horizonTint: 0x3b4d54,
+    horizonBlend: 0.2,
+    fogTint: 0x26353d,
+    fogScale: 1.24,
+    sunTint: 0xcbd5e1,
+    sunBlend: 0.14,
+    sunBoost: 0.88,
+    rimTint: 0x64748b,
+    dustColor: 0x94a3b8,
+    auroraGlow: 0,
+  },
+  batu: {
+    skyTint: 0xd99a4e,
+    skyBlend: 0.1,
+    horizonTint: 0xf4b270,
+    horizonBlend: 0.12,
+    fogTint: 0xb68a60,
+    fogScale: 1.04,
+    sunTint: 0xfdba74,
+    sunBlend: 0.18,
+    sunBoost: 1.02,
+    rimTint: 0xfb923c,
+    dustColor: 0xfcd34d,
+    auroraGlow: 0,
+  },
+  pertanian: {
+    skyTint: 0x5ab88c,
+    skyBlend: 0.1,
+    horizonTint: 0xbee3a8,
+    horizonBlend: 0.14,
+    fogTint: 0x97cfa8,
+    fogScale: 0.96,
+    sunTint: 0xfef08a,
+    sunBlend: 0.15,
+    sunBoost: 1.06,
+    rimTint: 0x4ade80,
+    dustColor: 0xd9f99d,
+    auroraGlow: 0,
+  },
+  logam: {
+    skyTint: 0xc88855,
+    skyBlend: 0.11,
+    horizonTint: 0xe6ad7c,
+    horizonBlend: 0.13,
+    fogTint: 0xb38a66,
+    fogScale: 1.02,
+    sunTint: 0xfde68a,
+    sunBlend: 0.18,
+    sunBoost: 1.05,
+    rimTint: 0xf59e0b,
+    dustColor: 0xfbbf24,
+    auroraGlow: 0,
+  },
+  industri: {
+    skyTint: 0x9a7b64,
+    skyBlend: 0.18,
+    horizonTint: 0xc99c74,
+    horizonBlend: 0.22,
+    fogTint: 0x8f7766,
+    fogScale: 1.16,
+    sunTint: 0xfca572,
+    sunBlend: 0.2,
+    sunBoost: 0.96,
+    rimTint: 0xfbbf24,
+    dustColor: 0xfdba74,
+    auroraGlow: 0,
+  },
+  listrik: {
+    skyTint: 0x38bdf8,
+    skyBlend: 0.14,
+    horizonTint: 0x93c5fd,
+    horizonBlend: 0.14,
+    fogTint: 0x7dd3fc,
+    fogScale: 0.94,
+    sunTint: 0xe0f2fe,
+    sunBlend: 0.15,
+    sunBoost: 1.08,
+    rimTint: 0x38bdf8,
+    dustColor: 0x7dd3fc,
+    auroraGlow: 0.14,
+  },
+  digital: {
+    skyTint: 0x3b82f6,
+    skyBlend: 0.18,
+    horizonTint: 0x818cf8,
+    horizonBlend: 0.14,
+    fogTint: 0x60a5fa,
+    fogScale: 0.9,
+    sunTint: 0xeff6ff,
+    sunBlend: 0.16,
+    sunBoost: 1.1,
+    rimTint: 0x60a5fa,
+    dustColor: 0x93c5fd,
+    auroraGlow: 0.28,
+  },
+  mutakhir: {
+    skyTint: 0x14b8a6,
+    skyBlend: 0.2,
+    horizonTint: 0x6ee7b7,
+    horizonBlend: 0.18,
+    fogTint: 0x5eead4,
+    fogScale: 0.82,
+    sunTint: 0xf0fdf4,
+    sunBlend: 0.18,
+    sunBoost: 1.12,
+    rimTint: 0x34d399,
+    dustColor: 0x6ee7b7,
+    auroraGlow: 0.52,
+  },
+};
+
+export function getAreaPalette(area: VisualAreaId, phase: TimeOfDayPhase, era?: TechEra): AreaVisualPalette {
+  const base = AREA_PALETTES[area][phase];
+  if (!era) return base;
+  const mod = ERA_ATMOSPHERE_MODIFIERS[era];
+  const c1 = new THREE.Color(base.skyZenith).lerp(new THREE.Color(mod.skyTint), mod.skyBlend);
+  const c2 = new THREE.Color(base.skyHorizon).lerp(new THREE.Color(mod.horizonTint), mod.horizonBlend);
+  const c3 = new THREE.Color(base.fogColor).lerp(new THREE.Color(mod.fogTint), mod.horizonBlend);
+  return {
+    ...base,
+    skyZenith: c1.getHex(),
+    skyHorizon: c2.getHex(),
+    fogColor: c3.getHex(),
+    fogDensity: base.fogDensity * mod.fogScale,
+    sunIntensity: base.sunIntensity * mod.sunBoost,
+  };
 }
 
 /**
@@ -328,6 +472,7 @@ export interface VisualEffectsSystem {
     biomeName: string;
     timePhase: TimeOfDayPhase;
     weatherMode: WeatherMode;
+    era?: TechEra;
     torchLit: boolean;
     nearMineOrCave: boolean;
     worldSize: number;
@@ -344,13 +489,14 @@ export interface VisualEffectsSystem {
 }
 
 export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSystem {
-  // 1. Sky Dome GLSL Prosedural (gradien langit, cahaya matahari, bintang malam)
+  // 1. Sky Dome GLSL Prosedural (gradien langit, cahaya matahari, bintang malam & aurora era modern)
   const skyUniforms = {
     uZenithColor: { value: new THREE.Color(0x3b8ec4) },
     uHorizonColor: { value: new THREE.Color(0xb7e4f2) },
     uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.4).normalize() },
     uSunColor: { value: new THREE.Color(0xfff1c9) },
     uNightFactor: { value: 0.0 },
+    uAuroraFactor: { value: 0.0 },
     uTime: { value: 0.0 },
   };
   const skyGeo = new THREE.SphereGeometry(176, 32, 20);
@@ -372,6 +518,7 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform float uNightFactor;
+      uniform float uAuroraFactor;
       uniform float uTime;
       varying vec3 vWorldDir;
 
@@ -390,6 +537,14 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
         float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
         sky += uSunColor * pow(sunAmt, 14.0) * 0.42;
         sky += uSunColor * pow(sunAmt, 96.0) * 0.65;
+
+        // Aurora lembut pada era listrik, digital & mutakhir
+        if (uAuroraFactor > 0.02 && dir.y > 0.08) {
+          float wave = sin(dir.x * 5.2 + uTime * 0.25) * cos(dir.z * 4.4 - uTime * 0.18);
+          float band = smoothstep(0.18, 0.56, wave * 0.5 + 0.5) * smoothstep(0.08, 0.42, dir.y) * smoothstep(0.92, 0.36, dir.y);
+          vec3 auroraCol = mix(vec3(0.18, 0.85, 0.72), vec3(0.36, 0.65, 0.98), 0.5 + 0.5 * sin(dir.x * 3.0 + uTime * 0.14));
+          sky += auroraCol * band * uAuroraFactor * (0.16 + uNightFactor * 0.34);
+        }
 
         // Bintang halus ketika malam
         if (uNightFactor > 0.05 && dir.y > 0.06) {
@@ -696,6 +851,7 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
   const curMidRidge = new THREE.Color(0x2b4f4a);
 
   const tmpColor = new THREE.Color();
+  const tmpEraColor = new THREE.Color();
 
   const update: VisualEffectsSystem['update'] = ({
     delta,
@@ -706,6 +862,7 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
     biomeName,
     timePhase,
     weatherMode,
+    era = 'kegelapan',
     torchLit,
     nearMineOrCave,
     worldSize,
@@ -719,29 +876,37 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
   }) => {
     const areaId = resolveVisualArea(biomeName, nearMineOrCave);
     const pal = getAreaPalette(areaId, timePhase);
+    const eraMod = ERA_ATMOSPHERE_MODIFIERS[era] || ERA_ATMOSPHERE_MODIFIERS.kegelapan;
     const lerpSpeed = Math.min(1, delta * 2.2);
 
-    // Transisi warna palet area & siklus siang-malam secara halus
-    curZenith.lerp(tmpColor.setHex(pal.skyZenith), lerpSpeed);
-    curHorizon.lerp(tmpColor.setHex(pal.skyHorizon), lerpSpeed);
-    curFog.lerp(tmpColor.setHex(pal.fogColor), lerpSpeed);
+    // Transisi warna palet area, siklus siang-malam, dan suasana Era peradaban (zero GC)
+    tmpColor.setHex(pal.skyZenith).lerp(tmpEraColor.setHex(eraMod.skyTint), eraMod.skyBlend);
+    curZenith.lerp(tmpColor, lerpSpeed);
+    tmpColor.setHex(pal.skyHorizon).lerp(tmpEraColor.setHex(eraMod.horizonTint), eraMod.horizonBlend);
+    curHorizon.lerp(tmpColor, lerpSpeed);
+    tmpColor.setHex(pal.fogColor).lerp(tmpEraColor.setHex(eraMod.fogTint), eraMod.horizonBlend);
+    curFog.lerp(tmpColor, lerpSpeed);
+
     curHemiSky.lerp(tmpColor.setHex(pal.hemiSky), lerpSpeed);
     curHemiGround.lerp(tmpColor.setHex(pal.hemiGround), lerpSpeed);
-    curSun.lerp(tmpColor.setHex(pal.sunColor), lerpSpeed);
-    curRim.lerp(tmpColor.setHex(pal.rimColor), lerpSpeed);
+    tmpColor.setHex(pal.sunColor).lerp(tmpEraColor.setHex(eraMod.sunTint), eraMod.sunBlend);
+    curSun.lerp(tmpColor, lerpSpeed);
+    tmpColor.setHex(pal.rimColor).lerp(tmpEraColor.setHex(eraMod.rimTint), 0.32);
+    curRim.lerp(tmpColor, lerpSpeed);
 
     hemisphere.color.copy(curHemiSky);
     hemisphere.groundColor.copy(curHemiGround);
-    const targetHemiInt = timePhase === 'night' && torchLit ? pal.hemiIntensity + 0.14 : pal.hemiIntensity;
+    const targetHemiInt = (timePhase === 'night' && torchLit ? pal.hemiIntensity + 0.14 : pal.hemiIntensity) * (era === 'kegelapan' ? 0.94 : 1.02);
     hemisphere.intensity = THREE.MathUtils.lerp(hemisphere.intensity, targetHemiInt, lerpSpeed);
 
     sun.color.copy(curSun);
-    sun.intensity = THREE.MathUtils.lerp(sun.intensity, pal.sunIntensity, lerpSpeed);
+    sun.intensity = THREE.MathUtils.lerp(sun.intensity, pal.sunIntensity * eraMod.sunBoost, lerpSpeed);
     rimLight.color.copy(curRim);
 
     if (targetScene.fog && targetScene.fog instanceof THREE.FogExp2) {
       targetScene.fog.color.copy(curFog);
-      const targetDensity = timePhase === 'night' && torchLit ? pal.fogDensity * 0.85 : pal.fogDensity;
+      const baseDensity = pal.fogDensity * eraMod.fogScale;
+      const targetDensity = timePhase === 'night' && torchLit ? baseDensity * 0.85 : baseDensity;
       targetScene.fog.density = THREE.MathUtils.lerp(targetScene.fog.density, targetDensity, lerpSpeed);
     }
     if (targetScene.background instanceof THREE.Color) {
@@ -758,6 +923,11 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
     skyUniforms.uNightFactor.value = THREE.MathUtils.lerp(
       skyUniforms.uNightFactor.value,
       timePhase === 'night' ? 1.0 : timePhase === 'dusk' ? 0.35 : 0.0,
+      lerpSpeed,
+    );
+    skyUniforms.uAuroraFactor.value = THREE.MathUtils.lerp(
+      skyUniforms.uAuroraFactor.value,
+      eraMod.auroraGlow,
       lerpSpeed,
     );
     skyUniforms.uTime.value = elapsed;
@@ -850,7 +1020,7 @@ export function createVisualEffectsSystem(scene: THREE.Scene): VisualEffectsSyst
     // 3c. Update Debu Cahaya
     dustPoints.visible = activeWeather !== 'rain';
     if (dustPoints.visible) {
-      dustMat.color.setHex(areaId === 'gua' ? 0x7dd3fc : areaId === 'hutan' ? 0xa7f3d0 : 0xfef08a);
+      dustMat.color.setHex(areaId === 'gua' ? 0x7dd3fc : areaId === 'hutan' ? 0xa7f3d0 : eraMod.dustColor);
       dustMat.opacity = timePhase === 'day' ? 0.55 : 0.32;
       for (let i = 0; i < DUST_COUNT; i += 1) {
         const s = dustSeeds[i];

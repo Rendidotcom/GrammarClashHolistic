@@ -34,12 +34,14 @@ import {
   evaluateSkillAvailability,
   FISH_SPECIES,
   getCaveBossSpec,
+  getRawItemSourceHint,
   HOME_BLUEPRINTS,
   isRangedWeapon,
   MAX_MINING_LEVEL,
   MINING_ORE_TIERS,
   miningLevelFromXp,
   RANDOM_ACCESSORY_FORGES,
+  resolveCraftTargetForItem,
   rollCaveMiningYield,
   rollMiningYield,
   rollRandomCraftedAccessory,
@@ -616,6 +618,56 @@ async function runFoundationChecks() {
         assert.equal(parcelClaim.ok, true);
         assert.equal(parcelClaim.economy.inventory.serat, 2);
 
+        // 2b. Perdagangan & Bursa bebas kuota jumlah (> 99 dan > 999)
+        for (let step = 0; step < 50; step += 1) {
+          await fetch(base + '/api/world/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              personalId: 'VERIFY2',
+              playerName: 'Lv5Buyer',
+              accountSecret: secretP2,
+              sessionToken: enterP2.sessionToken,
+              level: 5,
+              inventory: { kayu: (step + 1) * 24, batu: 1, serat: 1 },
+            }),
+          });
+        }
+        const bulkList = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'market:list',
+            item: 'kayu',
+            quantity: 1020,
+            pricePerUnit: 2,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bulkList.ok, true, 'Listing Bursa > 999 unit harus diperbolehkan jika stok mencukupi');
+        assert.ok(bulkList.marketListings.some((l) => l.item === 'kayu' && l.quantity === 1020));
+
+        const bulkOffer = await fetch(base + '/api/world/economy-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            personalId: 'VERIFY2',
+            playerName: 'Lv5Buyer',
+            accountSecret: secretP2,
+            sessionToken: enterP2.sessionToken,
+            action: 'trade:create',
+            targetPersonalId: 'verify1',
+            item: 'kayu',
+            quantity: 150,
+            price: 300,
+          }),
+        }).then((r) => r.json());
+        assert.equal(bulkOffer.ok, true, 'Tawaran barter > 99 unit harus diperbolehkan jika stok mencukupi');
+        assert.ok(bulkOffer.outgoingTradeOffers.some((o) => o.quantity === 150));
+
         // 3. Regresi lintas perangkat & resume antar-tab
         const devASecret = 'device-a-secret-0123456789abcdef';
         const devBSecret = 'device-b-secret-fedcba9876543210';
@@ -1178,6 +1230,10 @@ async function runFoundationChecks() {
     }
   }
   assert.equal(resolveVisualArea('Desa Damai Nusantara', true), 'gua');
+  const palDark = getAreaPalette('desa', 'day', 'kegelapan');
+  const palModern = getAreaPalette('desa', 'day', 'mutakhir');
+  assert.notEqual(palDark.skyZenith, palModern.skyZenith);
+  assert.ok(palDark.fogDensity > palModern.fogDensity);
 
   // 6. Kontrak Survival Skill Gating (Api, Es, Petir, Sembuh) & Respawn Save Point + Suara Hewan
   assert.equal(typeof ProceduralBgmEngine.prototype.playAnimalSfx, 'function');
@@ -1341,6 +1397,14 @@ async function runFoundationChecks() {
   const bosAtap10 = getCaveBossSpec('gua_atap', 10);
   assert.ok(bosAtap1 && bosAtap10 && bosAtap10.maxHealth > bosAtap1.maxHealth);
   assert.equal(bosAtap10.level, 10);
+
+  // Navigasi langsung klik bahan -> tempa resep terkait
+  const besiTarget = resolveCraftTargetForItem('besi_tempa', ['metalurgi']);
+  assert.ok(besiTarget && besiTarget.targetId === 'smelt-besi' && besiTarget.filter === 'olahan');
+  const bajaTarget = resolveCraftTargetForItem('baja', ['mesin-uap']);
+  assert.ok(bajaTarget && bajaTarget.targetId === 'smelt-baja' && bajaTarget.filter === 'olahan');
+  assert.equal(resolveCraftTargetForItem('bijih_besi', ['metalurgi']), null);
+  assert.ok(getRawItemSourceHint('bijih_besi').toLowerCase().includes('gua'));
 
   console.log('TECHONLINE FOUNDATION VERIFIED: All checks passed!');
 }

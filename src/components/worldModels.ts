@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   FISH_SPECIES,
   type StrangeFishId,
+  type TechEra,
   type WildBeastId,
 } from '../gameData';
 import type { CaveId, WorldPond } from '../utils/worldMath';
@@ -43,39 +44,81 @@ export {
   riverCenterZ,
 } from '../utils/worldMath';
 
-export function createGrassTexture(): THREE.CanvasTexture {
+let cachedBarkTex: THREE.CanvasTexture | null = null;
+function getBarkTexture(): THREE.CanvasTexture {
+  if (cachedBarkTex) return cachedBarkTex;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
+  canvas.width = 128;
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#386a35';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#4c3523';
+  ctx.fillRect(0, 0, 128, 256);
 
-  // Bercak lumut & tanah humus organik agar tanah terlihat berlapis dan natural
-  for (let i = 0; i < 48; i += 1) {
-    const px = (i * 53 + 17) % 256;
-    const py = (i * 97 + 29) % 256;
-    const r = 8 + (i % 5) * 4;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(42, 84, 42, 0.32)' : i % 3 === 1 ? 'rgba(92, 74, 48, 0.16)' : 'rgba(78, 126, 56, 0.24)';
+  // Serat kulit kayu vertikal & celah alami
+  for (let i = 0; i < 160; i += 1) {
+    const x = (i * 19) % 128;
+    const y = (i * 43) % 256;
+    const h = 24 + (i % 6) * 14;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(34, 22, 14, 0.45)' : i % 3 === 1 ? 'rgba(104, 76, 52, 0.32)' : 'rgba(60, 86, 44, 0.16)';
+    ctx.fillRect(x, y, 2 + (i % 2), h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 2);
+  cachedBarkTex = tex;
+  return tex;
+}
+
+export function createGrassTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#366734';
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Bercak lumut & humus hutan berlapis
+  for (let i = 0; i < 110; i += 1) {
+    const px = (i * 79 + 23) % 512;
+    const py = (i * 131 + 41) % 512;
+    const r = 12 + (i % 6) * 7;
+    ctx.fillStyle =
+      i % 4 === 0
+        ? 'rgba(36, 74, 36, 0.34)'
+        : i % 4 === 1
+          ? 'rgba(84, 65, 42, 0.18)'
+          : i % 4 === 2
+            ? 'rgba(72, 122, 54, 0.24)'
+            : 'rgba(28, 60, 32, 0.22)';
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Helai rumput halus & daun semanggi kecil
-  for (let i = 0; i < 3200; i += 1) {
-    const x = (i * 73) % 256;
-    const y = (i * 137) % 256;
-    const shade = (i % 7) * 6;
-    ctx.fillStyle = `rgb(${44 + shade}, ${88 + shade}, ${42 + Math.floor(shade / 2)})`;
-    ctx.fillRect(x, y, 2, i % 4 === 0 ? 4 : 2);
+  // Serasah ranting kecil & daun kering hutan
+  for (let i = 0; i < 220; i += 1) {
+    const x = (i * 113 + 19) % 512;
+    const y = (i * 197 + 37) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(116, 86, 52, 0.26)' : 'rgba(138, 114, 62, 0.18)';
+    ctx.fillRect(x, y, 5, 1.5);
+  }
+
+  // Helai rumput halus & semanggi mikro
+  for (let i = 0; i < 7200; i += 1) {
+    const x = (i * 97) % 512;
+    const y = (i * 173) % 512;
+    const shade = (i % 8) * 6;
+    ctx.fillStyle = `rgb(${40 + shade}, ${84 + shade}, ${38 + Math.floor(shade / 2)})`;
+    ctx.fillRect(x, y, 2, i % 4 === 0 ? 5 : 3);
   }
 
   // Kerikil halus & bintik bunga tanah mikro
-  for (let i = 0; i < 120; i += 1) {
-    const x = (i * 109 + 11) % 256;
-    const y = (i * 67 + 23) % 256;
-    ctx.fillStyle = i % 9 === 0 ? 'rgba(235, 224, 175, 0.45)' : 'rgba(116, 122, 118, 0.35)';
+  for (let i = 0; i < 240; i += 1) {
+    const x = (i * 149 + 11) % 512;
+    const y = (i * 89 + 29) % 512;
+    ctx.fillStyle = i % 9 === 0 ? 'rgba(235, 224, 175, 0.42)' : 'rgba(116, 122, 118, 0.34)';
     ctx.fillRect(x, y, 2, 2);
   }
 
@@ -83,19 +126,26 @@ export function createGrassTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(22, 22);
+  tex.repeat.set(24, 24);
   return tex;
 }
 
 export function createBroadleafTree(variant = 0): THREE.Group {
   const tree = new THREE.Group();
+  const barkTex = getBarkTexture();
   const barkMat = new THREE.MeshStandardMaterial({
-    color: variant % 2 === 0 ? 0x4b3423 : 0x573d29,
+    map: barkTex,
+    color: variant % 2 === 0 ? 0x624631 : 0x6e4f37,
     roughness: 0.94,
   });
-  const mossMat = new THREE.MeshStandardMaterial({ color: 0x3b6e39, roughness: 0.92 });
-  const leafColors = [0x2a6936, 0x357b40, 0x245d31, 0x428744];
-  const highlightColors = [0x4f9a4b, 0x5aa653, 0x3c8345, 0x67b25a];
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x356834, roughness: 0.92 });
+  const underColors = [0x1e5128, 0x245d31, 0x1a4725, 0x296233];
+  const leafColors = [0x2a6c37, 0x357d40, 0x255f32, 0x3f8543];
+  const highlightColors = [0x4f9a4b, 0x5da854, 0x3f8847, 0x6ab35d];
+  const underLeafMat = new THREE.MeshStandardMaterial({
+    color: underColors[variant % underColors.length],
+    roughness: 0.9,
+  });
   const leafMat = new THREE.MeshStandardMaterial({
     color: leafColors[variant % leafColors.length],
     roughness: 0.84,
@@ -107,47 +157,48 @@ export function createBroadleafTree(variant = 0): THREE.Group {
 
   for (let i = 0; i < 4; i += 1) {
     const angle = (i / 4) * Math.PI * 2 + variant * 0.4;
-    const root = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.25, 0.95, 6), barkMat);
-    root.position.set(Math.cos(angle) * 0.28, 0.36, Math.sin(angle) * 0.28);
-    root.rotation.z = Math.cos(angle) * 0.45;
-    root.rotation.x = -Math.sin(angle) * 0.45;
+    const root = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.27, 1.05, 6), barkMat);
+    root.position.set(Math.cos(angle) * 0.3, 0.38, Math.sin(angle) * 0.3);
+    root.rotation.z = Math.cos(angle) * 0.48;
+    root.rotation.x = -Math.sin(angle) * 0.48;
     root.castShadow = true;
     tree.add(root);
   }
 
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.39, 3.35, 9), barkMat);
-  trunk.position.y = 1.65;
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.41, 3.45, 9), barkMat);
+  trunk.position.y = 1.7;
   trunk.castShadow = true;
   trunk.receiveShadow = true;
   tree.add(trunk);
 
-  // Lumut pangkal batang
-  const mossCollar = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.08, 6, 10), mossMat);
+  const mossCollar = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.085, 6, 10), mossMat);
   mossCollar.rotation.x = Math.PI / 2;
   mossCollar.position.y = 0.28;
   tree.add(mossCollar);
 
   const canopyPivot = new THREE.Group();
   const crownOffsets = [
-    { x: 0, y: 3.7, z: 0, r: 1.55, top: true },
-    { x: 0.95, y: 3.15, z: 0.55, r: 1.05, top: false },
-    { x: -0.9, y: 3.05, z: -0.45, r: 1.1, top: false },
-    { x: -0.3, y: 3.35, z: 0.85, r: 0.95, top: true },
-    { x: 0.45, y: 4.15, z: -0.35, r: 0.85, top: true },
+    { x: 0, y: 3.75, z: 0, r: 1.62, layer: 1 },
+    { x: 1.02, y: 3.12, z: 0.58, r: 1.12, layer: 0 },
+    { x: -0.95, y: 3.05, z: -0.48, r: 1.14, layer: 0 },
+    { x: -0.34, y: 3.45, z: 0.92, r: 1.0, layer: 2 },
+    { x: 0.48, y: 4.28, z: -0.36, r: 0.9, layer: 2 },
+    { x: 0.15, y: 2.85, z: -0.95, r: 0.95, layer: 0 },
   ];
 
   crownOffsets.forEach((c, idx) => {
     if (idx > 0 && idx < 4) {
-      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.14, 1.35, 6), barkMat);
+      const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.14, 1.4, 6), barkMat);
       branch.position.set(c.x * 0.45, 2.55, c.z * 0.45);
       branch.lookAt(c.x, c.y, c.z);
       branch.rotateX(Math.PI / 2);
       branch.castShadow = true;
       tree.add(branch);
     }
-    const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), c.top ? topLeafMat : leafMat);
+    const mat = c.layer === 2 ? topLeafMat : c.layer === 1 ? leafMat : underLeafMat;
+    const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), mat);
     canopy.position.set(c.x, c.y, c.z);
-    canopy.scale.set(1.12, 0.78, 1.05);
+    canopy.scale.set(1.16, 0.76, 1.08);
     canopy.rotation.y = idx * 0.8 + variant;
     canopy.castShadow = true;
     canopy.receiveShadow = true;
@@ -160,9 +211,123 @@ export function createBroadleafTree(variant = 0): THREE.Group {
   return tree;
 }
 
+export function createRainforestGiantTree(variant = 0): THREE.Group {
+  const tree = new THREE.Group();
+  const barkTex = getBarkTexture();
+  const barkMat = new THREE.MeshStandardMaterial({
+    map: barkTex,
+    color: variant % 2 === 0 ? 0x523b29 : 0x483424,
+    roughness: 0.95,
+  });
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x2f6833, roughness: 0.92 });
+  const deepMat = new THREE.MeshStandardMaterial({ color: 0x1b4b27, roughness: 0.88 });
+  const midMat = new THREE.MeshStandardMaterial({ color: 0x296a35, roughness: 0.82 });
+  const sunMat = new THREE.MeshStandardMaterial({ color: 0x459247, roughness: 0.76 });
+
+  // Akar banir besar khas pohon hutan hujan tropis Nusantara
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i / 5) * Math.PI * 2 + variant * 0.35;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.45, 0.85), barkMat);
+    fin.position.set(Math.cos(a) * 0.45, 0.68, Math.sin(a) * 0.45);
+    fin.rotation.y = -a + Math.PI / 2;
+    fin.rotation.x = 0.25;
+    fin.castShadow = true;
+    tree.add(fin);
+  }
+
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.52, 5.1, 10), barkMat);
+  trunk.position.y = 2.55;
+  trunk.castShadow = true;
+  trunk.receiveShadow = true;
+  tree.add(trunk);
+
+  const mossBand = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.49, 0.9, 9), mossMat);
+  mossBand.position.y = 0.9;
+  tree.add(mossBand);
+
+  const canopyPivot = new THREE.Group();
+  const tiers = [
+    { x: 0, y: 5.55, z: 0, r: 2.05, mat: midMat },
+    { x: 1.35, y: 4.85, z: 0.72, r: 1.38, mat: deepMat },
+    { x: -1.25, y: 4.95, z: -0.68, r: 1.42, mat: deepMat },
+    { x: -0.55, y: 5.25, z: 1.25, r: 1.25, mat: midMat },
+    { x: 0.72, y: 6.15, z: -0.42, r: 1.18, mat: sunMat },
+    { x: -0.45, y: 6.25, z: 0.38, r: 1.05, mat: sunMat },
+  ];
+  tiers.forEach((c, idx) => {
+    if (idx > 0 && idx < 4) {
+      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.17, 1.85, 6), barkMat);
+      b.position.set(c.x * 0.48, 3.85, c.z * 0.48);
+      b.lookAt(c.x, c.y, c.z);
+      b.rotateX(Math.PI / 2);
+      b.castShadow = true;
+      tree.add(b);
+    }
+    const blob = new THREE.Mesh(new THREE.DodecahedronGeometry(c.r, 1), c.mat);
+    blob.position.set(c.x, c.y, c.z);
+    blob.scale.set(1.22, 0.72, 1.12);
+    blob.rotation.y = idx * 0.75 + variant;
+    blob.castShadow = true;
+    blob.receiveShadow = true;
+    canopyPivot.add(blob);
+  });
+
+  tree.add(canopyPivot);
+  tree.userData.canopyPivot = canopyPivot;
+  tree.userData.swayPhase = variant * 0.7;
+  return tree;
+}
+
+export function createForestFernCluster(variant = 0): THREE.Group {
+  const fern = new THREE.Group();
+  const frondMat = new THREE.MeshStandardMaterial({
+    color: variant % 2 === 0 ? 0x2d7a3c : 0x3b8b45,
+    roughness: 0.82,
+    side: THREE.DoubleSide,
+  });
+  const count = 6;
+  for (let i = 0; i < count; i += 1) {
+    const a = (i / count) * Math.PI * 2 + variant * 0.4;
+    const frond = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.95, 4), frondMat);
+    frond.position.set(Math.cos(a) * 0.24, 0.22, Math.sin(a) * 0.24);
+    frond.rotation.y = -a + Math.PI / 2;
+    frond.rotation.x = 1.05 + (i % 2) * 0.16;
+    frond.scale.set(1.1, 1, 0.35);
+    fern.add(frond);
+  }
+  return fern;
+}
+
+export function createMossyLog(variant = 0): THREE.Group {
+  const grp = new THREE.Group();
+  const barkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x513928, roughness: 0.96 });
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x346f35, roughness: 0.9 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xe6d2a2, roughness: 0.75 });
+
+  const log = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.25, 2.1, 8), barkMat);
+  log.rotation.z = Math.PI / 2;
+  log.rotation.y = variant * 0.8;
+  log.position.y = 0.16;
+  log.castShadow = true;
+  log.receiveShadow = true;
+  grp.add(log);
+
+  const moss = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, 0.34), mossMat);
+  moss.position.set(0, 0.32, 0);
+  moss.rotation.y = variant * 0.8;
+  grp.add(moss);
+
+  for (let m = 0; m < 3; m += 1) {
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.03, 0.06, 6), capMat);
+    cap.position.set((m - 1) * 0.28, 0.38, 0.14);
+    grp.add(cap);
+  }
+  return grp;
+}
+
 export function createPineTree(variant = 0): THREE.Group {
   const tree = new THREE.Group();
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x452d1d, roughness: 0.96 });
+  const barkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x4f3524, roughness: 0.96 });
   const needleMat = new THREE.MeshStandardMaterial({
     color: variant % 2 === 0 ? 0x1e4d34 : 0x265c3c,
     roughness: 0.88,
@@ -201,7 +366,7 @@ export function createPineTree(variant = 0): THREE.Group {
 
 export function createPalmTree(variant = 0): THREE.Group {
   const palm = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x73563a, roughness: 0.94 });
+  const trunkMat = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x7b5e42, roughness: 0.94 });
   const frondMat = new THREE.MeshStandardMaterial({
     color: 0x45863d,
     roughness: 0.78,
@@ -271,69 +436,207 @@ export function createWildflowerCluster(variant = 0): THREE.Group {
   return group;
 }
 
-export function createVillageLandmark(): THREE.Group {
+export function createVillageLandmark(era: TechEra = 'kegelapan'): THREE.Group {
   const village = new THREE.Group();
-  const wood = new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.9 });
-  const thatch = new THREE.MeshStandardMaterial({ color: 0x9b7a42, roughness: 0.92 });
-  const stone = new THREE.MeshStandardMaterial({ color: 0x76807c, roughness: 0.9 });
+  const isEarly = era === 'kegelapan' || era === 'batu';
+  const isAgraria = era === 'pertanian' || era === 'logam';
+  const isIndustri = era === 'industri';
+  const isListrik = era === 'listrik';
+  const isDigital = era === 'digital';
+  const isMutakhir = era === 'mutakhir';
+
+  const wood = new THREE.MeshStandardMaterial({ map: getBarkTexture(), color: 0x6b4426, roughness: 0.9 });
+  const thatch = new THREE.MeshStandardMaterial({ color: era === 'kegelapan' ? 0x705b38 : 0x9b7a42, roughness: 0.92 });
+  const tileRoofMat = new THREE.MeshStandardMaterial({
+    color: isIndustri ? 0x993d2c : isListrik ? 0x3b6380 : isDigital ? 0x334155 : 0x0f766e,
+    roughness: isDigital || isMutakhir ? 0.35 : 0.72,
+    metalness: isDigital || isMutakhir ? 0.55 : 0.12,
+  });
+  const stone = new THREE.MeshStandardMaterial({
+    color: isDigital || isMutakhir ? 0x94a3b8 : isIndustri || isListrik ? 0x7c7b78 : 0x6c7571,
+    roughness: isDigital || isMutakhir ? 0.45 : 0.9,
+    metalness: isDigital || isMutakhir ? 0.3 : 0.05,
+  });
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: era === 'logam' ? 0xd97706 : isIndustri ? 0x52525b : isListrik ? 0x94a3b8 : 0xe2e8f0,
+    metalness: 0.85,
+    roughness: 0.28,
+  });
+  const lampColor = isMutakhir
+    ? 0x34d399
+    : isDigital
+      ? 0x38bdf8
+      : isListrik
+        ? 0xfef08a
+        : 0xffd584;
+  const lampEmissive = isMutakhir
+    ? 0x10b981
+    : isDigital
+      ? 0x0ea5e9
+      : isListrik
+        ? 0xfacc15
+        : 0xff9f2e;
   const lanternGlow = new THREE.MeshStandardMaterial({
-    color: 0xffd584,
-    emissive: 0xff9f2e,
-    emissiveIntensity: 1.5,
+    color: lampColor,
+    emissive: lampEmissive,
+    emissiveIntensity: era === 'kegelapan' ? 0.5 : isListrik || isDigital || isMutakhir ? 2.1 : 1.5,
   });
 
-  // Cozy village pavilion (Pendopo Damai) at (0, -5.2)
-  const floor = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.85, 0.24, 8), stone);
-  floor.position.set(0, 0.12, -5.2);
+  // 1. Lantai Plaza Pusat Desa sesuai Era
+  const floor = new THREE.Mesh(
+    new THREE.CylinderGeometry(isEarly ? 2.4 : 2.95, isEarly ? 2.6 : 3.15, 0.26, isDigital || isMutakhir ? 16 : 8),
+    stone,
+  );
+  floor.position.set(0, 0.13, -5.2);
   floor.receiveShadow = true;
   village.add(floor);
 
-  for (const px of [-1.75, 1.75]) {
-    for (const pz of [-6.95, -3.45]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 2.4, 8), wood);
-      post.position.set(px, 1.3, pz);
-      post.castShadow = true;
-      village.add(post);
+  if (era === 'kegelapan') {
+    // Era Kegelapan: Pondasi tenda kayu sederhana & pasak perintis
+    for (const px of [-1.45, 1.45]) {
+      for (const pz of [-6.4, -4.0]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.9, 6), wood);
+        post.position.set(px, 1.0, pz);
+        post.castShadow = true;
+        village.add(post);
+      }
     }
+    const shelterRoof = new THREE.Mesh(new THREE.ConeGeometry(2.55, 1.25, 4), thatch);
+    shelterRoof.position.set(0, 2.38, -5.2);
+    shelterRoof.rotation.y = Math.PI / 4;
+    shelterRoof.castShadow = true;
+    village.add(shelterRoof);
+  } else {
+    // Era Batu ke atas: Pendopo Nusantara / Balai Inovasi sesuai era
+    const pillarMat = isDigital || isMutakhir || isListrik ? metalMat : wood;
+    for (const px of [-1.85, 1.85]) {
+      for (const pz of [-7.0, -3.4]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.55, 8), pillarMat);
+        post.position.set(px, 1.38, pz);
+        post.castShadow = true;
+        village.add(post);
+      }
+    }
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(3.35, 1.5, isMutakhir ? 8 : 4),
+      isAgraria || era === 'batu' ? thatch : tileRoofMat,
+    );
+    roof.position.set(0, 3.25, -5.2);
+    roof.rotation.y = isMutakhir ? 0 : Math.PI / 4;
+    roof.castShadow = true;
+    village.add(roof);
+
+    if (era === 'logam' || isIndustri) {
+      const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.32, 0), metalMat);
+      finial.position.set(0, 4.18, -5.2);
+      village.add(finial);
+    }
+
+    if (isIndustri) {
+      // Cerobong bata pabrik mini di samping balai
+      const brickMat = new THREE.MeshStandardMaterial({ color: 0x8b3a2b, roughness: 0.9 });
+      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.44, 3.8, 10), brickMat);
+      stack.position.set(3.2, 1.9, -6.2);
+      stack.castShadow = true;
+      village.add(stack);
+    }
+
+    if (isListrik) {
+      // Menara koil tembaga listrik
+      const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 3.4, 8), metalMat);
+      pylon.position.set(3.2, 1.7, -5.8);
+      pylon.castShadow = true;
+      village.add(pylon);
+      const coilOrb = new THREE.Mesh(new THREE.SphereGeometry(0.34, 12, 10), lanternGlow);
+      coilOrb.position.set(3.2, 3.55, -5.8);
+      village.add(coilOrb);
+    }
+
+    if (isDigital) {
+      // Menara antena & kristal data digital
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.28, 3.8, 10), metalMat);
+      spire.position.set(3.2, 1.9, -5.8);
+      village.add(spire);
+      const dish = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.45, 14), stone);
+      dish.position.set(3.2, 3.7, -5.8);
+      dish.rotation.x = Math.PI / 3;
+      village.add(dish);
+      const nodeOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), lanternGlow);
+      nodeOrb.position.set(0, 4.3, -5.2);
+      village.add(nodeOrb);
+    }
+
+    if (isMutakhir) {
+      // Kubah kaca ekologi & panel sayap surya
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1.15, 16, 12),
+        new THREE.MeshPhysicalMaterial({
+          color: 0xa7f3d0,
+          transparent: true,
+          opacity: 0.46,
+          roughness: 0.1,
+          clearcoat: 0.9,
+        }),
+      );
+      dome.position.set(3.2, 1.25, -5.6);
+      village.add(dome);
+      const ecoCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), lanternGlow);
+      ecoCore.position.set(0, 4.35, -5.2);
+      village.add(ecoCore);
+    }
+
+    if (era === 'pertanian') {
+      // Lumbung padi kecil di sisi kanan pendopo
+      const barnBody = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.2, 1.3), wood);
+      barnBody.position.set(3.15, 0.8, -5.5);
+      barnBody.castShadow = true;
+      village.add(barnBody);
+      const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(1.15, 0.85, 4), thatch);
+      barnRoof.position.set(3.15, 1.8, -5.5);
+      barnRoof.rotation.y = Math.PI / 4;
+      village.add(barnRoof);
+    }
+
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.55), wood);
+    bench.position.set(0, 0.52, -5.8);
+    bench.castShadow = true;
+    village.add(bench);
   }
 
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.45, 4), thatch);
-  roof.position.set(0, 3.1, -5.2);
-  roof.rotation.y = Math.PI / 4;
-  roof.castShadow = true;
-  village.add(roof);
-
-  // Wooden bench inside pavilion
-  const bench = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.16, 0.55), wood);
-  bench.position.set(0, 0.52, -5.8);
-  bench.castShadow = true;
-  village.add(bench);
-
-  // Warm communal hearth fire in front of pavilion at (-3.8, -2.5)
+  // 2. Perapian / Monumen Energi Pusat di (-4.2, -2.4)
   const fireRing = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.14, 7, 12), stone);
   fireRing.rotation.x = Math.PI / 2;
   fireRing.position.set(-4.2, 0.1, -2.4);
   village.add(fireRing);
 
-  for (let i = 0; i < 4; i += 1) {
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.85, 6), wood);
-    log.position.set(-4.2, 0.18, -2.4);
-    log.rotation.z = Math.PI / 2.2;
-    log.rotation.y = (i / 4) * Math.PI;
-    village.add(log);
+  if (isDigital || isMutakhir) {
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 0.8, 8), metalMat);
+    pedestal.position.set(-4.2, 0.42, -2.4);
+    village.add(pedestal);
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), lanternGlow);
+    beacon.position.set(-4.2, 1.15, -2.4);
+    village.add(beacon);
+  } else {
+    for (let i = 0; i < 4; i += 1) {
+      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.85, 6), wood);
+      log.position.set(-4.2, 0.18, -2.4);
+      log.rotation.z = Math.PI / 2.2;
+      log.rotation.y = (i / 4) * Math.PI;
+      village.add(log);
+    }
+    const flameCore = new THREE.Mesh(
+      new THREE.ConeGeometry(era === 'kegelapan' ? 0.18 : 0.28, era === 'kegelapan' ? 0.42 : 0.65, 7),
+      new THREE.MeshStandardMaterial({
+        color: 0xffb74d,
+        emissive: 0xff6b1a,
+        emissiveIntensity: era === 'kegelapan' ? 1.1 : 2.1,
+      }),
+    );
+    flameCore.position.set(-4.2, 0.42, -2.4);
+    village.add(flameCore);
   }
-  const flameCore = new THREE.Mesh(
-    new THREE.ConeGeometry(0.28, 0.65, 7),
-    new THREE.MeshStandardMaterial({
-      color: 0xffb74d,
-      emissive: 0xff6b1a,
-      emissiveIntensity: 2.1,
-    }),
-  );
-  flameCore.position.set(-4.2, 0.44, -2.4);
-  village.add(flameCore);
 
-  // 4 Warm Village Lantern Posts framing the safe plaza
+  // 3. 4 Tiang Penerangan Desa berevolusi (Obor Kayu -> Lentera Besi -> Lampu Listrik -> Tiang Surya)
   const lanternCoords = [
     { x: -4.8, z: 3.4 },
     { x: 4.8, z: 3.4 },
@@ -341,19 +644,23 @@ export function createVillageLandmark(): THREE.Group {
     { x: 4.8, z: -4.2 },
   ];
   for (const l of lanternCoords) {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.35, 7), wood);
-    pole.position.set(l.x, 1.18, l.z);
+    const poleMat = isIndustri || isListrik || isDigital || isMutakhir ? metalMat : wood;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.085, 2.45, 7), poleMat);
+    pole.position.set(l.x, 1.22, l.z);
     pole.castShadow = true;
     village.add(pole);
 
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.28), lanternGlow);
-    lamp.position.set(l.x, 2.4, l.z);
+    const lampGeo = isListrik || isDigital || isMutakhir ? new THREE.SphereGeometry(0.2, 10, 8) : new THREE.BoxGeometry(0.28, 0.34, 0.28);
+    const lamp = new THREE.Mesh(lampGeo, lanternGlow);
+    lamp.position.set(l.x, 2.45, l.z);
     village.add(lamp);
 
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.2, 4), thatch);
-    cap.position.set(l.x, 2.66, l.z);
-    cap.rotation.y = Math.PI / 4;
-    village.add(cap);
+    if (!isListrik && !isDigital && !isMutakhir) {
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.2, 4), isIndustri ? metalMat : thatch);
+      cap.position.set(l.x, 2.71, l.z);
+      cap.rotation.y = Math.PI / 4;
+      village.add(cap);
+    }
   }
 
   return village;
